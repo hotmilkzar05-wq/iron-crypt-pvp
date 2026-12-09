@@ -172,28 +172,35 @@ static func _draw_player_foot_hud(ci: CanvasItem, cam: Camera3D, font: Font, u: 
 		if mg > 0.01:
 			ci.draw_rect(Rect2(bx, my, bw * mg, 3.5), gc)
 
-	# 3. Clean Name Label (Above HP bar in GvG with 🔵/🔴 Team Tag; below bars in Hub!)
+	# 3. Clean Name Label + Real Glowing 5-Pointed Vector Gold Star ONLY on Real Human Players!
+	var is_human: bool = is_local or (not bool(u.get("is_bot", true)))
 	var base_nm: String = ""
 	if in_mech:
 		var mnm: String = str(MechReg.get_mech(str(u.get("mech_id", "blade_bot"))).get("name_th", "หุ่นรูน"))
-		base_nm = "🤖 %s" % mnm.substr(0, 14)
+		base_nm = "[MECH] %s" % mnm.substr(0, 14)
 	else:
 		base_nm = str(u.get("name_th", "อัศวินของคุณ" if is_local else "พันธมิตร"))
 	var nm: String = base_nm
-	if gvg_overhead:
-		var badge: String = "★" if is_local else ("🔴" if gvg_team_col == "red" else "🔵")
-		nm = "%s %s" % [badge, base_nm]
 	var nw: float = font.get_string_size(nm, HORIZONTAL_ALIGNMENT_LEFT, -1, 11).x
 	var ny: float = (by - 4.0) if gvg_overhead else (my + 15.0)
-	var nc: Color = Color(1.0, 0.52, 0.52) if (gvg_team_col == "red" or (not gvg_overhead and is_enemy)) else (Color(1.0, 0.94, 0.44) if is_local else (Color(0.50, 0.88, 1.0) if gvg_team_col == "blue" else Color(0.76, 0.92, 1.0)))
-	if is_local or not OS.has_feature("web"):
-		ci.draw_string_outline(font, Vector2(sp.x - nw * 0.5, ny), nm, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, 3, Color.BLACK)
-	else:
-		ci.draw_rect(Rect2(sp.x - nw * 0.5 - 3.0, ny - 10.0, nw + 6.0, 12.0), Color(0.02, 0.03, 0.06, 0.58))
-	ci.draw_string(font, Vector2(sp.x - nw * 0.5, ny), nm, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, nc)
-	# 4. Crisp RoV/MOBA Overhead Status Pill + Duration Countdown Bar (Stun / Slow / Vanish / Armor Break!)
-	var pill_y: float = (ny - 18.0) if gvg_overhead else (by - 18.0)
-	_draw_unit_status_pill(ci, font, sp.x, pill_y, u, t_now, is_local)
+	var nc: Color = Color(1.0, 0.94, 0.44) if is_human else (Color(1.0, 0.56, 0.56) if (gvg_team_col == "red" or (not gvg_overhead and is_enemy)) else Color(0.76, 0.92, 1.0))
+	var star_pad: float = 14.0 if (gvg_overhead and is_human) else 0.0
+	var pill_w: float = nw + star_pad + 10.0
+	var pill_x: float = sp.x - pill_w * 0.5
+	ci.draw_rect(Rect2(pill_x, ny - 11.0, pill_w, 14.0), Color(0.03, 0.04, 0.08, 0.80))
+	if gvg_overhead and is_human:
+		var sc_st := Vector2(pill_x + 9.0, ny - 4.0)
+		var pts := PackedVector2Array()
+		for si in range(10):
+			var sa: float = -PI * 0.5 + float(si) * (PI / 5.0)
+			var sr: float = 5.2 if (si % 2 == 0) else 2.3
+			pts.append(sc_st + Vector2(cos(sa) * sr, sin(sa) * sr))
+		ci.draw_colored_polygon(pts, Color(1.0, 0.90, 0.24, 1.0))
+	ci.draw_string(font, Vector2(pill_x + 5.0 + star_pad, ny), nm, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, nc)
+	# 4. Enemy-only Status Pill (zero noisy incoming CC text shouts on local player!)
+	if not is_local:
+		var pill_y: float = (ny - 18.0) if gvg_overhead else (by - 18.0)
+		_draw_unit_status_pill(ci, font, sp.x, pill_y, u, t_now, false)
 
 
 static func _draw_unit_status_pill(ci: CanvasItem, font: Font, cx: float, top_y: float, u: Dictionary, t_now: float, is_local: bool = false) -> void:

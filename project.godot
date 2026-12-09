@@ -5,8 +5,8 @@ config_version=5
 
 [application]
 
-config/name="IRON CRYPT: PvP Playtest (แบบ B)"
-run/main_scene="res://scenes/pvp_playtest_arena.tscn"
+config/name="IRON CRYPT: ศึกปราสาทจักรกลรูน"
+run/main_scene="res://scenes/iron_crypt_main.tscn"
 config/features=PackedStringArray("4.7", "GL Compatibility")
 
 [display]

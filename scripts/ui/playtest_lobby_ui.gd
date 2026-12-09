@@ -80,7 +80,7 @@ static func build_lobby(
 	card.add_child(mg)
 
 	var vb := VBoxContainer.new()
-	vb.add_theme_constant_override("separation", 8)
+	vb.add_theme_constant_override("separation", 6)
 	mg.add_child(vb)
 
 	# 1. Clear TEST BUILD Banner + Live Online Count!
@@ -221,7 +221,7 @@ static func build_lobby(
 		wb.text = "%s\n%s" % [str(wm["lbl"]), str(wm["sub"])]
 		wb.focus_mode = Control.FOCUS_NONE
 		wb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		wb.custom_minimum_size = Vector2(0, 56)
+		wb.custom_minimum_size = Vector2(0, 48)
 		wb.add_theme_font_size_override("font_size", 13)
 		var wid_c: String = wid
 		wb.pressed.connect(func():
@@ -259,7 +259,7 @@ static func build_lobby(
 			gb.text = "%s\n%s" % [str(gd["skill"]["name_th"]), str(gd.get("short_stat_th", ""))]
 			gb.focus_mode = Control.FOCUS_NONE
 			gb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			gb.custom_minimum_size = Vector2(0, 48)
+			gb.custom_minimum_size = Vector2(0, 40)
 			gb.add_theme_font_size_override("font_size", 11)
 			gb.pressed.connect(func():
 				state[slot_k] = sid
@@ -284,12 +284,12 @@ static func build_lobby(
 	vb.add_child(act_row)
 
 	var btn_go := Button.new()
-	btn_go.text = ">> เข้าศึก PvP 10 vs 10 ทันที!\n(แบบ B ลื่นสุด · แสงสีเสียงครบ)"
+	btn_go.text = ">> เข้าศึก PvP 10 vs 10 ทันที!\n(3D เต็มระบบ · ปุ่ม RoV + แสงสีเสียงครบ)"
 	btn_go.focus_mode = Control.FOCUS_NONE
 	btn_go.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	btn_go.size_flags_stretch_ratio = 1.65
-	btn_go.custom_minimum_size = Vector2(0, 68)
-	btn_go.add_theme_font_size_override("font_size", 16)
+	btn_go.custom_minimum_size = Vector2(0, 56)
+	btn_go.add_theme_font_size_override("font_size", 15)
 	btn_go.add_theme_color_override("font_color", Color(1.0, 0.98, 0.86))
 	btn_go.add_theme_stylebox_override("normal", _sb(Color(0.68, 0.18, 0.14, 0.98), Color(1.0, 0.82, 0.30), 3, 12))
 	btn_go.add_theme_stylebox_override("hover", _sb(Color(0.84, 0.24, 0.18, 0.98), Color(1.0, 0.94, 0.56), 3, 12))
@@ -303,7 +303,7 @@ static func build_lobby(
 	btn_watch.focus_mode = Control.FOCUS_NONE
 	btn_watch.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	btn_watch.size_flags_stretch_ratio = 0.72
-	btn_watch.custom_minimum_size = Vector2(0, 68)
+	btn_watch.custom_minimum_size = Vector2(0, 56)
 	btn_watch.add_theme_font_size_override("font_size", 14)
 	btn_watch.add_theme_color_override("font_color", Color(1.0, 0.92, 0.52))
 	btn_watch.add_theme_stylebox_override("normal", _sb(Color(0.16, 0.14, 0.08, 0.96), Color(1.0, 0.78, 0.28), 2, 12))
@@ -317,7 +317,7 @@ static func build_lobby(
 	btn_pve.focus_mode = Control.FOCUS_NONE
 	btn_pve.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	btn_pve.size_flags_stretch_ratio = 1.0
-	btn_pve.custom_minimum_size = Vector2(0, 68)
+	btn_pve.custom_minimum_size = Vector2(0, 56)
 	btn_pve.add_theme_font_size_override("font_size", 13)
 	btn_pve.add_theme_color_override("font_color", Color(0.66, 0.72, 0.80))
 	btn_pve.add_theme_stylebox_override("normal", _sb(Color(0.10, 0.12, 0.16, 0.86), Color(0.36, 0.42, 0.52), 1, 12))

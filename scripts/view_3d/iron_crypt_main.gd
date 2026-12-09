@@ -27,6 +27,8 @@ const ItemIcons := preload("res://scripts/ui/item_icon_atlas.gd")
 const RoStatScript := preload("res://scripts/ui/ro_stat_panel.gd")
 const GvgClassHudScript := preload("res://scripts/ui/gvg_class_hud.gd")
 const GvgArenaBuilderScript := preload("res://scripts/view_3d/gvg_arena_builder.gd")
+const PlaytestLobbyScript := preload("res://scripts/ui/playtest_lobby_ui.gd")
+const PlaytestSettingsScript := preload("res://scripts/ui/playtest_settings_modal.gd")
 
 const CAM_ORTHO_MIN: float = 5.40
 const CAM_ORTHO_NORMAL_MIN: float = 5.40
@@ -276,6 +278,17 @@ var portal_modal: PanelContainer
 var lbl_portal_modal_title: Label
 var lbl_portal_modal_desc: Label
 
+# Web Playtest Zero-Hub 3D Mode (skips Town Hub 126 MB RAM -> direct 3D GvG 10v10 Lobby & Arena!)
+var _web_pvp_mode: bool = false
+var _web_lobby_refs: Dictionary = {}
+var _web_settings_refs: Dictionary = {}
+var _web_settings_state: Dictionary = {}
+var _web_portrait_layer: CanvasLayer
+var _web_portrait_gate: Control
+var _web_portrait_dismissed: bool = false
+var btn_web_lobby: Button
+var btn_web_settings: Button
+
 
 class OverlayCanvasControl extends Control:
 	var owner_3d: Node3D
@@ -285,23 +298,24 @@ class OverlayCanvasControl extends Control:
 
 
 func _ready() -> void:
+	_web_pvp_mode = OS.has_feature("web") or OS.get_cmdline_user_args().has("--web-pvp")
 	sim = CombatSimScript.new()
 	net_bus = SnapshotBusScript.new()
 
-	# Configure CombatSim for Expanded 104x104 Sanctuary Island (Center = 52, 52, Walkable Radius = 46m)
+	# Configure CombatSim (Desktop = 104x104 Sanctuary Island; Web Playtest = Direct Zero-Hub 3D GvG Arena!)
 	sim.arena_w = 104.0
 	sim.arena_h = 104.0
 	sim.use_pillars = false
-	sim.island_mode = true
+	sim.island_mode = not _web_pvp_mode
 	sim.island_center = Vector2(52.0, 52.0)
 	sim.island_radius = 46.0
-	sim.landmark_collider = Callable(Landmarks, "resolve_landmark_collision_sim")
+	sim.landmark_collider = Callable() if _web_pvp_mode else Callable(Landmarks, "resolve_landmark_collision_sim")
 	sim.monsters.clear()
 	sim.party_allies.clear()
 	sim.loot_drops.clear()
-	sim.hero["pos"] = HUB_SPAWN_POS
-	sim.hero["facing"] = -PI * 0.5
-	sim.hero["visual_facing"] = -PI * 0.5
+	sim.hero["pos"] = Vector2(16.0, 52.0) if _web_pvp_mode else HUB_SPAWN_POS
+	sim.hero["facing"] = 0.0 if _web_pvp_mode else -PI * 0.5
+	sim.hero["visual_facing"] = sim.hero["facing"]
 	var init_ld: Dictionary = EquipReg.get_class_starter_loadout("cutlass")
 	sim.craft_sim.equipped["weapon"]["item_id"] = init_ld["weapon"]
 	sim.craft_sim.equipped["head"]["item_id"] = init_ld["head"]
@@ -311,12 +325,13 @@ func _ready() -> void:
 	sim.sync_hero_stats_from_gear(true)
 
 	_setup_environment_and_camera()
-	_cam_base_pos = OverlayDraw.sim_to_3d(HUB_SPAWN_POS, 0.0)
+	_cam_base_pos = OverlayDraw.sim_to_3d(sim.hero["pos"] as Vector2, 0.0)
 	cam_pivot.position = _cam_base_pos
 
 	audio_mgr = AudioMgrScript.new()
 	add_child(audio_mgr)
-	audio_mgr.play_bgm("hub_sanctuary")
+	if not _web_pvp_mode:
+		audio_mgr.play_bgm("hub_sanctuary")
 
 	world_root = Node3D.new()
 	world_root.name = "WorldRoot"
@@ -328,46 +343,64 @@ func _ready() -> void:
 
 	skill_vfx_3d = AnimeSkillVfx3DScript.new()
 	skill_vfx_3d.name = "AnimeSkillVfx3D"
+	skill_vfx_3d.flat_arena_mode = _web_pvp_mode
 	add_child(skill_vfx_3d)
 
-	var light_mob_web: bool = OS.has_feature("web") and MobileRovScript.detect_mobile_device()
-	hub_pack = HubBuilder.build_sanctuary_hub(world_root, light_mob_web)
-	warp_portals = hub_pack["portals"] as Array[Dictionary]
-	sim.external_obstacles = hub_pack["obstacles"] as Array[Dictionary]
-	_cache_hub_occluder_aabbs()
-	# Batch static hub buildings/cliffs/walls/props into 16x16m Spatial Chunks (slashes WebGL2 Draw Calls 4x-8x with 0% visual diff!)
-	var excl_batch: Array = []
-	if hub_pack.has("spin_nodes"):
-		for sn_b in (hub_pack["spin_nodes"] as Array):
-			if sn_b is Dictionary and sn_b.has("node"):
-				excl_batch.append(sn_b["node"])
-	if hub_pack.has("showcase_mechs"):
-		for sm_b in (hub_pack["showcase_mechs"] as Array):
-			if sm_b is Dictionary and sm_b.has("root"):
-				excl_batch.append(sm_b["root"])
-	_batch_stats = MeshBatcher.batch_hub_into_chunks(hub_pack.get("root") as Node3D, excl_batch)
-	_cache_cullable_world_nodes()
-	_cached_torch_lights.clear()
-	for grp_t in ["tier_torch_primary", "tier_torch_secondary"]:
-		for nd_t in get_tree().get_nodes_in_group(grp_t):
-			if nd_t is OmniLight3D:
-				_cached_torch_lights.append(nd_t as OmniLight3D)
-
-	atmo_mgr = AtmoMgrScript.new()
-	atmo_mgr.name = "AtmosphereTimeManager"
-	add_child(atmo_mgr)
-	atmo_mgr.setup(world_env, sun_light, world_root, hub_pack)
+	if not _web_pvp_mode:
+		var light_mob_web: bool = OS.has_feature("web") and MobileRovScript.detect_mobile_device()
+		hub_pack = HubBuilder.build_sanctuary_hub(world_root, light_mob_web)
+		warp_portals = hub_pack["portals"] as Array[Dictionary]
+		sim.external_obstacles = hub_pack["obstacles"] as Array[Dictionary]
+		_cache_hub_occluder_aabbs()
+		# Batch static hub buildings/cliffs/walls/props into 16x16m Spatial Chunks (slashes WebGL2 Draw Calls 4x-8x with 0% visual diff!)
+		var excl_batch: Array = []
+		if hub_pack.has("spin_nodes"):
+			for sn_b in (hub_pack["spin_nodes"] as Array):
+				if sn_b is Dictionary and sn_b.has("node"):
+					excl_batch.append(sn_b["node"])
+		if hub_pack.has("showcase_mechs"):
+			for sm_b in (hub_pack["showcase_mechs"] as Array):
+				if sm_b is Dictionary and sm_b.has("root"):
+					excl_batch.append(sm_b["root"])
+		_batch_stats = MeshBatcher.batch_hub_into_chunks(hub_pack.get("root") as Node3D, excl_batch)
+		_cache_cullable_world_nodes()
+		_cached_torch_lights.clear()
+		for grp_t in ["tier_torch_primary", "tier_torch_secondary"]:
+			for nd_t in get_tree().get_nodes_in_group(grp_t):
+				if nd_t is OmniLight3D:
+					_cached_torch_lights.append(nd_t as OmniLight3D)
+		atmo_mgr = AtmoMgrScript.new()
+		atmo_mgr.name = "AtmosphereTimeManager"
+		add_child(atmo_mgr)
+		atmo_mgr.setup(world_env, sun_light, world_root, hub_pack)
+	else:
+		# ZERO-HUB WEB PLAYTEST: Skips 100% of Town Hub 3D buildings/trees/monsters -> saves ~126 MB RAM for iPhone 8!
+		hub_pack = {}
+		warp_portals.clear()
+		_hub_occluder_aabbs.clear()
+		_cached_torch_lights.clear()
+		if sun_light != null:
+			sun_light.light_energy = 1.32
+			sun_light.light_color = Color(1.0, 0.96, 0.90)
+			sun_light.shadow_enabled = false
 
 	_build_hero_and_pet_3d()
-	_spawn_hub_practice_targets()
-	_spawn_hub_buff_box()
+	if not _web_pvp_mode:
+		_spawn_hub_practice_targets()
+		_spawn_hub_buff_box()
 	_build_clean_hud()
+
+	var is_web_env: bool = OS.has_feature("web")
+	var is_mob_env: bool = MobileRovScript.detect_mobile_device()
 
 	online_ws = OnlineWsScript.new()
 	online_ws.name = "OnlineWsSession"
+	online_ws.my_device = "mobile" if is_mob_env else "pc"
+	online_ws.in_lobby = _web_pvp_mode
 	add_child(online_ws)
 	online_ws.status_changed.connect(_on_online_status_changed)
 	online_ws.remote_vfx_received.connect(_on_remote_vfx_received)
+	online_ws.remote_sfx_received.connect(_on_remote_sfx_received)
 	online_ws.pvp_hit_received.connect(_on_pvp_hit_received)
 	online_ws.bot_telegraph_received.connect(_on_bot_telegraph_received)
 	online_ws.kill_event_received.connect(_on_kill_event_received)
@@ -383,8 +416,15 @@ func _ready() -> void:
 	_hero_team_ring_3d.visible = false
 	hero_anchor.add_child(_hero_team_ring_3d)
 
-	var is_web_env: bool = OS.has_feature("web")
-	var is_mob_env: bool = MobileRovScript.detect_mobile_device()
+	if _web_pvp_mode:
+		if _gvg_arena_pack.has("root"):
+			(_gvg_arena_pack["root"] as Node3D).visible = true
+		if _gvg_flag_refs.has("root"):
+			(_gvg_flag_refs["root"] as Node3D).visible = true
+		sim.external_obstacles = _gvg_arena_pack.get("obstacles", []) as Array[Dictionary]
+		_apply_equalized_pvp_stats(true)
+		_setup_web_playtest_overlays(is_mob_env)
+
 	if is_mob_env:
 		target_ortho_size = CAM_ORTHO_MOBILE_DEFAULT
 		cam_pitch_deg = -30.0
@@ -407,8 +447,10 @@ func _ready() -> void:
 	_refresh_hotbar_labels()
 	_apply_mobile_hud_layout()
 	get_viewport().size_changed.connect(_layout_responsive_hud)
-	_update_zoom_aware_culling(OverlayDraw.sim_to_3d(HUB_SPAWN_POS, 0.0))
-	_show_toast("ยินดีต้อนรับสู่ IRON CRYPT! แตะปุ่ม [เมนู] มุมขวาบนเพื่อเปลี่ยนอาวุธ/หุ่น/ภาพ/เต็มจอ หรือโหมด GM ได้เลย!", 6.0)
+	_layout_responsive_hud()
+	if not _web_pvp_mode:
+		_update_zoom_aware_culling(OverlayDraw.sim_to_3d(HUB_SPAWN_POS, 0.0))
+		_show_toast("ยินดีต้อนรับสู่ IRON CRYPT! แตะปุ่ม [เมนู] มุมขวาบนเพื่อเปลี่ยนอาวุธ/หุ่น/ภาพ/เต็มจอ หรือโหมด GM ได้เลย!", 6.0)
 
 
 func _cache_hub_occluder_aabbs() -> void:
@@ -2514,6 +2556,12 @@ func _build_clean_hud() -> void:
 
 
 func _is_any_modal_open() -> bool:
+	if _web_portrait_gate != null and _web_portrait_gate.visible:
+		return true
+	if _web_lobby_refs.has("root") and (_web_lobby_refs["root"] as Control).visible:
+		return true
+	if _web_settings_refs.has("root") and (_web_settings_refs["root"] as Control).visible:
+		return true
 	if portal_modal != null and portal_modal.visible:
 		return true
 	if ro_stat_refs.has("panel") and (ro_stat_refs["panel"] as Panel).visible:
@@ -2526,6 +2574,8 @@ func _is_any_modal_open() -> bool:
 
 
 func _close_all_modals() -> void:
+	if _web_settings_refs.has("root"):
+		(_web_settings_refs["root"] as Control).visible = false
 	if portal_modal != null:
 		portal_modal.visible = false
 	if ro_stat_refs.has("panel"):
@@ -2579,9 +2629,35 @@ func _on_toggle_menu_drawer() -> void:
 
 
 func _layout_responsive_hud() -> void:
+	if _web_pvp_mode:
+		var win: Window = get_window()
+		var phys_sz: Vector2i = DisplayServer.window_get_size()
+		var is_port: bool = phys_sz.y > int(float(phys_sz.x) * 1.05) and phys_sz.x > 0
+		var is_mob_now: bool = (mobile_rov != null and mobile_rov.active_mobile_mode) or (phys_sz.x > 0 and phys_sz.x <= 920)
+		if win != null:
+			if is_port:
+				win.content_scale_size = Vector2i(420, 740)
+			elif is_mob_now:
+				win.content_scale_size = Vector2i(960, 540)
+				_web_portrait_dismissed = false
+			else:
+				win.content_scale_size = Vector2i(1280, 720)
+				_web_portrait_dismissed = false
+		if _web_portrait_gate != null:
+			_web_portrait_gate.visible = is_port and not _web_portrait_dismissed
 	var vp: Vector2 = get_viewport().get_visible_rect().size
 	if vp.x < 100.0 or vp.y < 100.0:
 		return
+	if _web_pvp_mode and not _web_lobby_refs.is_empty():
+		var card_l: PanelContainer = _web_lobby_refs.get("card") as PanelContainer
+		if card_l != null:
+			card_l.custom_minimum_size.x = minf(680.0, maxf(340.0, vp.x - 24.0))
+	# Keep Top-Center GvG Scoreboard compact on narrow mobile screens so ZERO overlap with Ping / [เมนู]!
+	if _gvg_hud_refs.has("root"):
+		var sb_p: PanelContainer = _gvg_hud_refs["root"] as PanelContainer
+		var half_w: float = 200.0 if vp.x < 1020.0 else 265.0
+		sb_p.offset_left = -half_w
+		sb_p.offset_right = half_w
 	var aspect: float = vp.x / maxf(1.0, vp.y)
 	var right_safe: float = (vp.x * 0.030) if aspect > 1.85 else 14.0
 	if btn_menu_toggle != null:
@@ -3232,6 +3308,215 @@ func _on_remote_peer_left(peer_id: int) -> void:
 		_remote_player_nodes.erase(peer_id)
 
 
+func _on_remote_sfx_received(_from_id: int, sfx_id: String, pos: Vector2) -> void:
+	if audio_mgr == null or sfx_id.is_empty():
+		return
+	if _web_lobby_refs.has("root") and (_web_lobby_refs["root"] as Control).visible:
+		return
+	audio_mgr.play_sfx_spatial(sfx_id, pos.distance_to(sim.hero["pos"] as Vector2), 22.0)
+
+
+func _setup_web_playtest_overlays(is_mob_env: bool) -> void:
+	_web_settings_state = PlaytestSettingsScript.load_settings()
+	if audio_mgr != null:
+		audio_mgr.set_bgm_volume_01(float(_web_settings_state.get("bgm_vol", 0.75)))
+		audio_mgr.set_sfx_volume_01(float(_web_settings_state.get("sfx_vol", 0.85)))
+	if mobile_rov != null:
+		mobile_rov.set_user_scales(float(_web_settings_state.get("btn_scale", 1.0)), float(_web_settings_state.get("joy_scale", 1.0)))
+
+	# Hide Town-only & Stat-Alloc buttons on Web Playtest (100% Equal Lv.20/+0!)
+	for hb in [btn_ro, btn_gvg_room, btn_pvp, btn_gm, btn_time, btn_online, btn_cam, btn_cam_reset, btn_gm_levelup, btn_skin]:
+		if hb != null:
+			hb.visible = false
+
+	# Add quick Lobby & Settings buttons right into the clean collapsible [เมนู] drawer!
+	btn_web_lobby = _make_top_btn("เปลี่ยนสาย/ของ", Color(1.0, 0.84, 0.30), _open_web_playtest_lobby)
+	btn_web_settings = _make_top_btn("ตั้งค่าเสียง/ปุ่ม", Color(0.46, 0.82, 1.0), _open_web_playtest_settings)
+	if _menu_grid != null:
+		_menu_grid.add_child(btn_web_lobby)
+		_menu_grid.move_child(btn_web_lobby, 0)
+		_menu_grid.add_child(btn_web_settings)
+		_menu_grid.move_child(btn_web_settings, 1)
+
+	# Full-screen crisp Portrait Rotate Gate (layer=25 ABOVE Lobby!)
+	_web_portrait_layer = CanvasLayer.new()
+	_web_portrait_layer.layer = 25
+	add_child(_web_portrait_layer)
+	var p_ov := ColorRect.new()
+	p_ov.visible = false
+	p_ov.set_anchors_preset(Control.PRESET_FULL_RECT)
+	p_ov.color = Color(0.03, 0.04, 0.09, 0.96)
+	p_ov.mouse_filter = Control.MOUSE_FILTER_STOP
+	_web_portrait_layer.add_child(p_ov)
+	var p_cc := CenterContainer.new()
+	p_cc.set_anchors_preset(Control.PRESET_FULL_RECT)
+	p_ov.add_child(p_cc)
+	var p_box := PanelContainer.new()
+	p_box.custom_minimum_size = Vector2(310, 0)
+	p_box.add_theme_stylebox_override("panel", _sb(Color(0.07, 0.09, 0.16, 0.98), Color(1.0, 0.84, 0.30), 2, 16))
+	p_cc.add_child(p_box)
+	var p_mg := MarginContainer.new()
+	p_mg.add_theme_constant_override("margin_left", 18); p_mg.add_theme_constant_override("margin_right", 18)
+	p_mg.add_theme_constant_override("margin_top", 20); p_mg.add_theme_constant_override("margin_bottom", 18)
+	p_box.add_child(p_mg)
+	var p_vb := VBoxContainer.new()
+	p_vb.add_theme_constant_override("separation", 12)
+	p_mg.add_child(p_vb)
+	var pl_t := Label.new()
+	pl_t.text = "IRON CRYPT — PVP 10v10 (3D)"
+	pl_t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	pl_t.add_theme_font_size_override("font_size", 18)
+	pl_t.add_theme_color_override("font_color", Color(1.0, 0.90, 0.38))
+	p_vb.add_child(pl_t)
+	var pl_l := Label.new()
+	pl_l.text = "กรุณาหมุนมือถือเป็นแนวนอน (Landscape)\nเพื่อเห็นสนาม 3D เต็มตาและกดปุ่ม RoV ถนัดมือ!"
+	pl_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	pl_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	pl_l.add_theme_font_size_override("font_size", 15)
+	pl_l.add_theme_color_override("font_color", Color(0.94, 0.96, 1.0))
+	p_vb.add_child(pl_l)
+	var pl_b := Button.new()
+	pl_b.text = "เล่นแนวตั้งต่อ (ชั่วคราว)"
+	pl_b.focus_mode = Control.FOCUS_NONE
+	pl_b.custom_minimum_size = Vector2(0, 44)
+	pl_b.add_theme_font_size_override("font_size", 14)
+	pl_b.add_theme_stylebox_override("normal", _sb(Color(0.14, 0.16, 0.26, 0.96), Color(0.54, 0.78, 1.0), 1, 10))
+	pl_b.pressed.connect(func():
+		_web_portrait_dismissed = true
+		p_ov.visible = false
+	)
+	p_vb.add_child(pl_b)
+	_web_portrait_gate = p_ov
+
+	var init_ld: Dictionary = {
+		"weapon": str(sim.hero.get("weapon_id", "cutlass")),
+		"head": str(sim.hero.get("head_id", "ghost_hood")),
+		"chest": str(sim.hero.get("chest_id", "pirate_coat")),
+		"boots": str(sim.hero.get("boots_id", "captain_boots")),
+	}
+	_web_lobby_refs = PlaytestLobbyScript.build_lobby(
+		ui_layer, not is_mob_env, init_ld, online_ws.my_name if online_ws != null else "อัศวินรูน",
+		func(nick: String, ld: Dictionary): _on_web_lobby_enter(nick, ld, false),
+		func(nick: String, ld: Dictionary): _on_web_lobby_enter(nick, ld, true),
+		_open_web_playtest_settings,
+		_on_cycle_controls,
+		func(new_ld: Dictionary): _apply_web_loadout(new_ld, false),
+		func(): _show_toast("โหมดเก็บเลเวลกำลังปรับสมดุลมอนสเตอร์ — ลุย PvP 10v10 3D ก่อนได้เลยครับ!", 3.6)
+	)
+	if _web_lobby_refs.has("root"):
+		(_web_lobby_refs["root"] as Control).z_index = 40
+
+	_web_settings_refs = PlaytestSettingsScript.build_modal(
+		ui_layer, not is_mob_env, _web_settings_state,
+		_apply_web_settings,
+		func():
+			if audio_mgr != null:
+				audio_mgr.unlock_web_audio()
+				audio_mgr.play_sfx("sword_q"),
+		_on_cycle_controls,
+		func(use_mob: bool):
+			if mobile_rov != null:
+				mobile_rov.set_mobile_mode(use_mob)
+				_apply_mobile_hud_layout()
+				_layout_responsive_hud()
+				if online_ws != null:
+					online_ws.my_device = "mobile" if use_mob else "pc"
+	)
+	if _web_settings_refs.has("root"):
+		(_web_settings_refs["root"] as Control).z_index = 45
+
+	# Hide local hero & HUD while player picks loadout in Lobby (zero AFK standing body!)
+	if hero_anchor != null:
+		hero_anchor.visible = false
+	if pet_node_3d != null:
+		pet_node_3d.visible = false
+	if _bot_root != null:
+		_bot_root.visible = false
+	if mobile_rov != null:
+		mobile_rov.visible = false
+
+
+func _apply_web_loadout(ld: Dictionary, rebuild_3d: bool = true) -> void:
+	sim.craft_sim.equipped["weapon"]["item_id"] = str(ld.get("weapon", "cutlass"))
+	sim.craft_sim.equipped["head"]["item_id"] = str(ld.get("head", "ghost_hood"))
+	sim.craft_sim.equipped["chest"]["item_id"] = str(ld.get("chest", "pirate_coat"))
+	sim.craft_sim.equipped["boots"]["item_id"] = str(ld.get("boots", "captain_boots"))
+	sim.sync_hero_stats_from_gear(true)
+	_apply_equalized_pvp_stats(true)
+	if rebuild_3d:
+		_build_hero_and_pet_3d()
+		if _hero_team_ring_3d != null and _hero_team_ring_3d.get_parent() != hero_anchor:
+			hero_anchor.add_child(_hero_team_ring_3d)
+	_refresh_hotbar_labels()
+
+
+func _apply_web_settings(st: Dictionary) -> void:
+	_web_settings_state = st.duplicate()
+	if audio_mgr != null:
+		audio_mgr.set_bgm_volume_01(float(st.get("bgm_vol", 0.75)))
+		audio_mgr.set_sfx_volume_01(float(st.get("sfx_vol", 0.85)))
+	if mobile_rov != null:
+		mobile_rov.set_user_scales(float(st.get("btn_scale", 1.0)), float(st.get("joy_scale", 1.0)))
+	var hq: bool = bool(st.get("gfx_hq", false))
+	_apply_graphics_tier(1 if hq else 0, false)
+
+
+func _open_web_playtest_lobby() -> void:
+	_close_all_modals()
+	_clear_all_held_inputs()
+	if _web_lobby_refs.has("root"):
+		(_web_lobby_refs["root"] as Control).visible = true
+	if hero_anchor != null:
+		hero_anchor.visible = false
+	if pet_node_3d != null:
+		pet_node_3d.visible = false
+	if _bot_root != null:
+		_bot_root.visible = false
+	if mobile_rov != null:
+		mobile_rov.visible = false
+	if online_ws != null:
+		online_ws.enter_playtest_lobby()
+
+
+func _open_web_playtest_settings() -> void:
+	_clear_all_held_inputs()
+	if _menu_open:
+		_set_menu_open(false)
+	if _web_settings_refs.has("root"):
+		(_web_settings_refs["root"] as Control).visible = true
+
+
+func _on_web_lobby_enter(nick: String, ld: Dictionary, is_spec: bool) -> void:
+	_clear_all_held_inputs()
+	_apply_web_loadout(ld, true)
+	if _web_lobby_refs.has("root"):
+		(_web_lobby_refs["root"] as Control).visible = false
+	if _bot_root != null:
+		_bot_root.visible = not is_spec
+	if hero_anchor != null:
+		hero_anchor.visible = not is_spec
+	if pet_node_3d != null:
+		pet_node_3d.visible = not is_spec
+	if _hero_team_ring_3d != null:
+		_hero_team_ring_3d.visible = not is_spec
+	if mobile_rov != null:
+		mobile_rov.visible = mobile_rov.active_mobile_mode and not is_spec
+	if audio_mgr != null:
+		audio_mgr.unlock_web_audio()
+		audio_mgr.play_bgm("pvp_siege")
+		audio_mgr.play_sfx("portal_warp")
+	if online_ws != null:
+		online_ws.join_playtest_arena(nick, is_spec)
+		if is_spec:
+			sim.hero["pos"] = Vector2(52.0, 52.0)
+			target_ortho_size = maxf(target_ortho_size, 18.0)
+			_show_toast("กำลังชมศึก 3D 10v10 บอท vs บอท — เลื่อน WASD / ซูมชมได้อิสระ!", 3.6)
+		else:
+			sim.hero["pos"] = online_ws.get_my_gvg_base()
+			sim.hero["iframe_t"] = 2.5
+			_show_toast("เข้าสู่สมรภูมิ PvP 3D 10v10! (Lv.20/+0 เท่าเทียมทุกสาย)", 3.2)
+
+
 func _on_remote_vfx_received(_peer_id: int, vd: Dictionary) -> void:
 	var fp := Vector2(float(vd.get("fx", 52.0)), float(vd.get("fy", 52.0)))
 	var tp := Vector2(float(vd.get("tx", 52.0)), float(vd.get("ty", 52.0)))
@@ -3728,12 +4013,7 @@ func _trigger_portal_warp(pt: Dictionary) -> void:
 	_portal_cooldown = 2.2
 	audio_mgr.play_sfx("portal_warp")
 	if str(pt.get("id", "")) == "pvp_siege":
-		# Dedicated Separate PvP Game Room Transition (frees 100% Town Hub RAM -> silky smooth like entering a separate game!)
-		if ResourceLoader.exists("res://scenes/pvp_playtest_arena.tscn"):
-			if online_ws != null:
-				online_ws.disconnect_session()
-			get_tree().change_scene_to_file("res://scenes/pvp_playtest_arena.tscn")
-			return
+		# Real 3D GvG Arena right inside iron_crypt_main.gd (zero jarring scene jump!)
 		if _pvp_warp_refs.has("root"):
 			(_pvp_warp_refs["root"] as Control).visible = true
 			return
@@ -4223,11 +4503,13 @@ func _process(dt: float) -> void:
 				_charge_flash_t = 0.42
 				_charge_flash_stage = 1
 				if audio_mgr != null: audio_mgr.play_sfx("charge_ping_1")
+				if online_ws != null: online_ws.broadcast_sfx_ev("charge_ping_1", sim.hero["pos"] as Vector2)
 			if not aiming_full_chimed and aiming_charge_t >= max_c * 0.96:
 				aiming_full_chimed = true
 				_charge_flash_t = 0.54
 				_charge_flash_stage = 2
 				if audio_mgr != null: audio_mgr.play_sfx("charge_ping_2")
+				if online_ws != null: online_ws.broadcast_sfx_ev("charge_ping_2", sim.hero["pos"] as Vector2)
 			var dv_a: Vector2 = _mobile_aim_dir if _mobile_aim_active else (_mouse_to_sim_ground(get_viewport().get_mouse_position()) - (sim.hero["pos"] as Vector2))
 			if dv_a.length_squared() > 0.001:
 				sim.hero["facing"] = dv_a.angle()
@@ -4969,6 +5251,11 @@ func _sync_hud_state(in_mech: bool) -> void:
 		_refresh_hotbar_labels()
 	if btn_time != null and atmo_mgr != null:
 		btn_time.text = atmo_mgr.get_hud_label()
+	if _web_pvp_mode and online_ws != null:
+		PlaytestLobbyScript.update_online_label(_web_lobby_refs, online_ws.online_total, online_ws.online_pc, online_ws.online_mob, online_ws.ping_ms)
+		if lbl_zone_title != null:
+			var p_str: String = (" · %dms" % online_ws.ping_ms) if online_ws.ping_ms > 0 else ""
+			lbl_zone_title.text = "ออนไลน์ %d คน%s" % [online_ws.online_total, p_str]
 
 	var hp_now: int = int(sim.hero["hp"])
 	var hp_max: int = maxi(1, int(sim.hero["max_hp"]))
@@ -4980,7 +5267,7 @@ func _sync_hud_state(in_mech: bool) -> void:
 	hp_fill.size.x = hp_w_hud
 	sh_fill.position.x = 2.0 + hp_w_hud
 	sh_fill.size.x = sh_w_hud
-	lbl_hp.text = ("❤ %d / %d  (+โล่ %d)" % [hp_now, hp_max, sh_now]) if sh_now > 0 else ("❤ %d / %d" % [hp_now, hp_max])
+	lbl_hp.text = ("HP %d / %d  (+โล่ %d)" % [hp_now, hp_max, sh_now]) if sh_now > 0 else ("HP %d / %d" % [hp_now, hp_max])
 
 	# Mech Core [R] Bar
 	var mdef: Dictionary = MechReg.get_mech(str(sim.hero.get("mech_id", "blade_bot")))
@@ -4989,17 +5276,17 @@ func _sync_hud_state(in_mech: bool) -> void:
 		var mr: float = clampf(mt / maxf(1.0, float(sim.hero.get("mech_max_t", 18.0))), 0.0, 1.0)
 		mech_fill.size.x = 350.0 * mr
 		mech_fill.color = mdef.get("aura_col", Color(1.0, 0.68, 0.20)) as Color
-		btn_mech_r.text = "🤖 ร่างหุ่นรูน: %s" % str(mdef["name_th"])
+		btn_mech_r.text = "ร่างหุ่นรูน: %s" % str(mdef["name_th"])
 	else:
 		var mg: float = float(sim.hero.get("mech_gauge", 0.0))
 		mech_fill.size.x = 350.0 * clampf(mg / 100.0, 0.0, 1.0)
 		if mg >= 100.0 or gm_mode:
 			var pulse: float = 0.80 + 0.20 * sin(time_acc * 9.0)
 			mech_fill.color = Color(1.0, 0.78 * pulse, 0.18, 0.96)
-			btn_mech_r.text = "⚡ แกนหุ่นพร้อม 100%! กด [R] แปลงร่างหุ่นรูน!"
+			btn_mech_r.text = ">> แกนหุ่นพร้อม 100%! กด [R] แปลงร่างหุ่นรูน! <<"
 		else:
 			mech_fill.color = Color(0.24, 0.78, 1.0, 0.82)
-			btn_mech_r.text = "⚙ แกนหุ่นรูน [R]: %d%%  (%s)" % [int(round(mg)), str(mdef["name_th"])]
+			btn_mech_r.text = "แกนหุ่นรูน [R]: %d%%  (%s)" % [int(round(mg)), str(mdef["name_th"])]
 
 	# Cooldown Curtains on all 6 Golden Combat Slots (Post-Animation CD Hold: shows ⚡ during cast/release, then counts down cleanly from full CD!)
 	var cds: Array = sim.hero.get("skill_cds", [])

@@ -985,10 +985,6 @@ static func _get_status_tint_overlay(mode: String) -> StandardMaterial3D:
 
 
 static func _sync_status_tint(pack: Dictionary, want_mode: String) -> void:
-	# On WebGL2 (Safari Metal / Chrome ANGLE), skip ALL material_overlay swaps except Hero Stealth (`vanish`):
-	# eliminates 2x skinned draw calls on hit AND 80-250ms first-time skinned-overlay shader compile stutters!
-	if want_mode != "vanish" and OS.has_feature("web"):
-		want_mode = "none"
 	if str(pack.get("status_mode", "none")) == want_mode:
 		return
 	pack["status_mode"] = want_mode
@@ -1600,6 +1596,10 @@ static func animate_unit_rig(pack: Dictionary, time_acc: float, st: Dictionary) 
 			mp.scale = Vector3(bs * (1.0 + cp), bs * (1.0 + cp), bs * (1.0 + cp))
 		elif boot_t > 0.01 and boot_kind == "iron_anchor":
 			mp.scale = Vector3(bs * 1.07, bs * 0.92, bs * 1.07)
+		elif hit_flash_t > 0.005:
+			# Universal Physical Hit-Reaction Squash-Pop on EVERY 3D Player & Bot taking damage!
+			var hfk: float = clampf(hit_flash_t / 0.16, 0.0, 1.0)
+			mp.scale = Vector3(bs * (1.0 + 0.13 * hfk), bs * (1.0 - 0.11 * hfk), bs * (1.0 + 0.13 * hfk))
 		else:
 			mp.scale = Vector3(bs, bs, bs)
 		mp.position = Vector3.ZERO
