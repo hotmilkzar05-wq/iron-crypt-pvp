@@ -7,21 +7,21 @@ class_name GvgArenaBuilder
 const ShaderBank := preload("res://scripts/systems/gothic_shader_bank.gd")
 const MeshBatcher := preload("res://scripts/systems/static_mesh_batcher.gd")
 
-const ARENA_MIN := Vector2(8.5, 24.5)
-const ARENA_MAX := Vector2(95.5, 79.5)
-const BLUE_BASE := Vector2(16.0, 52.0)
-const RED_BASE := Vector2(88.0, 52.0)
-const BASE_SAFE_R: float = 6.0
+const ARENA_MIN := Vector2(25.0, 34.0)
+const ARENA_MAX := Vector2(79.0, 70.0)
+const BLUE_BASE := Vector2(31.0, 52.0)
+const RED_BASE := Vector2(73.0, 52.0)
+const BASE_SAFE_R: float = 4.6
 const FLAG_POS := Vector2(52.0, 52.0)
-const FLAG_RADIUS: float = 7.8
+const FLAG_RADIUS: float = 4.8
 
 const COVER_PILLARS_SIM: Array[Vector2] = [
-	Vector2(41.0, 41.0),
-	Vector2(41.0, 63.0),
-	Vector2(63.0, 41.0),
-	Vector2(63.0, 63.0),
+	Vector2(44.0, 44.5),
+	Vector2(44.0, 59.5),
+	Vector2(60.0, 44.5),
+	Vector2(60.0, 59.5),
 ]
-const COVER_PILLAR_R: float = 1.65
+const COVER_PILLAR_R: float = 1.45
 
 
 static func _make_tex_mat(tex_path: String, uv_scale: Vector3, tint: Color, rough: float = 0.92) -> StandardMaterial3D:
@@ -93,28 +93,28 @@ static func build_gvg_arena(world_root: Node3D) -> Dictionary:
 	var blue_banner := _make_solid_mat(Color(0.16, 0.62, 1.0), 0.55, 0.05, Color(0.12, 0.48, 0.95), 0.40)
 	var red_banner := _make_solid_mat(Color(1.0, 0.22, 0.24), 0.55, 0.05, Color(0.95, 0.18, 0.20), 0.40)
 
-	# 1. Wide Battlefield Turf Ground (top Y = 0.000; 176m x 140m apron -> zero void edges from any zoom!)
-	_add_box(root, Vector3(0.0, -0.20, 0.0), Vector3(176.0, 0.40, 140.0), grass_mat)
+	# 1. Compact 54m x 36m Battlefield Turf Ground (top Y = 0.000; apron keeps zero void edges!)
+	_add_box(root, Vector3(0.0, -0.20, 0.0), Vector3(116.0, 0.40, 92.0), grass_mat)
 
 	# 2. 3-Lane Road Network (Clean stepped Y heights >= 12mm apart -> ZERO WebGL2 Z-fighting!)
 	# Diagonal Flanking Connectors (top Y = 0.018)
-	_add_box(root, Vector3(-28.5, 0.009, -9.2), Vector3(4.2, 0.018, 22.0), lane_mat, deg_to_rad(-34.0))
-	_add_box(root, Vector3(-28.5, 0.009,  9.2), Vector3(4.2, 0.018, 22.0), lane_mat, deg_to_rad( 34.0))
-	_add_box(root, Vector3( 28.5, 0.009, -9.2), Vector3(4.2, 0.018, 22.0), lane_mat, deg_to_rad( 34.0))
-	_add_box(root, Vector3( 28.5, 0.009,  9.2), Vector3(4.2, 0.018, 22.0), lane_mat, deg_to_rad(-34.0))
+	_add_box(root, Vector3(-16.5, 0.009, -6.2), Vector3(3.6, 0.018, 14.5), lane_mat, deg_to_rad(-34.0))
+	_add_box(root, Vector3(-16.5, 0.009,  6.2), Vector3(3.6, 0.018, 14.5), lane_mat, deg_to_rad( 34.0))
+	_add_box(root, Vector3( 16.5, 0.009, -6.2), Vector3(3.6, 0.018, 14.5), lane_mat, deg_to_rad( 34.0))
+	_add_box(root, Vector3( 16.5, 0.009,  6.2), Vector3(3.6, 0.018, 14.5), lane_mat, deg_to_rad(-34.0))
 	# North & South Flanking Lanes (top Y = 0.030)
-	_add_box(root, Vector3(0.0, 0.015, -18.5), Vector3(48.0, 0.030, 4.6), lane_mat)
-	_add_box(root, Vector3(0.0, 0.015,  18.5), Vector3(48.0, 0.030, 4.6), lane_mat)
+	_add_box(root, Vector3(0.0, 0.015, -12.2), Vector3(29.0, 0.030, 3.8), lane_mat)
+	_add_box(root, Vector3(0.0, 0.015,  12.2), Vector3(29.0, 0.030, 3.8), lane_mat)
 	# Mid-to-Flank Crosswalks (top Y = 0.042)
-	_add_box(root, Vector3(0.0, 0.021, 0.0), Vector3(5.0, 0.042, 39.0), lane_mat)
+	_add_box(root, Vector3(0.0, 0.021, 0.0), Vector3(4.2, 0.042, 26.0), lane_mat)
 	# Mid Grand Boulevard (top Y = 0.056)
-	_add_box(root, Vector3(0.0, 0.028, 0.0), Vector3(76.0, 0.056, 7.6), cobble_mat)
+	_add_box(root, Vector3(0.0, 0.028, 0.0), Vector3(44.0, 0.056, 6.2), cobble_mat)
 
-	# 3. Grand Central Flag Cobble Plaza (SINGLE clean disc top Y = 0.078 + raised Gold Torus border -> ZERO coplanar Z-fighting!)
-	_add_cyl(root, Vector3(0.0, 0.039, 0.0), 9.4, 9.8, 0.078, plaza_mat, 32)
+	# 3. Tight Central Flag Cobble Plaza (r = 5.6m + raised Gold Torus border matching FLAG_RADIUS = 4.8m -> intense teamfights!)
+	_add_cyl(root, Vector3(0.0, 0.039, 0.0), 5.6, 5.9, 0.078, plaza_mat, 28)
 	var trim_ring := MeshInstance3D.new()
 	var trm := TorusMesh.new()
-	trm.inner_radius = 8.05; trm.outer_radius = 8.42; trm.rings = 36; trm.ring_segments = 8
+	trm.inner_radius = 4.92; trm.outer_radius = 5.22; trm.rings = 32; trm.ring_segments = 8
 	trim_ring.mesh = trm
 	trim_ring.position = Vector3(0.0, 0.088, 0.0)
 	trim_ring.scale = Vector3(1.0, 0.25, 1.0)
@@ -122,26 +122,26 @@ static func build_gvg_arena(world_root: Node3D) -> Dictionary:
 	trim_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	root.add_child(trim_ring)
 
-	# 4. Blue Citadel Base (West, x = -36) & Red Citadel Base (East, x = +36)
+	# 4. Blue Citadel Base (West, x = -21) & Red Citadel Base (East, x = +21)
 	for side_cfg in [
-		{"x": -36.0, "sign": -1.0, "accent": blue_stone, "banner": blue_banner},
-		{"x":  36.0, "sign":  1.0, "accent": red_stone,  "banner": red_banner},
+		{"x": -21.0, "sign": -1.0, "accent": blue_stone, "banner": blue_banner},
+		{"x":  21.0, "sign":  1.0, "accent": red_stone,  "banner": red_banner},
 	]:
 		var bx: float = float(side_cfg["x"])
 		var sg: float = float(side_cfg["sign"])
 		var ac_m: Material = side_cfg["accent"] as Material
 		var bn_m: Material = side_cfg["banner"] as Material
 		# Circular Stone Citadel Platform (top Y = 0.078, cleanly above Mid Boulevard 0.056!)
-		_add_cyl(root, Vector3(bx, 0.039, 0.0), 6.6, 7.0, 0.078, plaza_mat, 28)
+		_add_cyl(root, Vector3(bx, 0.039, 0.0), 5.0, 5.3, 0.078, plaza_mat, 24)
 		# Back Fortress Rampart Wall behind Base (doesn't block South sightline!)
-		_add_box(root, Vector3(bx + sg * 7.6, 1.45, 0.0), Vector3(1.8, 2.9, 15.0), stone_wall)
-		_add_box(root, Vector3(bx + sg * 7.6, 2.96, 0.0), Vector3(2.1, 0.24, 15.6), stone_trim)
+		_add_box(root, Vector3(bx + sg * 5.8, 1.35, 0.0), Vector3(1.6, 2.7, 11.4), stone_wall)
+		_add_box(root, Vector3(bx + sg * 5.8, 2.76, 0.0), Vector3(1.9, 0.22, 12.0), stone_trim)
 		# Twin Citadel Bastion Towers + Tall Team Banners!
-		for tz in [-7.8, 7.8]:
-			_add_cyl(root, Vector3(bx + sg * 6.8, 2.1, tz), 1.65, 1.95, 4.2, stone_wall, 10)
-			_add_cyl(root, Vector3(bx + sg * 6.8, 4.3, tz), 1.90, 1.90, 0.28, ac_m, 10)
-			_add_cyl(root, Vector3(bx + sg * 6.8, 5.4, tz), 0.10, 0.12, 2.4, gold_trim, 6)
-			_add_box(root, Vector3(bx + sg * 6.8 - sg * 0.65, 5.9, tz), Vector3(1.25, 0.85, 0.12), bn_m)
+		for tz in [-5.8, 5.8]:
+			_add_cyl(root, Vector3(bx + sg * 5.2, 1.9, tz), 1.35, 1.60, 3.8, stone_wall, 10)
+			_add_cyl(root, Vector3(bx + sg * 5.2, 3.9, tz), 1.55, 1.55, 0.24, ac_m, 10)
+			_add_cyl(root, Vector3(bx + sg * 5.2, 4.9, tz), 0.09, 0.11, 2.1, gold_trim, 6)
+			_add_box(root, Vector3(bx + sg * 5.2 - sg * 0.58, 5.35, tz), Vector3(1.15, 0.78, 0.12), bn_m)
 
 	# 5. Four Symmetric Mid Tactical Cover Pillars (real collision + cover for ranged/healers!)
 	var obstacles: Array[Dictionary] = []
@@ -149,40 +149,40 @@ static func build_gvg_arena(world_root: Node3D) -> Dictionary:
 		var wx: float = p_sim.x - 52.0
 		var wz: float = p_sim.y - 52.0
 		var is_west: bool = wx < 0.0
-		_add_cyl(root, Vector3(wx, 0.20, wz), 1.75, 1.90, 0.40, stone_trim, 12)
-		_add_cyl(root, Vector3(wx, 1.65, wz), 1.25, 1.42, 2.70, stone_wall, 12)
-		_add_cyl(root, Vector3(wx, 3.08, wz), 1.50, 1.38, 0.28, blue_stone if is_west else red_stone, 12)
+		_add_cyl(root, Vector3(wx, 0.18, wz), 1.48, 1.62, 0.36, stone_trim, 12)
+		_add_cyl(root, Vector3(wx, 1.45, wz), 1.05, 1.22, 2.40, stone_wall, 12)
+		_add_cyl(root, Vector3(wx, 2.72, wz), 1.30, 1.18, 0.24, blue_stone if is_west else red_stone, 12)
 		obstacles.append({"pos": p_sim, "r": COVER_PILLAR_R})
 
 	# 6. Perimeter Battlefield Battlement Walls (Tall North backdrop, Low South wall -> 100% clear 2.5D South camera view!)
-	_add_box(root, Vector3(  0.0, 1.55, -28.8), Vector3(92.0, 3.10, 1.8), stone_wall)
-	_add_box(root, Vector3(  0.0, 3.16, -28.8), Vector3(92.6, 0.24, 2.1), stone_trim)
-	_add_box(root, Vector3(  0.0, 0.42,  28.8), Vector3(92.0, 0.84, 1.6), stone_wall)
-	_add_box(root, Vector3(  0.0, 0.88,  28.8), Vector3(92.4, 0.16, 1.9), stone_trim)
-	_add_box(root, Vector3(-45.2, 1.10,   0.0), Vector3( 1.8, 2.20, 58.6), stone_wall)
-	_add_box(root, Vector3( 45.2, 1.10,   0.0), Vector3( 1.8, 2.20, 58.6), stone_wall)
+	_add_box(root, Vector3(  0.0, 1.45, -19.2), Vector3(58.0, 2.90, 1.6), stone_wall)
+	_add_box(root, Vector3(  0.0, 2.96, -19.2), Vector3(58.6, 0.22, 1.9), stone_trim)
+	_add_box(root, Vector3(  0.0, 0.40,  19.2), Vector3(58.0, 0.80, 1.4), stone_wall)
+	_add_box(root, Vector3(  0.0, 0.84,  19.2), Vector3(58.4, 0.16, 1.7), stone_trim)
+	_add_box(root, Vector3(-28.4, 1.05,   0.0), Vector3( 1.6, 2.10, 39.6), stone_wall)
+	_add_box(root, Vector3( 28.4, 1.05,   0.0), Vector3( 1.6, 2.10, 39.6), stone_wall)
 	# Decorative North Wall Team Banners (Blue West / Gold Center / Red East)
-	for bx_n in [-30.0, -16.0, 0.0, 16.0, 30.0]:
+	for bx_n in [-20.0, -10.0, 0.0, 10.0, 20.0]:
 		var b_m: Material = gold_trim if absf(bx_n) < 1.0 else (blue_banner if bx_n < 0.0 else red_banner)
-		_add_box(root, Vector3(bx_n, 2.35, -27.75), Vector3(1.4, 1.8, 0.14), b_m)
+		_add_box(root, Vector3(bx_n, 2.15, -18.25), Vector3(1.3, 1.6, 0.14), b_m)
 
 	# 7. Zero-Light Glowing Rune Braziers & Perimeter Moss Hedges (Batched into ~2 static draw calls -> +2x beauty, ~0% GPU!)
 	var ember_mat := _make_solid_mat(Color(1.0, 0.72, 0.24), 0.35, 0.0, Color(1.0, 0.56, 0.14), 1.35)
 	var hedge_mat := _make_solid_mat(Color(0.20, 0.38, 0.22), 0.94, 0.0)
 	var hedge_hi := _make_solid_mat(Color(0.28, 0.48, 0.26), 0.92, 0.0)
 	for br_p in [
-		Vector3(-22.0, 0.0, -5.8), Vector3(-22.0, 0.0, 5.8),
-		Vector3( 22.0, 0.0, -5.8), Vector3( 22.0, 0.0, 5.8),
-		Vector3( -9.5, 0.0, -9.5), Vector3(  9.5, 0.0, -9.5),
-		Vector3( -9.5, 0.0,  9.5), Vector3(  9.5, 0.0,  9.5),
+		Vector3(-13.5, 0.0, -4.6), Vector3(-13.5, 0.0, 4.6),
+		Vector3( 13.5, 0.0, -4.6), Vector3( 13.5, 0.0, 4.6),
+		Vector3( -6.2, 0.0, -6.2), Vector3(  6.2, 0.0, -6.2),
+		Vector3( -6.2, 0.0,  6.2), Vector3(  6.2, 0.0,  6.2),
 	]:
-		_add_cyl(root, br_p + Vector3(0.0, 0.55, 0.0), 0.44, 0.56, 1.10, stone_wall, 8)
-		_add_cyl(root, br_p + Vector3(0.0, 1.16, 0.0), 0.52, 0.46, 0.16, stone_trim, 8)
-		_add_cyl(root, br_p + Vector3(0.0, 1.28, 0.0), 0.36, 0.24, 0.18, ember_mat, 8)
-	for hx in [-34.0, -24.0, -14.0, -4.0, 4.0, 14.0, 24.0, 34.0]:
-		_add_box(root, Vector3(hx, 0.52, -26.8), Vector3(4.2, 1.05, 1.4), hedge_mat)
-		_add_box(root, Vector3(hx + 0.4, 0.85, -26.5), Vector3(2.4, 0.75, 1.1), hedge_hi)
-		_add_box(root, Vector3(hx, 0.35,  27.2), Vector3(3.8, 0.70, 1.1), hedge_mat)
+		_add_cyl(root, br_p + Vector3(0.0, 0.50, 0.0), 0.38, 0.48, 1.00, stone_wall, 8)
+		_add_cyl(root, br_p + Vector3(0.0, 1.05, 0.0), 0.45, 0.40, 0.14, stone_trim, 8)
+		_add_cyl(root, br_p + Vector3(0.0, 1.16, 0.0), 0.32, 0.20, 0.16, ember_mat, 8)
+	for hx in [-22.0, -14.0, -6.0, 6.0, 14.0, 22.0]:
+		_add_box(root, Vector3(hx, 0.48, -17.6), Vector3(3.6, 0.96, 1.2), hedge_mat)
+		_add_box(root, Vector3(hx + 0.3, 0.78, -17.4), Vector3(2.0, 0.68, 0.95), hedge_hi)
+		_add_box(root, Vector3(hx, 0.32,  17.8), Vector3(3.2, 0.64, 1.0), hedge_mat)
 
 	# Batch all static opaque arena props/walls/hedges/braziers into spatial chunks (minimal WebGL2 draw calls!)
 	MeshBatcher.batch_hub_into_chunks(root, [])

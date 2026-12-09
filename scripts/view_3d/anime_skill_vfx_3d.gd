@@ -35,7 +35,53 @@ static var _mesh_unit_plane: PlaneMesh = null
 static var _mesh_unit_quad: QuadMesh = null
 static var _mesh_unit_sphere: SphereMesh = null
 static var _arc_ribbon_cache: Dictionary = {}
+static var _prim_mesh_cache: Dictionary = {}
 static var force_lite_vfx: bool = false
+
+
+static func _cached_sphere(r: float, h: float, segs: int = 12, rings: int = 6) -> SphereMesh:
+	var es: int = mini(segs, 10) if is_lite_vfx() else segs
+	var er: int = mini(rings, 6) if is_lite_vfx() else rings
+	var k: String = "sp|%.2f|%.2f|%d|%d" % [snappedf(r, 0.05), snappedf(h, 0.05), es, er]
+	if _prim_mesh_cache.has(k):
+		return _prim_mesh_cache[k] as SphereMesh
+	var m := SphereMesh.new()
+	m.radius = r; m.height = h; m.radial_segments = es; m.rings = er
+	_prim_mesh_cache[k] = m
+	return m
+
+
+static func _cached_box(sz: Vector3) -> BoxMesh:
+	var k: String = "bx|%.2f|%.2f|%.2f" % [snappedf(sz.x, 0.02), snappedf(sz.y, 0.02), snappedf(sz.z, 0.02)]
+	if _prim_mesh_cache.has(k):
+		return _prim_mesh_cache[k] as BoxMesh
+	var m := BoxMesh.new()
+	m.size = sz
+	_prim_mesh_cache[k] = m
+	return m
+
+
+static func _cached_cyl(rt: float, rb: float, h: float, segs: int = 8) -> CylinderMesh:
+	var es: int = mini(segs, 8) if is_lite_vfx() else segs
+	var k: String = "cy|%.2f|%.2f|%.2f|%d" % [snappedf(rt, 0.05), snappedf(rb, 0.05), snappedf(h, 0.05), es]
+	if _prim_mesh_cache.has(k):
+		return _prim_mesh_cache[k] as CylinderMesh
+	var m := CylinderMesh.new()
+	m.top_radius = rt; m.bottom_radius = rb; m.height = h; m.radial_segments = es
+	_prim_mesh_cache[k] = m
+	return m
+
+
+static func _cached_torus(ri: float, ro: float, rings: int = 20, rsegs: int = 6) -> TorusMesh:
+	var er: int = mini(rings, 16) if is_lite_vfx() else rings
+	var es: int = mini(rsegs, 6) if is_lite_vfx() else rsegs
+	var k: String = "to|%.2f|%.2f|%d|%d" % [snappedf(ri, 0.05), snappedf(ro, 0.05), er, es]
+	if _prim_mesh_cache.has(k):
+		return _prim_mesh_cache[k] as TorusMesh
+	var m := TorusMesh.new()
+	m.inner_radius = ri; m.outer_radius = ro; m.rings = er; m.ring_segments = es
+	_prim_mesh_cache[k] = m
+	return m
 
 
 static func is_lite_vfx() -> bool:
@@ -789,10 +835,7 @@ func _sync_heal_zones_3d(sim) -> void:
 			zroot.add_child(q_out)
 			var rise_rings: Array[Dictionary] = []
 			for ri in range(2):
-				var tm := TorusMesh.new()
-				tm.inner_radius = hr * (0.46 + float(ri) * 0.24)
-				tm.outer_radius = tm.inner_radius + 0.055
-				tm.rings = 32; tm.ring_segments = 8
+				var tm: TorusMesh = _cached_torus(hr * (0.46 + float(ri) * 0.24), hr * (0.46 + float(ri) * 0.24) + 0.055, 24, 6)
 				var rmat := StandardMaterial3D.new()
 				rmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 				rmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -1148,9 +1191,7 @@ func _spawn_skill_vfx_3d(sv: Dictionary) -> Dictionary:
 		bomb.position = from3
 		var b_sc: float = 1.22 if is_m else 1.00
 		var body_mi := MeshInstance3D.new()
-		var sp_b := SphereMesh.new()
-		sp_b.radius = 0.22 * b_sc; sp_b.height = 0.44 * b_sc; sp_b.radial_segments = 14; sp_b.rings = 8
-		body_mi.mesh = sp_b
+		body_mi.mesh = _cached_sphere(0.22 * b_sc, 0.44 * b_sc, 12, 6)
 		var body_mat := StandardMaterial3D.new()
 		body_mat.albedo_color = Color(0.18, 0.24, 0.34) if is_m else Color(0.22, 0.20, 0.26)
 		body_mat.metallic = 0.55; body_mat.roughness = 0.35
@@ -1160,9 +1201,7 @@ func _spawn_skill_vfx_3d(sv: Dictionary) -> Dictionary:
 		bomb.add_child(body_mi)
 
 		var band_mi := MeshInstance3D.new()
-		var cyl_b := CylinderMesh.new()
-		cyl_b.top_radius = 0.245 * b_sc; cyl_b.bottom_radius = 0.245 * b_sc; cyl_b.height = 0.085 * b_sc; cyl_b.radial_segments = 14
-		band_mi.mesh = cyl_b
+		band_mi.mesh = _cached_cyl(0.245 * b_sc, 0.245 * b_sc, 0.085 * b_sc, 10)
 		var band_mat := StandardMaterial3D.new()
 		band_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		band_mat.albedo_color = c_glow
@@ -1171,18 +1210,14 @@ func _spawn_skill_vfx_3d(sv: Dictionary) -> Dictionary:
 		bomb.add_child(band_mi)
 
 		var cap_mi := MeshInstance3D.new()
-		var cap_c := CylinderMesh.new()
-		cap_c.top_radius = 0.08 * b_sc; cap_c.bottom_radius = 0.11 * b_sc; cap_c.height = 0.14 * b_sc; cap_c.radial_segments = 10
-		cap_mi.mesh = cap_c
+		cap_mi.mesh = _cached_cyl(0.08 * b_sc, 0.11 * b_sc, 0.14 * b_sc, 8)
 		cap_mi.position.y = 0.23 * b_sc
 		cap_mi.material_override = body_mat
 		cap_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		bomb.add_child(cap_mi)
 
 		var halo_mi := MeshInstance3D.new()
-		var sp_h := SphereMesh.new()
-		sp_h.radius = 0.36 * b_sc; sp_h.height = 0.72 * b_sc; sp_h.radial_segments = 12; sp_h.rings = 6
-		halo_mi.mesh = sp_h
+		halo_mi.mesh = _cached_sphere(0.36 * b_sc, 0.72 * b_sc, 10, 6)
 		var halo_mat := StandardMaterial3D.new()
 		halo_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		halo_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -1195,8 +1230,7 @@ func _spawn_skill_vfx_3d(sv: Dictionary) -> Dictionary:
 
 		# 2. 7 Luminous Parabolic Trail Motes following the grenade arc!
 		var trail_dots: Array[MeshInstance3D] = []
-		var dot_mesh := SphereMesh.new()
-		dot_mesh.radius = 0.095 * b_sc; dot_mesh.height = 0.19 * b_sc; dot_mesh.radial_segments = 8; dot_mesh.rings = 4
+		var dot_mesh: SphereMesh = _cached_sphere(0.095 * b_sc, 0.19 * b_sc, 8, 4)
 		for ti in range(7):
 			var td := MeshInstance3D.new()
 			td.mesh = dot_mesh
@@ -1236,8 +1270,7 @@ func _spawn_skill_vfx_3d(sv: Dictionary) -> Dictionary:
 
 		# 5. 8 Outward-Arcing Luminous Shrapnel Sparks bursting on detonation!
 		var sparks: Array[Dictionary] = []
-		var spk_mesh := SphereMesh.new()
-		spk_mesh.radius = 0.09; spk_mesh.height = 0.18; spk_mesh.radial_segments = 6; spk_mesh.rings = 4
+		var spk_mesh: SphereMesh = _cached_sphere(0.09, 0.18, 6, 4)
 		var spk_mat := StandardMaterial3D.new()
 		spk_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		spk_mat.albedo_color = c_glow.lightened(0.25)
@@ -1326,9 +1359,7 @@ func _spawn_skill_vfx_3d(sv: Dictionary) -> Dictionary:
 		sm_orb.set_shader_parameter("prog", 0.0)
 		mats.append(sm_orb)
 		var orb := MeshInstance3D.new()
-		var sp := SphereMesh.new()
-		sp.radius = 1.0; sp.height = 2.0; sp.radial_segments = 24; sp.rings = 14
-		orb.mesh = sp
+		orb.mesh = _mesh_unit_sphere
 		orb.material_override = sm_orb
 		orb.position.y = rad * 0.34
 		orb.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -1350,9 +1381,7 @@ func _spawn_skill_vfx_3d(sv: Dictionary) -> Dictionary:
 
 		# Dark obsidian-violet gravity singularity core + tilted glowing Event Horizon accretion ring!
 		var core_orb := MeshInstance3D.new()
-		var csp := SphereMesh.new()
-		csp.radius = 0.32; csp.height = 0.64; csp.radial_segments = 14; csp.rings = 8
-		core_orb.mesh = csp
+		core_orb.mesh = _cached_sphere(0.32, 0.64, 12, 6)
 		var cmat := StandardMaterial3D.new()
 		cmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		cmat.albedo_color = Color(0.06, 0.03, 0.14)
@@ -1360,12 +1389,10 @@ func _spawn_skill_vfx_3d(sv: Dictionary) -> Dictionary:
 		core_orb.position.y = 0.68
 		core_orb.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		var acc_ring := MeshInstance3D.new()
-		var acc_tm := TorusMesh.new()
-		acc_tm.inner_radius = 0.38; acc_tm.outer_radius = 0.45; acc_tm.rings = 24; acc_tm.ring_segments = 8
 		var acc_m := StandardMaterial3D.new()
 		acc_m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		acc_m.albedo_color = c_mid
-		acc_ring.mesh = acc_tm; acc_ring.material_override = acc_m
+		acc_ring.mesh = _cached_torus(0.38, 0.45, 20, 6); acc_ring.material_override = acc_m
 		acc_ring.rotation = Vector3(0.45, 0.0, 0.28)
 		acc_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		core_orb.add_child(acc_ring)
@@ -1425,9 +1452,7 @@ func _spawn_skill_vfx_3d(sv: Dictionary) -> Dictionary:
 			var p1: Vector3 = zig_pts[zi + 1]
 			var seg_len: float = p0.distance_to(p1)
 			var seg_mi := MeshInstance3D.new()
-			var scyl := CylinderMesh.new()
-			scyl.top_radius = 0.055; scyl.bottom_radius = 0.055; scyl.height = seg_len; scyl.radial_segments = 6
-			seg_mi.mesh = scyl
+			seg_mi.mesh = _cached_cyl(0.055, 0.055, seg_len, 6)
 			seg_mi.material_override = zig_m
 			seg_mi.position = (p0 + p1) * 0.5 - Vector3(0.0, sky_y * 0.5, 0.0)
 			var dir_z: Vector3 = (p1 - p0).normalized()
@@ -1466,8 +1491,7 @@ func _spawn_skill_vfx_3d(sv: Dictionary) -> Dictionary:
 		root.add_child(ch_n)
 		mats.append(ch_pk["mat"] as ShaderMaterial)
 		# Interlocking 3D Metallic Soul-Chain Link Rings spaced cleanly along the tether!
-		var link_tm := TorusMesh.new()
-		link_tm.inner_radius = 0.075; link_tm.outer_radius = 0.115; link_tm.rings = 10; link_tm.ring_segments = 6
+		var link_tm: TorusMesh = _cached_torus(0.075, 0.115, 10, 6)
 		var link_m := StandardMaterial3D.new()
 		link_m.albedo_color = Color(0.28, 0.24, 0.36)
 		link_m.emission_enabled = true; link_m.emission = c_edge; link_m.emission_energy_multiplier = 0.55
@@ -1520,18 +1544,14 @@ func _spawn_skill_vfx_3d(sv: Dictionary) -> Dictionary:
 			var sm_dm := _make_dome_mat(c_main, Color.WHITE, 0.52)
 			mats.append(sm_dm)
 			var dm := MeshInstance3D.new()
-			var sp := SphereMesh.new()
-			sp.radius = 1.0; sp.height = 2.0; sp.radial_segments = 18; sp.rings = 8
-			dm.mesh = sp; dm.material_override = sm_dm
+			dm.mesh = _mesh_unit_sphere; dm.material_override = sm_dm
 			dm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			root.add_child(dm)
 			dome_n = dm
 		var rise_rings: Array[Dictionary] = []
 		var n_rr: int = 3 if style_s == "frenzy_burst" else 1
 		for ri in range(n_rr):
-			var tm := TorusMesh.new()
-			tm.inner_radius = 0.72 + float(ri) * 0.14; tm.outer_radius = 0.78 + float(ri) * 0.14
-			tm.rings = 28; tm.ring_segments = 8
+			var tm: TorusMesh = _cached_torus(0.72 + float(ri) * 0.14, 0.78 + float(ri) * 0.14, 24, 6)
 			var rmat := StandardMaterial3D.new()
 			rmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 			rmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -1563,8 +1583,7 @@ func _spawn_skill_vfx_3d(sv: Dictionary) -> Dictionary:
 		var outer_mi := _make_ground_quad(rad * 2.06, sm_o, 0.11)
 		root.add_child(outer_mi)
 		var puffs: Array[Dictionary] = []
-		var pm_s := SphereMesh.new()
-		pm_s.radius = 0.56; pm_s.height = 0.72; pm_s.radial_segments = 12; pm_s.rings = 6
+		var pm_s: SphereMesh = _cached_sphere(0.56, 0.72, 10, 6)
 		for pi in range(5):
 			var pa: float = float(pi) * (TAU / 5.0) + 0.3
 			var pr_d: float = rad * (0.28 if pi == 0 else 0.54)
@@ -1596,9 +1615,7 @@ func _spawn_skill_vfx_3d(sv: Dictionary) -> Dictionary:
 		root.add_child(ring_mi)
 		var rise_rings: Array[Dictionary] = []
 		for ri in range(2):
-			var tm := TorusMesh.new()
-			tm.inner_radius = 0.72 + float(ri) * 0.14; tm.outer_radius = 0.77 + float(ri) * 0.14
-			tm.rings = 28; tm.ring_segments = 8
+			var tm: TorusMesh = _cached_torus(0.72 + float(ri) * 0.14, 0.77 + float(ri) * 0.14, 24, 6)
 			var rmat := StandardMaterial3D.new()
 			rmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 			rmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -1626,9 +1643,7 @@ func _spawn_skill_vfx_3d(sv: Dictionary) -> Dictionary:
 		var sm_dm := _make_dome_mat(c_a, Color.WHITE, 0.50)
 		mats.append(sm_dm)
 		var dm := MeshInstance3D.new()
-		var sp := SphereMesh.new()
-		sp.radius = 1.0; sp.height = 2.0; sp.radial_segments = 18; sp.rings = 8
-		dm.mesh = sp; dm.material_override = sm_dm
+		dm.mesh = _mesh_unit_sphere; dm.material_override = sm_dm
 		dm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		root.add_child(dm)
 		return {
@@ -1647,9 +1662,7 @@ func _spawn_skill_vfx_3d(sv: Dictionary) -> Dictionary:
 		var sm_dm := _make_dome_mat(c_sky, c_w, 0.44)
 		mats.append(sm_dm)
 		var dm := MeshInstance3D.new()
-		var sp := SphereMesh.new()
-		sp.radius = 1.0; sp.height = 2.0; sp.radial_segments = 18; sp.rings = 8
-		dm.mesh = sp; dm.material_override = sm_dm
+		dm.mesh = _mesh_unit_sphere; dm.material_override = sm_dm
 		dm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		root.add_child(dm)
 		var rise_rings: Array[Dictionary] = []
@@ -1661,8 +1674,7 @@ func _spawn_skill_vfx_3d(sv: Dictionary) -> Dictionary:
 	if vk == "hat_vanish":
 		## Ghost Hood Auto-Vanish: Pure Curling Violet-Crimson Shadow Smoke Burst (NO generic floor circle!)
 		var puffs: Array[Dictionary] = []
-		var pm_s := SphereMesh.new()
-		pm_s.radius = 0.48; pm_s.height = 0.64; pm_s.radial_segments = 12; pm_s.rings = 6
+		var pm_s: SphereMesh = _cached_sphere(0.48, 0.64, 10, 6)
 		for pi in range(6):
 			var pa: float = float(pi) * (TAU / 6.0) + 0.2
 			var pmat := StandardMaterial3D.new()
@@ -1703,9 +1715,7 @@ func _spawn_skill_vfx_3d(sv: Dictionary) -> Dictionary:
 			mats.append(b_pk["mat"] as ShaderMaterial)
 		var rise_rings: Array[Dictionary] = []
 		for ri in range(2):
-			var tm := TorusMesh.new()
-			tm.inner_radius = 0.66 + float(ri) * 0.14; tm.outer_radius = 0.71 + float(ri) * 0.14
-			tm.rings = 24; tm.ring_segments = 8
+			var tm: TorusMesh = _cached_torus(0.66 + float(ri) * 0.14, 0.71 + float(ri) * 0.14, 20, 6)
 			var rmat := StandardMaterial3D.new()
 			rmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 			rmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -1730,9 +1740,7 @@ func _spawn_skill_vfx_3d(sv: Dictionary) -> Dictionary:
 		var sm_dm := _make_dome_mat(c_st, c_w, 0.64)
 		mats.append(sm_dm)
 		var dm := MeshInstance3D.new()
-		var sp := SphereMesh.new()
-		sp.radius = 1.0; sp.height = 2.0; sp.radial_segments = 20; sp.rings = 8
-		dm.mesh = sp; dm.material_override = sm_dm
+		dm.mesh = _mesh_unit_sphere; dm.material_override = sm_dm
 		dm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		root.add_child(dm)
 		return {
@@ -1749,9 +1757,7 @@ func _spawn_skill_vfx_3d(sv: Dictionary) -> Dictionary:
 		var sm_pd := _make_dome_mat(Color(1.0, 0.88, 0.32), Color(1.0, 0.99, 0.90), 0.56)
 		mats.append(sm_pd)
 		var pd_dm := MeshInstance3D.new()
-		var sp_pd := SphereMesh.new()
-		sp_pd.radius = 1.0; sp_pd.height = 2.0; sp_pd.radial_segments = 20; sp_pd.rings = 8
-		pd_dm.mesh = sp_pd; pd_dm.material_override = sm_pd
+		pd_dm.mesh = _mesh_unit_sphere; pd_dm.material_override = sm_pd
 		pd_dm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		root.add_child(pd_dm)
 		return {"root": root, "kind": vk, "mats": mats, "ring_n": clk_mi, "dome": pd_dm, "base_rad": rad}
@@ -1763,8 +1769,7 @@ func _spawn_skill_vfx_3d(sv: Dictionary) -> Dictionary:
 		var br_mi := _make_ground_quad(rad * 2.0, sm_br, 0.12)
 		root.add_child(br_mi)
 		var shards: Array[Dictionary] = []
-		var sh_m := BoxMesh.new()
-		sh_m.size = Vector3(0.14, 0.34, 0.08)
+		var sh_m: BoxMesh = _cached_box(Vector3(0.14, 0.34, 0.08))
 		for si in range(8):
 			var sa: float = float(si) * (TAU / 8.0) + 0.18
 			var smat := StandardMaterial3D.new()
@@ -1779,14 +1784,13 @@ func _spawn_skill_vfx_3d(sv: Dictionary) -> Dictionary:
 		return {"root": root, "kind": vk, "mats": mats, "ring_n": br_mi, "shards": shards}
 
 	if vk == "death_shatter":
-		## 3D Soul-Ember Shatter Burst when a monster is slain (7 glowing diamond embers + floor ring!)
+		## 3D Soul-Ember Shatter Burst when a monster/fighter is slain (7 glowing diamond embers + floor ring!)
 		var sm_ds := _make_ring_mat(col.lightened(0.28), Color(0.36, 0.96, 1.0), 0.0)
 		mats.append(sm_ds)
 		var ds_mi := _make_ground_quad(rad * 1.75, sm_ds, 0.10)
 		root.add_child(ds_mi)
 		var shards_d: Array[Dictionary] = []
-		var dm_box := BoxMesh.new()
-		dm_box.size = Vector3(0.13, 0.13, 0.13)
+		var dm_box: BoxMesh = _cached_box(Vector3(0.13, 0.13, 0.13))
 		for di in range(7):
 			var da: float = float(di) * (TAU / 7.0) + 0.3
 			var dmat := StandardMaterial3D.new()

@@ -121,29 +121,32 @@ static func _draw_speed_boost_fx(_ci: CanvasItem, _cam: Camera3D, _sim, _u: Dict
 	return
 
 
-static func _draw_player_foot_hud(ci: CanvasItem, cam: Camera3D, font: Font, u: Dictionary, is_local: bool, is_enemy: bool, t_now: float, gvg_overhead: bool = false, gvg_team_col: String = "") -> void:
-	## Under-Feet Stacked Bar in Hub; Overhead RoV Team HP Bar + 🔵/🔴 Team Tag in GvG for instant 0.1s team readability!
+static func _draw_player_foot_hud(ci: CanvasItem, cam: Camera3D, font: Font, u: Dictionary, is_local: bool, is_enemy: bool, t_now: float, gvg_overhead: bool = false, gvg_team_col: String = "", is_spectator_view: bool = false) -> void:
+	## Ragnarok Online Style:
+	## - HP + White Shield + Mech Bar sits cleanly UNDER FEET (Self=Green, Allies=Blue, Enemies=ALWAYS Red!)
+	## - BIG Overhead Nameplate (15px) + Glowing 5-Pointed Vector Gold Star (★) for Real Human Players sits ABOVE HEAD!
 	if not bool(u.get("alive", true)):
 		return
 	var in_mech: bool = float(u.get("mech_active_t", 0.0)) > 0.0
-	var y_off: float = (1.68 if in_mech else 1.24) if gvg_overhead else 0.0
-	var p3: Vector3 = sim_to_3d(u["pos"] as Vector2, float(u.get("elev_y", 0.0)) + y_off)
-	if cam.is_position_behind(p3):
+	var elev_u: float = float(u.get("elev_y", 0.0))
+	var foot_p3: Vector3 = sim_to_3d(u["pos"] as Vector2, elev_u)
+	if cam.is_position_behind(foot_p3):
 		return
-	var sp: Vector2 = cam.unproject_position(p3)
-	var bw: float = 64.0 if in_mech else (54.0 if gvg_overhead else 56.0)
-	var bx: float = sp.x - bw * 0.5
-	var by: float = (sp.y - 6.0) if gvg_overhead else (sp.y + 13.0)
+	var foot_sp: Vector2 = cam.unproject_position(foot_p3)
+	var head_y_off: float = 1.78 if in_mech else 1.28
+	var head_p3: Vector3 = sim_to_3d(u["pos"] as Vector2, elev_u + head_y_off)
+	var head_sp: Vector2 = cam.unproject_position(head_p3) if not cam.is_position_behind(head_p3) else (foot_sp + Vector2(0.0, -56.0))
 
-	# 1. RoV HP + White Shield Bar (True Team Color in GvG: Blue Team = Bright Cyan-Blue, Red Team = Blazing Red, Local Self = Emerald!)
-	var hp_col: Color = Color(0.96, 0.24, 0.28) if is_enemy else (Color(0.22, 0.90, 0.44) if is_local else Color(0.28, 0.78, 1.00))
-	if gvg_overhead:
-		if is_local:
-			hp_col = Color(0.24, 0.96, 0.48)
-		elif gvg_team_col == "red":
-			hp_col = Color(1.00, 0.18, 0.20)
-		elif gvg_team_col == "blue":
-			hp_col = Color(0.18, 0.72, 1.00)
+	var bw: float = 68.0 if in_mech else (58.0 if gvg_overhead else 56.0)
+	var bx: float = foot_sp.x - bw * 0.5
+	var by: float = foot_sp.y + 10.0
+
+	# 1. RoV/RO Under-Feet HP + White Shield Bar:
+	#    Self = Bright Emerald Green | Your Team = Bright Blue | Opponents = ALWAYS Blazing Red!
+	#    (Spectator Bot-vs-Bot view shows Blue side vs Red side so both teams read clearly.)
+	var hp_col: Color = Color(1.00, 0.18, 0.20) if is_enemy else (Color(0.24, 0.96, 0.48) if is_local else Color(0.18, 0.72, 1.00))
+	if gvg_overhead and is_spectator_view:
+		hp_col = Color(1.00, 0.18, 0.20) if gvg_team_col == "red" else Color(0.18, 0.72, 1.00)
 	_draw_rov_hp_shield_bar(
 		ci, Rect2(bx, by, bw, 7.0 if gvg_overhead else 6.0),
 		float(u.get("hp", 1)), float(u.get("max_hp", 1)), float(u.get("shield", 0.0)),
@@ -172,7 +175,7 @@ static func _draw_player_foot_hud(ci: CanvasItem, cam: Camera3D, font: Font, u: 
 		if mg > 0.01:
 			ci.draw_rect(Rect2(bx, my, bw * mg, 3.5), gc)
 
-	# 3. Clean Name Label + Real Glowing 5-Pointed Vector Gold Star ONLY on Real Human Players!
+	# 3. BIG Crisp Overhead Nameplate (15px!) + Real Glowing 5-Pointed Vector Gold Star ONLY on Real Human Players!
 	var is_human: bool = is_local or (not bool(u.get("is_bot", true)))
 	var base_nm: String = ""
 	if in_mech:
@@ -181,26 +184,29 @@ static func _draw_player_foot_hud(ci: CanvasItem, cam: Camera3D, font: Font, u: 
 	else:
 		base_nm = str(u.get("name_th", "อัศวินของคุณ" if is_local else "พันธมิตร"))
 	var nm: String = base_nm
-	var nw: float = font.get_string_size(nm, HORIZONTAL_ALIGNMENT_LEFT, -1, 11).x
-	var ny: float = (by - 4.0) if gvg_overhead else (my + 15.0)
-	var nc: Color = Color(1.0, 0.94, 0.44) if is_human else (Color(1.0, 0.56, 0.56) if (gvg_team_col == "red" or (not gvg_overhead and is_enemy)) else Color(0.76, 0.92, 1.0))
-	var star_pad: float = 14.0 if (gvg_overhead and is_human) else 0.0
-	var pill_w: float = nw + star_pad + 10.0
-	var pill_x: float = sp.x - pill_w * 0.5
-	ci.draw_rect(Rect2(pill_x, ny - 11.0, pill_w, 14.0), Color(0.03, 0.04, 0.08, 0.80))
+	var name_fs: int = 15 if gvg_overhead else 13
+	var nw: float = font.get_string_size(nm, HORIZONTAL_ALIGNMENT_LEFT, -1, name_fs).x
+	var ny: float = (head_sp.y - 6.0) if gvg_overhead else (my + 16.0)
+	var show_red_nm: bool = (gvg_team_col == "red") if (gvg_overhead and is_spectator_view) else is_enemy
+	var nc: Color = Color(1.0, 0.95, 0.46) if is_human else (Color(1.0, 0.56, 0.54) if show_red_nm else Color(0.76, 0.93, 1.0))
+	var star_pad: float = 18.0 if (gvg_overhead and is_human) else 0.0
+	var pill_w: float = nw + star_pad + 14.0
+	var pill_h: float = float(name_fs) + 6.0
+	var pill_x: float = (head_sp.x if gvg_overhead else foot_sp.x) - pill_w * 0.5
+	ci.draw_rect(Rect2(pill_x, ny - float(name_fs) - 1.0, pill_w, pill_h), Color(0.03, 0.04, 0.08, 0.84))
 	if gvg_overhead and is_human:
-		var sc_st := Vector2(pill_x + 9.0, ny - 4.0)
+		var sc_st := Vector2(pill_x + 11.0, ny - float(name_fs) * 0.36)
 		var pts := PackedVector2Array()
 		for si in range(10):
 			var sa: float = -PI * 0.5 + float(si) * (PI / 5.0)
-			var sr: float = 5.2 if (si % 2 == 0) else 2.3
+			var sr: float = 6.2 if (si % 2 == 0) else 2.8
 			pts.append(sc_st + Vector2(cos(sa) * sr, sin(sa) * sr))
 		ci.draw_colored_polygon(pts, Color(1.0, 0.90, 0.24, 1.0))
-	ci.draw_string(font, Vector2(pill_x + 5.0 + star_pad, ny), nm, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, nc)
-	# 4. Enemy-only Status Pill (zero noisy incoming CC text shouts on local player!)
+	ci.draw_string(font, Vector2(pill_x + 7.0 + star_pad, ny), nm, HORIZONTAL_ALIGNMENT_LEFT, -1, name_fs, nc)
+	# 4. Enemy-only Status Pill above Overhead Name (zero noisy incoming CC text shouts on local player!)
 	if not is_local:
-		var pill_y: float = (ny - 18.0) if gvg_overhead else (by - 18.0)
-		_draw_unit_status_pill(ci, font, sp.x, pill_y, u, t_now, false)
+		var pill_y: float = (ny - float(name_fs) - 14.0) if gvg_overhead else (by - 18.0)
+		_draw_unit_status_pill(ci, font, head_sp.x if gvg_overhead else foot_sp.x, pill_y, u, t_now, false)
 
 
 static func _draw_unit_status_pill(ci: CanvasItem, font: Font, cx: float, top_y: float, u: Dictionary, t_now: float, is_local: bool = false) -> void:
@@ -608,11 +614,11 @@ static func draw_all(ci: CanvasItem, g: Node3D) -> void:
 		_draw_speed_boost_fx(ci, cam, sim, al_sp, t_now)
 	_draw_target_lock(ci, cam, font, g, hpos_0, t_now)
 
-	# 5. RoV HP + Shield + Mech Bar (Overhead with 🔵/🔴 Team Colors in GvG; Under-Feet in Hub!)
+	# 5. RO Under-Feet HP + Shield + Mech Bar + BIG Overhead Nameplate (Enemies ALWAYS Red on ANY team!)
 	var gvg_on_ov: bool = ("online_ws" in g and g.online_ws != null and bool(g.online_ws.gvg_active))
 	var my_spec_ov: bool = (gvg_on_ov and bool(g.online_ws.my_spectator))
 	if not my_spec_ov:
-		_draw_player_foot_hud(ci, cam, font, sim.hero, true, false, t_now, gvg_on_ov, str(g.online_ws.my_team) if gvg_on_ov else "")
+		_draw_player_foot_hud(ci, cam, font, sim.hero, true, false, t_now, gvg_on_ov, str(g.online_ws.my_team) if gvg_on_ov else "", false)
 	for al in sim.party_allies:
 		_draw_player_foot_hud(ci, cam, font, al, false, false, t_now)
 	if "online_ws" in g and g.online_ws != null:
@@ -625,7 +631,7 @@ static func draw_all(ci: CanvasItem, g: Node3D) -> void:
 				if is_crowd and hpos_ov.distance_squared_to(rp_d["pos"] as Vector2) > 784.0:
 					continue
 				AnimeVfx.draw_unit_anime_statuses(ci, cam, rp_d, t_now, is_crowd)
-				_draw_player_foot_hud(ci, cam, font, rp_d, false, is_en_r, t_now, gvg_on_ov, str(rp_d.get("gvg_team", "")) if gvg_on_ov else "")
+				_draw_player_foot_hud(ci, cam, font, rp_d, false, is_en_r, t_now, gvg_on_ov, str(rp_d.get("gvg_team", "")) if gvg_on_ov else "", my_spec_ov)
 
 	# 6. Monsters & Bosses Overhead Names + Slim RoV HP/Shield Bars (hidden during Online GvG 20v20!)
 	var hide_pve_mobs: bool = ("online_ws" in g and g.online_ws != null and bool(g.online_ws.gvg_active))
@@ -810,7 +816,7 @@ static func draw_all(ci: CanvasItem, g: Node3D) -> void:
 		elif is_miss_n:
 			c = Color.WHITE
 		c.a = al
-		var out_w: int = (9 if stack_i >= 3 else 8) if is_total_n else (8 if is_crit_n else 7)
+		var out_w: int = 4 if OS.has_feature("web") else ((9 if stack_i >= 3 else 8) if is_total_n else (8 if is_crit_n else 7))
 		# Soft rounded drop shadow (Desktop) + bold thick black outline + crisp plump fill!
 		if not OS.has_feature("web"):
 			ci.draw_string_outline(dmg_font, draw_p + Vector2(0.0, 3.0), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, out_w, Color(0.0, 0.0, 0.0, al * 0.45))

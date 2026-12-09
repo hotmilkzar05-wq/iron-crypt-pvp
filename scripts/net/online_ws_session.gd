@@ -181,8 +181,8 @@ func is_remote_enemy(rp: Dictionary) -> bool:
 
 func get_my_gvg_base() -> Vector2:
 	if my_team == "red":
-		return Vector2(float(gvg_state.get("rx", 88.0)), float(gvg_state.get("ry", 52.0)))
-	return Vector2(float(gvg_state.get("bx", 16.0)), float(gvg_state.get("by", 52.0)))
+		return Vector2(float(gvg_state.get("rx", 73.0)), float(gvg_state.get("ry", 52.0)))
+	return Vector2(float(gvg_state.get("bx", 31.0)), float(gvg_state.get("by", 52.0)))
 
 
 func broadcast_skill_vfx(vfx_kind: String, from_p: Vector2, to_p: Vector2, rad: float, col: Color, is_mech: bool) -> void:
@@ -246,12 +246,19 @@ func step(dt: float, sim) -> void:
 		_send_dict({"t": "hello", "nm": my_name, "dev": my_device})
 		_send_dict({"t": "ping", "ts": Time.get_ticks_msec()})
 
-	# Receive incoming packets from Dedicated Room Server
+	# Receive incoming packets from Dedicated Room Server (coalesce queued `world` snapshots -> Anti-Spiral-of-Death on old PCs!)
+	var latest_world_pkt: Dictionary = {}
 	while peer != null and peer.get_available_packet_count() > 0:
 		var raw: PackedByteArray = peer.get_packet()
 		var parsed: Variant = bytes_to_var(raw)
 		if typeof(parsed) == TYPE_DICTIONARY:
-			_handle_packet(parsed as Dictionary, sim)
+			var pd_in: Dictionary = parsed as Dictionary
+			if str(pd_in.get("t", "")) == "world":
+				latest_world_pkt = pd_in
+			else:
+				_handle_packet(pd_in, sim)
+	if not latest_world_pkt.is_empty():
+		_handle_packet(latest_world_pkt, sim)
 
 	# Smoothly interpolate remote players every frame (60-144 FPS silk-smooth!)
 	for pid in remote_players.keys():

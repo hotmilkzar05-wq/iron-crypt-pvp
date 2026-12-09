@@ -11,19 +11,19 @@ const MechReg := preload("res://scripts/data/mech_registry.gd")
 const PORT: int = 8090
 const MAX_PER_TEAM: int = 20
 
-# Dedicated 88m x 56m Grand 3-Lane 20v20 GvG Battlefield (Sim coords; SIM_OFFSET = (52,52) = World (0,0,0))
+# Compact 54m x 36m 3-Lane PvP/GvG Battlefield (Sim coords; SIM_OFFSET = (52,52) = World (0,0,0))
 const FLAG_POS := Vector2(52.0, 52.0)
-const FLAG_RADIUS: float = 7.8
-const BLUE_BASE := Vector2(16.0, 52.0)
-const RED_BASE := Vector2(88.0, 52.0)
-const BASE_SAFE_R: float = 6.0
-const ARENA_MIN := Vector2(9.0, 25.0)
-const ARENA_MAX := Vector2(95.0, 79.0)
+const FLAG_RADIUS: float = 4.8
+const BLUE_BASE := Vector2(31.0, 52.0)
+const RED_BASE := Vector2(73.0, 52.0)
+const BASE_SAFE_R: float = 4.6
+const ARENA_MIN := Vector2(25.5, 34.5)
+const ARENA_MAX := Vector2(78.5, 69.5)
 const COVER_PILLARS: Array[Vector2] = [
-	Vector2(41.0, 41.0), Vector2(41.0, 63.0),
-	Vector2(63.0, 41.0), Vector2(63.0, 63.0),
+	Vector2(44.0, 44.5), Vector2(44.0, 59.5),
+	Vector2(60.0, 44.5), Vector2(60.0, 59.5),
 ]
-const COVER_PILLAR_R: float = 1.95
+const COVER_PILLAR_R: float = 1.65
 
 # Equalized Competitive PvP/GvG Constants (Lv.20, Tier 1 +0 Gear -> 100% Fair for ALL Humans & Bots!)
 const PVP_LEVEL: int = 20

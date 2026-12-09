@@ -120,17 +120,18 @@ func _ready() -> void:
 
 
 func _init_buttons() -> void:
-	## Authentic Arena of Valor (RoV) Muscle-Memory Layout!
-	## - Main 3-Skill Arc around Attack (Right Thumb): Attack (corner), Q (left), E (45 deg), Mech [R] (Ult top!)
-	## - Utility Row lined cleanly to the LEFT along the bottom: [Potion] [Chest] [Dash] (RoV Heal/Talent/Flicker!)
+	## User-Tuned RoV Layout:
+	## - Swapped Dash <-> Mech [R]: Dash is on the prime top-right thumb arc for instant dodge!
+	## - Mech [R] moved left & RAISED clearly above the [Potion] [Chest] utility row!
+	## - ALL skill buttons enlarged for effortless thumb tapping on phones (iPhone 8 -> large Android)!
 	_buttons = [
-		{"id": "atk",   "slot": -1, "off": Vector2(-88,  -88),  "rad": 50.0, "lbl": "โจมตี",  "col": Color(1.00, 0.80, 0.28)},
-		{"id": "q",     "slot": 0,  "off": Vector2(-202, -68),  "rad": 37.0, "lbl": "Q",       "col": Color(0.96, 0.42, 0.34)},
-		{"id": "e",     "slot": 1,  "off": Vector2(-174, -166), "rad": 37.0, "lbl": "E",       "col": Color(0.84, 0.48, 1.00)},
-		{"id": "mech",  "slot": 99, "off": Vector2(-82,  -204), "rad": 40.0, "lbl": "หุ่น R",  "col": Color(0.28, 0.88, 1.00)},
-		{"id": "dash",  "slot": 5,  "off": Vector2(-292, -54),  "rad": 28.0, "lbl": "พุ่ง",    "col": Color(0.32, 0.92, 1.00)},
-		{"id": "chest", "slot": 4,  "off": Vector2(-360, -54),  "rad": 28.0, "lbl": "เกราะ",   "col": Color(0.96, 0.78, 0.30)},
-		{"id": "pot",   "slot": 6,  "off": Vector2(-428, -54),  "rad": 28.0, "lbl": "ยา",      "col": Color(0.30, 0.96, 0.54)},
+		{"id": "atk",   "slot": -1, "off": Vector2(-86,  -86),  "rad": 58.0, "lbl": "โจมตี",  "col": Color(1.00, 0.80, 0.28)},
+		{"id": "q",     "slot": 0,  "off": Vector2(-216, -68),  "rad": 44.0, "lbl": "Q",       "col": Color(0.96, 0.42, 0.34)},
+		{"id": "e",     "slot": 1,  "off": Vector2(-188, -184), "rad": 44.0, "lbl": "E",       "col": Color(0.84, 0.48, 1.00)},
+		{"id": "dash",  "slot": 5,  "off": Vector2(-82,  -224), "rad": 44.0, "lbl": "พุ่ง",    "col": Color(0.32, 0.92, 1.00)},
+		{"id": "mech",  "slot": 99, "off": Vector2(-326, -158), "rad": 44.0, "lbl": "หุ่น R",  "col": Color(1.00, 0.72, 0.22)},
+		{"id": "chest", "slot": 4,  "off": Vector2(-326, -58),  "rad": 36.0, "lbl": "เกราะ",   "col": Color(0.96, 0.78, 0.30)},
+		{"id": "pot",   "slot": 6,  "off": Vector2(-416, -58),  "rad": 36.0, "lbl": "ยา",      "col": Color(0.30, 0.96, 0.54)},
 	]
 	for b in _buttons:
 		b["icon_tex"] = null
@@ -308,8 +309,8 @@ func handle_touch_input(event: InputEvent) -> bool:
 		var tid: int = te.index
 		var pos: Vector2 = te.position
 		if te.pressed:
-			# Reserve top-right Menu button corner so tapping [เมนู] ALWAYS reaches UI Button!
-			if pos.y <= 68.0 and pos.x >= vp.x - 190.0:
+			# Reserve top-right HUD buttons area so tapping [เปลี่ยนสาย/ของ] [ย้ายทีม] [ตั้งค่า] / [เมนู] ALWAYS reaches UI Buttons!
+			if pos.y <= 68.0 and pos.x >= vp.x - 360.0:
 				return false
 			# 1. Right-Side Auto-Scaled RoV Curved Thumb Buttons
 			for b in _buttons:
@@ -335,18 +336,24 @@ func handle_touch_input(event: InputEvent) -> bool:
 						_skill_in_cancel = false
 						skill_press_started.emit(sl)
 						return true
-			# 2. Generous Left-Lower Floating Follow-Thumb Joystick (x<46%, y>28% -> instant RoV walk response!)
-			if pos.x < vp.x * 0.46 and pos.y > vp.y * 0.28 and _joy_touch_id < 0:
+			# 2. If 1 finger is already on viewport for Pinch-to-Zoom, let the 2nd finger join Pinch Zoom from ANYWHERE!
+			if _cam_touches.size() == 1 and pos.y > 68.0:
+				_cam_touches[tid] = pos
+				var pts_p: Array = _cam_touches.values()
+				_cam_prev_pinch_dist = (pts_p[0] as Vector2).distance_to(pts_p[1] as Vector2)
+				return true
+			# 3. Generous Left-Lower Floating Follow-Thumb Joystick (x<44%, y>30% -> instant RoV walk response!)
+			if pos.x < vp.x * 0.44 and pos.y > vp.y * 0.30 and _joy_touch_id < 0:
 				_joy_touch_id = tid
 				_joy_origin = Vector2(
-					clampf(pos.x, sp.x + jrad + 14.0, vp.x * 0.44),
+					clampf(pos.x, sp.x + jrad + 14.0, vp.x * 0.42),
 					clampf(pos.y, vp.y * 0.30, vp.y - sp.y - jrad - 10.0)
 				)
 				_joy_knob = _joy_origin
 				joy_vector = Vector2.ZERO
 				_dirty_redraw = true
 				return true
-			# 3. Empty Viewport Area -> 2-Finger Pinch Zoom ALWAYS works (Normal & GM); 1-Finger Orbit ONLY in GM!
+			# 4. Empty Viewport Area -> 2-Finger Pinch Zoom ALWAYS works (Normal & GM); 1-Finger Orbit ONLY in GM!
 			if pos.y > 68.0 and _cam_touches.size() < 2:
 				_cam_touches[tid] = pos
 				if _cam_touches.size() == 2:

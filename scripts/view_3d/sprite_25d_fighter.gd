@@ -76,8 +76,8 @@ void fragment() {
 """
 	if _shared_quad_mesh == null:
 		_shared_quad_mesh = QuadMesh.new()
-		_shared_quad_mesh.size = Vector2(2.65, 2.65)
-		_shared_quad_mesh.center_offset = Vector3(0.0, 0.80, 0.0)
+		_shared_quad_mesh.size = Vector2(2.10, 2.10)
+		_shared_quad_mesh.center_offset = Vector3(0.0, 0.66, 0.0)
 	if _shared_shadow_mesh == null:
 		_shared_shadow_mesh = CylinderMesh.new()
 		_shared_shadow_mesh.top_radius = 0.58

@@ -614,10 +614,10 @@ static func build_3d_central_flag(parent: Node3D) -> Dictionary:
 	cloth.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	root.add_child(cloth)
 
-	# Ground Capture Zone Ring (Grand 88x56m Arena: r = 7.8m!)
+	# Ground Capture Zone Ring (Compact 54x36m Arena: tight r = 4.8m for intense brawls!)
 	var ring := MeshInstance3D.new()
 	var rm := TorusMesh.new()
-	rm.inner_radius = 7.52; rm.outer_radius = 7.85; rm.rings = 36; rm.ring_segments = 8
+	rm.inner_radius = 4.58; rm.outer_radius = 4.86; rm.rings = 32; rm.ring_segments = 8
 	ring.mesh = rm
 	ring.position.y = 0.14
 	var ring_mat := StandardMaterial3D.new()
@@ -628,17 +628,17 @@ static func build_3d_central_flag(parent: Node3D) -> Dictionary:
 	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	root.add_child(ring)
 
-	# Blue Base Safe Sanctuary Ring + Red Base Safe Sanctuary Ring (dynamic X for 1v1/3v3 vs 5v5-20v20!)
+	# Blue Base Safe Sanctuary Ring + Red Base Safe Sanctuary Ring (compact x = +-21.0, r = 4.6m!)
 	var blue_ring: MeshInstance3D = null
 	var red_ring: MeshInstance3D = null
 	for b_cfg in [
-		{"nm": "BlueSafeBaseRing", "x": -36.0, "col": Color(0.18, 0.68, 1.0, 0.74)},
-		{"nm": "RedSafeBaseRing",  "x":  36.0, "col": Color(1.00, 0.24, 0.24, 0.74)},
+		{"nm": "BlueSafeBaseRing", "x": -21.0, "col": Color(0.18, 0.68, 1.0, 0.74)},
+		{"nm": "RedSafeBaseRing",  "x":  21.0, "col": Color(1.00, 0.24, 0.24, 0.74)},
 	]:
 		var br := MeshInstance3D.new()
 		br.name = str(b_cfg["nm"])
 		var brm := TorusMesh.new()
-		brm.inner_radius = 5.72; brm.outer_radius = 6.02; brm.rings = 32; brm.ring_segments = 6
+		brm.inner_radius = 4.35; brm.outer_radius = 4.62; brm.rings = 28; brm.ring_segments = 6
 		br.mesh = brm
 		br.position = Vector3(float(b_cfg["x"]), 0.14, 0.0)
 		var bmat := StandardMaterial3D.new()
@@ -668,10 +668,10 @@ static func sync_3d_central_flag(refs: Dictionary, gvg_on: bool, st: Dictionary,
 		return
 	var br_node: MeshInstance3D = refs.get("blue_ring", null) as MeshInstance3D
 	if br_node != null:
-		br_node.position.x = float(st.get("bx", 16.0)) - 52.0
+		br_node.position.x = float(st.get("bx", 31.0)) - 52.0
 	var rr_node: MeshInstance3D = refs.get("red_ring", null) as MeshInstance3D
 	if rr_node != null:
-		rr_node.position.x = float(st.get("rx", 88.0)) - 52.0
+		rr_node.position.x = float(st.get("rx", 73.0)) - 52.0
 	var fo: String = str(st.get("fo", "neutral"))
 	var fc: bool = bool(st.get("fc", false))
 	var col: Color = Color(0.98, 0.86, 0.36)
