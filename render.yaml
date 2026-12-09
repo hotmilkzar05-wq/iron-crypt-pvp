@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: iron-crypt-pvp
+    runtime: docker
+    region: singapore
+    plan: free
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: IRON_CRYPT_WS_PORT
+        value: "8090"

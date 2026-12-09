@@ -1,0 +1,515 @@
+class_name MobileRovControls
+extends Control
+## IRON CRYPT — Auto-Fit Responsive RoV Touch Controls (All Phone Sizes & Aspects) + GM Touch Camera!
+## - Dynamically scales joystick, curved thumb arc buttons & safe-area margins for EVERY phone (iPhone SE -> 12 Pro Max -> Android 21:9 -> iPad!)
+## - Camera orbit/pinch gestures ONLY activate when `allow_camera_gestures = true` (GM Mode ON) so normal gameplay camera stays 100% locked & rock-steady!
+
+signal attack_held_changed(held: bool)
+signal skill_press_started(slot_idx: int)
+signal skill_drag_aim(slot_idx: int, drag_dir: Vector2)
+signal skill_released(slot_idx: int, drag_dir: Vector2, cancelled: bool)
+signal mech_pressed()
+signal camera_orbit_drag(delta_px: Vector2)
+signal camera_pinch_zoom(scale_ratio: float)
+
+const SkillIcons := preload("res://scripts/ui/skill_icon_atlas.gd")
+
+const BASE_JOY_RADIUS: float = 76.0
+const JOY_DEADZONE: float = 0.08
+const BASE_AIM_DRAG_RADIUS: float = 88.0
+const BASE_CANCEL_RADIUS: float = 44.0
+
+var active_mobile_mode: bool = false
+var allow_camera_gestures: bool = false # Strictly unlocked ONLY in GM Mode!
+var user_btn_scale: float = 1.00 # User-configurable RoV button size (0.70..1.30)
+var user_joy_scale: float = 1.00 # User-configurable left joystick size (0.75..1.25)
+var joy_vector: Vector2 = Vector2.ZERO
+var attack_held: bool = false
+
+var _joy_touch_id: int = -1
+var _joy_origin: Vector2 = Vector2(168.0, 560.0)
+var _joy_knob: Vector2 = Vector2(168.0, 560.0)
+var _joy_default_origin: Vector2 = Vector2(168.0, 560.0)
+
+var _atk_touch_id: int = -1
+var _skill_touch_id: int = -1
+var _skill_touch_slot: int = -1
+var _skill_touch_origin: Vector2 = Vector2.ZERO
+var _skill_touch_cur: Vector2 = Vector2.ZERO
+var _skill_drag_vec: Vector2 = Vector2.ZERO
+var _skill_in_cancel: bool = false
+var _cam_touches: Dictionary = {} # touch_id -> Vector2 last pos
+var _cam_prev_pinch_dist: float = 0.0
+
+var _buttons: Array[Dictionary] = []
+var _time_acc: float = 0.0
+var _redraw_acc: float = 0.0
+var _dirty_redraw: bool = true
+var _last_sync_sig: String = ""
+
+
+static func detect_mobile_device() -> bool:
+	if OS.has_feature("web_android") or OS.has_feature("web_ios") or OS.has_feature("android") or OS.has_feature("ios"):
+		return true
+	if OS.has_feature("web"):
+		# Accurate PC vs Mobile detection (ignores Windows touchscreen laptops via User-Agent + coarse pointer!)
+		var is_mob_js: Variant = JavaScriptBridge.eval("(/Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent)) || (window.matchMedia && window.matchMedia('(pointer: coarse)').matches && navigator.maxTouchPoints > 1 && Math.min(screen.width, screen.height) < 900)", true)
+		return bool(is_mob_js)
+	return false
+
+
+static func is_ios_web() -> bool:
+	if not OS.has_feature("web"):
+		return false
+	return bool(JavaScriptBridge.eval("/iPhone|iPad|iPod/i.test(navigator.userAgent)", true))
+
+
+static func toggle_fullscreen() -> String:
+	if OS.has_feature("web"):
+		var supported: bool = bool(JavaScriptBridge.eval("!!(document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen)", true))
+		var is_standalone: bool = bool(JavaScriptBridge.eval("!!(window.navigator.standalone || (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches))", true))
+		if is_ios_web() and not supported and not is_standalone:
+			JavaScriptBridge.eval("window.scrollTo(0, 1);", true)
+			return "ios_pwa_hint"
+		JavaScriptBridge.eval("""
+			(function() {
+				var doc = document;
+				var el = doc.documentElement;
+				var isFs = !!(doc.fullscreenElement || doc.webkitFullscreenElement);
+				if (!isFs) {
+					var req = el.requestFullscreen || el.webkitRequestFullscreen || el.msRequestFullscreen;
+					if (req) {
+						try {
+							var p = req.call(el);
+							if (p && p.then) {
+								p.then(function() {
+									if (screen.orientation && screen.orientation.lock) {
+										screen.orientation.lock('landscape').catch(function(){});
+									}
+								}).catch(function(){});
+							}
+						} catch(e) {}
+					}
+				} else {
+					var ex = doc.exitFullscreen || doc.webkitExitFullscreen || doc.msExitFullscreen;
+					if (ex) { try { ex.call(doc); } catch(e) {} }
+				}
+			})();
+		""", true)
+		return "toggled"
+	var cur_mode: DisplayServer.WindowMode = DisplayServer.window_get_mode()
+	if cur_mode == DisplayServer.WINDOW_MODE_FULLSCREEN or cur_mode == DisplayServer.WINDOW_MODE_EXCLUSIVE_FULLSCREEN:
+		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
+	else:
+		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN)
+	return "toggled"
+
+
+static func is_fullscreen_now() -> bool:
+	if OS.has_feature("web"):
+		return bool(JavaScriptBridge.eval("!!(document.fullscreenElement || document.webkitFullscreenElement || window.navigator.standalone)", true))
+	var m: DisplayServer.WindowMode = DisplayServer.window_get_mode()
+	return m == DisplayServer.WINDOW_MODE_FULLSCREEN or m == DisplayServer.WINDOW_MODE_EXCLUSIVE_FULLSCREEN
+
+
+func _ready() -> void:
+	set_anchors_preset(Control.PRESET_FULL_RECT)
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_init_buttons()
+	set_mobile_mode(detect_mobile_device())
+
+
+func _init_buttons() -> void:
+	## Authentic Arena of Valor (RoV) Muscle-Memory Layout!
+	## - Main 3-Skill Arc around Attack (Right Thumb): Attack (corner), Q (left), E (45 deg), Mech [R] (Ult top!)
+	## - Utility Row lined cleanly to the LEFT along the bottom: [Potion] [Chest] [Dash] (RoV Heal/Talent/Flicker!)
+	_buttons = [
+		{"id": "atk",   "slot": -1, "off": Vector2(-88,  -88),  "rad": 50.0, "lbl": "โจมตี",  "col": Color(1.00, 0.80, 0.28)},
+		{"id": "q",     "slot": 0,  "off": Vector2(-202, -68),  "rad": 37.0, "lbl": "Q",       "col": Color(0.96, 0.42, 0.34)},
+		{"id": "e",     "slot": 1,  "off": Vector2(-174, -166), "rad": 37.0, "lbl": "E",       "col": Color(0.84, 0.48, 1.00)},
+		{"id": "mech",  "slot": 99, "off": Vector2(-82,  -204), "rad": 40.0, "lbl": "หุ่น R",  "col": Color(0.28, 0.88, 1.00)},
+		{"id": "dash",  "slot": 5,  "off": Vector2(-292, -54),  "rad": 28.0, "lbl": "พุ่ง",    "col": Color(0.32, 0.92, 1.00)},
+		{"id": "chest", "slot": 4,  "off": Vector2(-360, -54),  "rad": 28.0, "lbl": "เกราะ",   "col": Color(0.96, 0.78, 0.30)},
+		{"id": "pot",   "slot": 6,  "off": Vector2(-428, -54),  "rad": 28.0, "lbl": "ยา",      "col": Color(0.30, 0.96, 0.54)},
+	]
+	for b in _buttons:
+		b["icon_tex"] = null
+		b["cd_v"] = 0.0
+		b["cd_max"] = 1.0
+		b["hold_v"] = 0.0
+		b["glow_ready"] = false
+
+
+func set_user_scales(btn_s: float, joy_s: float) -> void:
+	user_btn_scale = clampf(btn_s, 0.70, 1.30)
+	user_joy_scale = clampf(joy_s, 0.75, 1.25)
+	_dirty_redraw = true
+	queue_redraw()
+
+
+func _ui_scale() -> float:
+	var vp: Vector2 = get_viewport_rect().size
+	var short_side: float = minf(vp.x, vp.y)
+	var by_h: float = short_side / 720.0
+	var by_w: float = vp.x / 1220.0
+	return clampf(minf(by_h, by_w * 1.05), 0.54, 1.08)
+
+
+func _safe_pad() -> Vector2:
+	var vp: Vector2 = get_viewport_rect().size
+	var aspect: float = vp.x / maxf(1.0, vp.y)
+	var sx: float = (vp.x * 0.032) if aspect > 1.85 else 12.0
+	var sy: float = maxf(12.0, vp.y * 0.024)
+	return Vector2(sx, sy)
+
+
+func _joy_rad() -> float:
+	return BASE_JOY_RADIUS * _ui_scale() * user_joy_scale
+
+
+func _aim_rad() -> float:
+	return BASE_AIM_DRAG_RADIUS * _ui_scale()
+
+
+func _cancel_rad() -> float:
+	return BASE_CANCEL_RADIUS * _ui_scale()
+
+
+func _btn_rad(b: Dictionary) -> float:
+	return float(b["rad"]) * _ui_scale() * user_btn_scale
+
+
+func _btn_center(b: Dictionary) -> Vector2:
+	var vp: Vector2 = get_viewport_rect().size
+	var s: float = _ui_scale()
+	var sp: Vector2 = _safe_pad()
+	var off: Vector2 = (b["off"] as Vector2) * s * lerpf(1.0, user_btn_scale, 0.90)
+	var cx: float = vp.x - sp.x + off.x
+	var cy: float = vp.y - sp.y + off.y
+	return Vector2(maxf(_btn_rad(b) + 12.0, cx), maxf(_btn_rad(b) + 64.0, cy))
+
+
+func _cancel_center() -> Vector2:
+	var vp: Vector2 = get_viewport_rect().size
+	var s: float = _ui_scale()
+	var sp: Vector2 = _safe_pad()
+	return Vector2(vp.x - sp.x - 104.0 * s, clampf(vp.y - sp.y - 378.0 * s, 96.0, vp.y * 0.44))
+
+
+func set_mobile_mode(enabled: bool) -> void:
+	active_mobile_mode = enabled
+	visible = enabled
+	if not enabled:
+		_reset_all_touches()
+	queue_redraw()
+
+
+func _reset_all_touches() -> void:
+	_joy_touch_id = -1
+	joy_vector = Vector2.ZERO
+	_atk_touch_id = -1
+	if attack_held:
+		attack_held = false
+		attack_held_changed.emit(false)
+	_skill_touch_id = -1
+	_skill_touch_slot = -1
+	_skill_drag_vec = Vector2.ZERO
+	_skill_in_cancel = false
+	_cam_touches.clear()
+	_cam_prev_pinch_dist = 0.0
+
+
+func sync_from_hotbar(icon_ids: Array, sim) -> void:
+	if not active_mobile_mode or sim == null:
+		return
+	var cds: Array = sim.hero.get("skill_cds", [])
+	var holds: Array = sim.hero.get("skill_cd_hold", [])
+	var mcds: Array = sim.hero.get("skill_max_cds", [4.4, 10.4, 1.0, 1.0, 18.5, 6.5, 14.0])
+	var mg: float = float(sim.hero.get("mech_gauge", 0.0))
+	var in_m: bool = float(sim.hero.get("mech_active_t", 0.0)) > 0.0
+	var idx_to_icon: Dictionary = {
+		"atk":   str(icon_ids[0]) if icon_ids.size() > 0 else "na_cutlass",
+		"q":     str(icon_ids[1]) if icon_ids.size() > 1 else "cutlass_q",
+		"e":     str(icon_ids[2]) if icon_ids.size() > 2 else "cutlass_e",
+		"chest": str(icon_ids[3]) if icon_ids.size() > 3 else "chest_lifesteal",
+		"dash":  str(icon_ids[4]) if icon_ids.size() > 4 else "boot_dash",
+		"pot":   str(icon_ids[5]) if icon_ids.size() > 5 else "potion_heal",
+		"mech":  "buff_overdrive",
+	}
+	var sig: String = "%d|%d|" % [int(round(mg)), 1 if in_m else 0]
+	for b in _buttons:
+		var bid: String = str(b["id"])
+		var ic_k: String = str(idx_to_icon.get(bid, "na_cutlass"))
+		if str(b.get("_ic_k", "")) != ic_k:
+			b["_ic_k"] = ic_k
+			b["icon_tex"] = SkillIcons.get_skill_icon(ic_k)
+			_dirty_redraw = true
+		var sl: int = int(b["slot"])
+		if sl == -1:
+			b["cd_v"] = float(sim.hero.get("atk_cd", 0.0))
+			b["cd_max"] = maxf(0.1, float(sim.hero.get("atk_cd_last", 0.85)))
+			b["hold_v"] = 0.0
+		elif sl == 99:
+			b["cd_v"] = 0.0 if (mg >= 100.0 or in_m) else (100.0 - mg)
+			b["cd_max"] = 100.0
+			b["hold_v"] = 1.0 if in_m else 0.0
+			b["glow_ready"] = (mg >= 100.0) and not in_m
+			b["lbl"] = "หุ่น!" if in_m else ("หุ่น %d%%" % int(round(mg)))
+		elif sl >= 0 and sl < cds.size():
+			b["cd_v"] = float(cds[sl])
+			b["cd_max"] = maxf(0.1, float(mcds[sl])) if sl < mcds.size() else 1.0
+			b["hold_v"] = float(holds[sl]) if sl < holds.size() else 0.0
+		sig += "%d:%d|" % [int(round(float(b["cd_v"]) * 10.0)), 1 if float(b["hold_v"]) > 0.02 else 0]
+	if sig != _last_sync_sig:
+		_last_sync_sig = sig
+		_dirty_redraw = true
+
+
+func _process(dt: float) -> void:
+	if not active_mobile_mode:
+		return
+	_time_acc += dt
+	var vp: Vector2 = get_viewport_rect().size
+	var s: float = _ui_scale()
+	var sp: Vector2 = _safe_pad()
+	_joy_default_origin = Vector2(sp.x + 132.0 * s, vp.y - sp.y - 126.0 * s)
+	if _joy_touch_id < 0:
+		_joy_origin = _joy_default_origin
+		_joy_knob = _joy_default_origin
+	# Smart Dirty-Redraw: 60 Hz ONLY while thumb is actively dragging/aiming; lightweight 10 Hz when idle!
+	_redraw_acc += dt
+	var active_touch: bool = (_joy_touch_id >= 0) or (_atk_touch_id >= 0) or (_skill_touch_id >= 0)
+	if _dirty_redraw or active_touch or _redraw_acc >= 0.10:
+		_redraw_acc = 0.0
+		_dirty_redraw = false
+		queue_redraw()
+
+
+func is_point_in_controls(pos: Vector2) -> bool:
+	if not active_mobile_mode:
+		return false
+	# Leave top-right Menu button area free (y <= 68), consume everything below cleanly!
+	if pos.y > 68.0:
+		return true
+	return false
+
+
+func handle_touch_input(event: InputEvent) -> bool:
+	if not active_mobile_mode:
+		return false
+	var vp: Vector2 = get_viewport_rect().size
+	var s: float = _ui_scale()
+	var sp: Vector2 = _safe_pad()
+	var jrad: float = _joy_rad()
+	var arad: float = _aim_rad()
+
+	if event is InputEventScreenTouch:
+		var te := event as InputEventScreenTouch
+		var tid: int = te.index
+		var pos: Vector2 = te.position
+		if te.pressed:
+			# Reserve top-right Menu button corner so tapping [เมนู] ALWAYS reaches UI Button!
+			if pos.y <= 68.0 and pos.x >= vp.x - 190.0:
+				return false
+			# 1. Right-Side Auto-Scaled RoV Curved Thumb Buttons
+			for b in _buttons:
+				var c: Vector2 = _btn_center(b)
+				var rad: float = _btn_rad(b) + 12.0 * s
+				if pos.distance_to(c) <= rad:
+					var bid: String = str(b["id"])
+					if bid == "atk":
+						_atk_touch_id = tid
+						attack_held = true
+						attack_held_changed.emit(true)
+						return true
+					if bid == "mech":
+						mech_pressed.emit()
+						return true
+					var sl: int = int(b["slot"])
+					if sl >= 0 and _skill_touch_id < 0:
+						_skill_touch_id = tid
+						_skill_touch_slot = sl
+						_skill_touch_origin = pos
+						_skill_touch_cur = pos
+						_skill_drag_vec = Vector2.ZERO
+						_skill_in_cancel = false
+						skill_press_started.emit(sl)
+						return true
+			# 2. Left-Lower Floating Follow-Thumb Joystick (lower-left x<38%, y>46% so entire upper half is 100% open for 2-finger Zoom IN & OUT!)
+			if pos.x < vp.x * 0.38 and pos.y > vp.y * 0.46 and _joy_touch_id < 0:
+				_joy_touch_id = tid
+				_joy_origin = Vector2(
+					clampf(pos.x, sp.x + jrad + 14.0, vp.x * 0.36),
+					clampf(pos.y, vp.y * 0.48, vp.y - sp.y - jrad - 10.0)
+				)
+				_joy_knob = _joy_origin
+				joy_vector = Vector2.ZERO
+				_dirty_redraw = true
+				return true
+			# 3. Empty Viewport Area -> 2-Finger Pinch Zoom ALWAYS works (Normal & GM); 1-Finger Orbit ONLY in GM!
+			if pos.y > 68.0 and _cam_touches.size() < 2:
+				_cam_touches[tid] = pos
+				if _cam_touches.size() == 2:
+					var pts: Array = _cam_touches.values()
+					_cam_prev_pinch_dist = (pts[0] as Vector2).distance_to(pts[1] as Vector2)
+				return true
+		else:
+			if _cam_touches.has(tid):
+				_cam_touches.erase(tid)
+				_cam_prev_pinch_dist = 0.0
+				return true
+			if tid == _joy_touch_id:
+				_joy_touch_id = -1
+				joy_vector = Vector2.ZERO
+				_joy_knob = _joy_default_origin
+				return true
+			if tid == _atk_touch_id:
+				_atk_touch_id = -1
+				attack_held = false
+				attack_held_changed.emit(false)
+				return true
+			if tid == _skill_touch_id:
+				var rel_slot: int = _skill_touch_slot
+				var rel_dir: Vector2 = _skill_drag_vec if (_skill_touch_cur.distance_to(_skill_touch_origin) >= 14.0 * s) else Vector2.ZERO
+				var was_cancel: bool = _skill_in_cancel
+				_skill_touch_id = -1
+				_skill_touch_slot = -1
+				_skill_drag_vec = Vector2.ZERO
+				_skill_in_cancel = false
+				skill_released.emit(rel_slot, rel_dir, was_cancel)
+				return true
+
+	elif event is InputEventScreenDrag:
+		var de := event as InputEventScreenDrag
+		var tid: int = de.index
+		var pos: Vector2 = de.position
+		if _cam_touches.has(tid):
+			var prev_p: Vector2 = _cam_touches[tid] as Vector2
+			_cam_touches[tid] = pos
+			if _cam_touches.size() == 1:
+				if allow_camera_gestures:
+					var d_cam: Vector2 = pos - prev_p
+					if d_cam.length_squared() > 0.01:
+						camera_orbit_drag.emit(d_cam)
+			elif _cam_touches.size() == 2:
+				var pts2: Array = _cam_touches.values()
+				var new_d: float = (pts2[0] as Vector2).distance_to(pts2[1] as Vector2)
+				if _cam_prev_pinch_dist > 8.0 and new_d > 8.0:
+					# Snappy symmetric Zoom IN (spread -> <1.0) AND Zoom OUT (pinch -> >1.0)!
+					var raw_ratio: float = _cam_prev_pinch_dist / new_d
+					var eff_ratio: float = clampf(pow(raw_ratio, 1.35), 0.78, 1.28)
+					camera_pinch_zoom.emit(eff_ratio)
+				_cam_prev_pinch_dist = new_d
+			return true
+		if tid == _joy_touch_id:
+			var delta: Vector2 = pos - _joy_origin
+			var dist: float = delta.length()
+			if dist > jrad * 1.15:
+				var pull_to: Vector2 = pos - delta.normalized() * jrad
+				_joy_origin = Vector2(
+					clampf(pull_to.x, sp.x + jrad + 10.0, vp.x * 0.44),
+					clampf(pull_to.y, 116.0, vp.y - sp.y - jrad - 8.0)
+				)
+				delta = pos - _joy_origin
+				dist = delta.length()
+			if dist > jrad:
+				delta = delta.normalized() * jrad
+			_joy_knob = _joy_origin + delta
+			var ratio: float = clampf(dist / maxf(1.0, jrad), 0.0, 1.0)
+			joy_vector = (delta / maxf(1.0, jrad)) if ratio >= JOY_DEADZONE else Vector2.ZERO
+			return true
+		if tid == _skill_touch_id:
+			_skill_touch_cur = pos
+			_skill_in_cancel = (_skill_touch_slot in [0, 1, 5]) and (pos.distance_to(_cancel_center()) <= _cancel_rad() + 18.0 * s)
+			var s_delta: Vector2 = pos - _skill_touch_origin
+			if s_delta.length() > arad:
+				s_delta = s_delta.normalized() * arad
+			_skill_drag_vec = s_delta / maxf(1.0, arad)
+			if not _skill_in_cancel:
+				skill_drag_aim.emit(_skill_touch_slot, _skill_drag_vec)
+			return true
+	return false
+
+
+func _draw() -> void:
+	if not active_mobile_mode:
+		return
+	var font: Font = ThemeDB.fallback_font
+	var s: float = _ui_scale()
+	var jrad: float = _joy_rad()
+	var arad: float = _aim_rad()
+
+	# 1. Left-Side Auto-Scaled RoV Floating Joystick
+	var joy_a: float = 0.90 if _joy_touch_id >= 0 else 0.48
+	draw_circle(_joy_origin, jrad, Color(0.05, 0.08, 0.15, 0.46 * joy_a))
+	draw_arc(_joy_origin, jrad, 0.0, TAU, 36, Color(0.96, 0.82, 0.42, 0.88 * joy_a), 2.8 * s, true)
+	draw_arc(_joy_origin, jrad * 0.50, 0.0, TAU, 24, Color(1.0, 1.0, 1.0, 0.22 * joy_a), 1.4 * s, true)
+	draw_circle(_joy_knob, 30.0 * s, Color(0.96, 0.82, 0.42, 0.34 * joy_a))
+	draw_circle(_joy_knob, 23.0 * s, Color(0.98, 0.93, 0.76, 0.88 * joy_a))
+
+	# 2. Right-Side Auto-Scaled RoV Curved Thumb Arc Buttons
+	var fs_lbl: int = maxi(10, int(round(13.0 * s)))
+	var fs_cd: int = maxi(13, int(round(18.0 * s)))
+	for b in _buttons:
+		var c: Vector2 = _btn_center(b)
+		var r: float = _btn_rad(b)
+		var col: Color = b["col"] as Color
+		var cd_v: float = float(b.get("cd_v", 0.0))
+		var cd_m: float = maxf(0.1, float(b.get("cd_max", 1.0)))
+		var hold_v: float = float(b.get("hold_v", 0.0))
+		var is_pressed_b: bool = (str(b["id"]) == "atk" and attack_held) or (int(b["slot"]) == _skill_touch_slot and _skill_touch_id >= 0)
+		var glow_r: bool = bool(b.get("glow_ready", false))
+
+		if glow_r:
+			var p_g: float = 0.72 + 0.28 * sin(_time_acc * 9.0)
+			draw_circle(c, r + 7.0 * s, Color(1.0, 0.82, 0.24, 0.42 * p_g))
+		elif is_pressed_b:
+			draw_circle(c, r + 6.0 * s, Color(col.r, col.g, col.b, 0.46))
+
+		draw_circle(c, r, Color(0.06, 0.08, 0.15, 0.88))
+		var tex: Texture2D = b.get("icon_tex") as Texture2D
+		if tex != null:
+			var ic_s: float = r * 1.24
+			draw_texture_rect(tex, Rect2(c - Vector2(ic_s * 0.5, ic_s * 0.5), Vector2(ic_s, ic_s)), false, Color(1, 1, 1, 0.95))
+
+		if hold_v > 0.02 and int(b["slot"]) != 99:
+			draw_arc(c, r + 2.5 * s, 0.0, TAU, 32, Color(0.45, 1.0, 0.95, 0.96), 3.4 * s, true)
+			var z_sz: Vector2 = font.get_string_size("พร้อม", HORIZONTAL_ALIGNMENT_LEFT, -1, fs_lbl)
+			draw_string_outline(font, c + Vector2(-z_sz.x * 0.5, z_sz.y * 0.30), "พร้อม", HORIZONTAL_ALIGNMENT_LEFT, -1, fs_lbl, 3, Color.BLACK)
+			draw_string(font, c + Vector2(-z_sz.x * 0.5, z_sz.y * 0.30), "พร้อม", HORIZONTAL_ALIGNMENT_LEFT, -1, fs_lbl, Color(0.55, 1.0, 0.96))
+		elif cd_v > 0.05 and int(b["slot"]) != 99:
+			draw_circle(c, r - 2.0, Color(0.02, 0.03, 0.06, 0.68))
+			var ratio_c: float = clampf(cd_v / cd_m, 0.0, 1.0)
+			draw_arc(c, r - 2.0, -PI * 0.5, -PI * 0.5 + TAU * ratio_c, 28, Color(1.0, 0.88, 0.36, 0.94), 3.4 * s, true)
+			var cd_txt: String = "%.1f" % cd_v
+			var tsz: Vector2 = font.get_string_size(cd_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_cd)
+			draw_string_outline(font, c + Vector2(-tsz.x * 0.5, tsz.y * 0.30), cd_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_cd, 3, Color.BLACK)
+			draw_string(font, c + Vector2(-tsz.x * 0.5, tsz.y * 0.30), cd_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_cd, Color(1.0, 0.94, 0.50))
+
+		draw_arc(c, r, 0.0, TAU, 32, col.lightened(0.28 if (is_pressed_b or glow_r) else 0.0), 3.0 * s, true)
+
+		var lbl: String = str(b.get("lbl", ""))
+		if not lbl.is_empty():
+			var lsz: Vector2 = font.get_string_size(lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_lbl)
+			draw_string_outline(font, c + Vector2(-lsz.x * 0.5, r + 14.0 * s), lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_lbl, 3, Color.BLACK)
+			draw_string(font, c + Vector2(-lsz.x * 0.5, r + 14.0 * s), lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_lbl, Color(0.98, 0.96, 0.90))
+
+	# 3. Active RoV Skill Drag-Aim Reticle + Red [X ยกเลิก] Cancel Button!
+	if _skill_touch_id >= 0 and _skill_touch_slot in [0, 1, 5]:
+		var drag_tip: Vector2 = _skill_touch_origin + _skill_drag_vec * arad
+		var ring_col: Color = Color(1.0, 0.32, 0.32, 0.65) if _skill_in_cancel else Color(1.0, 0.92, 0.54, 0.52)
+		draw_arc(_skill_touch_origin, arad, 0.0, TAU, 32, ring_col, 2.4 * s, true)
+		draw_line(_skill_touch_origin, drag_tip, ring_col.lightened(0.2), 3.0 * s, true)
+		draw_circle(drag_tip, 15.0 * s, ring_col.lightened(0.15))
+
+		var cc: Vector2 = _cancel_center()
+		var crad: float = _cancel_rad()
+		var c_bg: Color = Color(0.95, 0.16, 0.20, 0.94) if _skill_in_cancel else Color(0.32, 0.06, 0.08, 0.84)
+		var c_bd: Color = Color(1.0, 0.88, 0.88, 1.0) if _skill_in_cancel else Color(1.0, 0.36, 0.36, 0.90)
+		var c_rad_eff: float = crad + (6.0 * s if _skill_in_cancel else 0.0)
+		draw_circle(cc, c_rad_eff, c_bg)
+		draw_arc(cc, c_rad_eff, 0.0, TAU, 28, c_bd, 2.8 * s, true)
+		var x_txt: String = "X ยกเลิก"
+		var xsz: Vector2 = font.get_string_size(x_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_lbl + 1)
+		draw_string_outline(font, cc + Vector2(-xsz.x * 0.5, xsz.y * 0.30), x_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_lbl + 1, 3, Color.BLACK)
+		draw_string(font, cc + Vector2(-xsz.x * 0.5, xsz.y * 0.30), x_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_lbl + 1, Color.WHITE)

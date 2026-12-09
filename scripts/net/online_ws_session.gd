@@ -1,0 +1,478 @@
+class_name OnlineWsSession
+extends Node
+## IRON CRYPT — Zero-Friction WebSocket Multiplayer Session (Web HTML5 + PC + Mobile Cross-Play!)
+## - Uses `WebSocketMultiplayerPeer` in clean Packet mode (ZERO RPC scene-path mismatch between Headless Server & Web/PC clients!).
+## - On Web (`OS.has_feature("web")`), auto-discovers `wss://<same-host>/ws` and joins automatically!
+## - Syncs Remote 3D Players (pos, elev_y, facing, animations, full equipped gear, Mech [R], HP/shield, skills/VFX) + Co-op Monsters + Friendly PvP!
+
+signal status_changed(status_text: String, online_count: int)
+signal remote_vfx_received(peer_id: int, vfx_data: Dictionary)
+signal remote_sfx_received(from_id: int, sfx_id: String, pos: Vector2)
+signal pvp_hit_received(attacker_id: int, dmg: float, is_crit: bool, cc_type: String, cc_sec: float, pull_pos: Vector2)
+signal bot_telegraph_received(td: Dictionary)
+signal kill_event_received(ev: Dictionary)
+signal pvp_mode_changed(enabled: bool)
+signal gvg_state_changed(gvg_data: Dictionary)
+signal gvg_warp_requested(sim_pos: Vector2, team: String, is_spectator: bool)
+signal ally_heal_received(center: Vector2, radius: float, pct: float)
+signal peer_left(peer_id: int)
+
+const DEFAULT_PORT: int = 8090
+const SEND_INTERVAL: float = 0.05 # 20 Hz smooth state sync
+
+var peer: WebSocketMultiplayerPeer = null
+var is_connected_online: bool = false
+var is_connecting: bool = false
+var my_peer_id: int = 0
+var my_name: String = "อัศวินรูน"
+var my_team: String = "blue" # "blue" | "red"
+var my_spectator: bool = false
+var my_device: String = "pc" # "pc" | "mobile"
+var in_lobby: bool = false
+var ping_ms: int = 0
+var online_total: int = 1
+var online_pc: int = 1
+var online_mob: int = 0
+var _ping_acc: float = 0.0
+var server_url: String = ""
+var pvp_enabled: bool = false
+var gvg_active: bool = false
+var gvg_state: Dictionary = {
+	"on": false, "bsz": 5, "bs": 0.0, "rs": 0.0, "ws": 150.0, "tl": 180.0,
+	"fo": "neutral", "fp": 0.0, "fc": false, "bc": 0, "rc": 0, "bk": 0, "rk": 0,
+	"wn": "", "rt": 0.0, "fx": 52.0, "fy": 52.0, "fr": 5.4,
+	"bx": 40.5, "by": 52.0, "rx": 63.5, "ry": 52.0, "br": 4.6,
+}
+
+# Remote players keyed by peer_id (int) -> Dictionary with interpolated display state
+var remote_players: Dictionary = {}
+# Authoritative monster HP/pos overrides from room host/leader
+var synced_monsters: Dictionary = {}
+
+var _send_acc: float = 0.0
+var _reconnect_t: float = 0.0
+var _auto_reconnect: bool = false
+var _last_status: String = "ออฟไลน์"
+
+
+func get_default_web_ws_url() -> String:
+	if OS.has_feature("web"):
+		var proto: String = str(JavaScriptBridge.eval("window.location.protocol", true))
+		var host: String = str(JavaScriptBridge.eval("window.location.host", true))
+		if not host.is_empty():
+			var ws_proto: String = "wss" if proto.begins_with("https") else "ws"
+			return "%s://%s/ws" % [ws_proto, host]
+	return "ws://127.0.0.1:8080/ws"
+
+
+func auto_connect_if_web() -> void:
+	if OS.has_feature("web"):
+		var rng := RandomNumberGenerator.new()
+		rng.randomize()
+		my_name = "อัศวิน#%d" % rng.randi_range(100, 999)
+		connect_to_server(get_default_web_ws_url(), true)
+
+
+func connect_to_server(url: String, auto_retry: bool = true) -> void:
+	disconnect_session()
+	server_url = url.strip_edges()
+	if server_url.is_empty():
+		server_url = get_default_web_ws_url()
+	_auto_reconnect = auto_retry
+	peer = WebSocketMultiplayerPeer.new()
+	var err: Error = peer.create_client(server_url)
+	if err != OK:
+		_set_status("เชื่อมไม่สำเร็จ (%d)" % err)
+		peer = null
+		_reconnect_t = 3.0 if _auto_reconnect else 0.0
+		return
+	is_connecting = true
+	is_connected_online = false
+	_set_status("กำลังเข้าห้อง...")
+
+
+func disconnect_session() -> void:
+	_auto_reconnect = false
+	_reconnect_t = 0.0
+	if peer != null:
+		peer.close()
+		peer = null
+	for pid in remote_players.keys():
+		peer_left.emit(int(pid))
+	remote_players.clear()
+	synced_monsters.clear()
+	is_connected_online = false
+	is_connecting = false
+	my_peer_id = 0
+	_set_status("ออฟไลน์")
+
+
+func toggle_pvp_mode() -> void:
+	if not is_connected_online:
+		return
+	_send_dict({"t": "toggle_pvp", "v": not pvp_enabled})
+
+
+func join_playtest_arena(nick: String = "", spectator: bool = false) -> void:
+	if not nick.strip_edges().is_empty():
+		my_name = nick.strip_edges().substr(0, 16)
+	in_lobby = false
+	my_spectator = spectator
+	if not is_connected_online:
+		return
+	_send_dict({"t": "join_arena", "nm": my_name, "spec": spectator})
+
+
+func enter_playtest_lobby() -> void:
+	in_lobby = true
+	my_spectator = false
+	if not is_connected_online:
+		return
+	_send_dict({"t": "enter_lobby"})
+
+
+func broadcast_sfx_ev(sfx_id: String, pos: Vector2) -> void:
+	if not is_connected_online:
+		return
+	_send_dict({"t": "sfx_ev", "s": sfx_id, "x": snappedf(pos.x, 0.1), "y": snappedf(pos.y, 0.1)})
+
+
+func set_gvg_mode(active: bool, bot_size: int = 5, restart: bool = false, spectator: bool = false) -> void:
+	if not is_connected_online:
+		return
+	in_lobby = false
+	my_spectator = spectator if active else false
+	_send_dict({"t": "gvg_cfg", "on": active, "bots": clampi(bot_size, 0, 20), "rst": restart, "spec": my_spectator})
+
+
+func set_spectator(enabled: bool) -> void:
+	if not is_connected_online or not gvg_active:
+		return
+	my_spectator = enabled
+	_send_dict({"t": "set_spec", "v": enabled})
+
+
+func send_ally_heal(center: Vector2, rad: float, pct: float) -> void:
+	if not is_connected_online or not gvg_active or my_spectator:
+		return
+	_send_dict({"t": "heal_ally", "x": snappedf(center.x, 0.05), "y": snappedf(center.y, 0.05), "r": rad, "pct": pct})
+
+
+func switch_team() -> void:
+	if not is_connected_online:
+		return
+	_send_dict({"t": "switch_team"})
+
+
+func report_death(killer_id: int) -> void:
+	if not is_connected_online or not gvg_active:
+		return
+	_send_dict({"t": "report_death", "by": killer_id})
+
+
+func is_remote_enemy(rp: Dictionary) -> bool:
+	if gvg_active:
+		return str(rp.get("gvg_team", "red")) != my_team
+	return pvp_enabled
+
+
+func get_my_gvg_base() -> Vector2:
+	if my_team == "red":
+		return Vector2(float(gvg_state.get("rx", 88.0)), float(gvg_state.get("ry", 52.0)))
+	return Vector2(float(gvg_state.get("bx", 16.0)), float(gvg_state.get("by", 52.0)))
+
+
+func broadcast_skill_vfx(vfx_kind: String, from_p: Vector2, to_p: Vector2, rad: float, col: Color, is_mech: bool) -> void:
+	if not is_connected_online:
+		return
+	_send_dict({
+		"t": "vfx", "k": vfx_kind,
+		"fx": snappedf(from_p.x, 0.02), "fy": snappedf(from_p.y, 0.02),
+		"tx": snappedf(to_p.x, 0.02), "ty": snappedf(to_p.y, 0.02),
+		"r": snappedf(rad, 0.05), "c": col.to_html(false), "m": is_mech,
+	})
+
+
+func send_pvp_hit(target_peer_id: int, dmg: float, is_crit: bool, cc_type: String = "none", cc_sec: float = 0.0, pull_pos: Vector2 = Vector2(-999.0, -999.0)) -> void:
+	if not is_connected_online or (not pvp_enabled and not gvg_active):
+		return
+	var pkt: Dictionary = {
+		"t": "pvp_hit", "to": target_peer_id, "d": snappedf(dmg, 0.1),
+		"cr": is_crit, "cc": cc_type, "cs": snappedf(cc_sec, 0.05),
+	}
+	if pull_pos.x > -500.0:
+		pkt["px"] = snappedf(pull_pos.x, 0.02)
+		pkt["py"] = snappedf(pull_pos.y, 0.02)
+	_send_dict(pkt)
+
+
+func send_mob_damage(mob_idx: int, dmg: float) -> void:
+	if not is_connected_online or dmg <= 0.0:
+		return
+	_send_dict({"t": "mob_dmg", "i": mob_idx, "d": snappedf(dmg, 0.1)})
+
+
+func step(dt: float, sim) -> void:
+	if peer == null:
+		if _auto_reconnect and _reconnect_t > 0.0:
+			_reconnect_t -= dt
+			if _reconnect_t <= 0.0:
+				connect_to_server(server_url, true)
+		return
+
+	peer.poll()
+	var st: MultiplayerPeer.ConnectionStatus = peer.get_connection_status()
+	if st == MultiplayerPeer.CONNECTION_DISCONNECTED:
+		var was_conn: bool = is_connected_online or is_connecting
+		peer = null
+		is_connected_online = false
+		is_connecting = false
+		for pid in remote_players.keys():
+			peer_left.emit(int(pid))
+		remote_players.clear()
+		if was_conn:
+			_set_status("หลุดจากห้อง (กำลังเชื่อมใหม่...)" if _auto_reconnect else "ออฟไลน์")
+		_reconnect_t = 2.5 if _auto_reconnect else 0.0
+		return
+
+	if st == MultiplayerPeer.CONNECTION_CONNECTED and not is_connected_online:
+		is_connected_online = true
+		is_connecting = false
+		my_peer_id = peer.get_unique_id()
+		_set_status("ออนไลน์ (%d คน)" % (remote_players.size() + 1))
+		_send_dict({"t": "hello", "nm": my_name, "dev": my_device})
+		_send_dict({"t": "ping", "ts": Time.get_ticks_msec()})
+
+	# Receive incoming packets from Dedicated Room Server
+	while peer != null and peer.get_available_packet_count() > 0:
+		var raw: PackedByteArray = peer.get_packet()
+		var parsed: Variant = bytes_to_var(raw)
+		if typeof(parsed) == TYPE_DICTIONARY:
+			_handle_packet(parsed as Dictionary, sim)
+
+	# Smoothly interpolate remote players every frame (60-144 FPS silk-smooth!)
+	for pid in remote_players.keys():
+		var rp: Dictionary = remote_players[pid] as Dictionary
+		var cur_p: Vector2 = rp.get("pos", Vector2(52.0, 52.0)) as Vector2
+		var tgt_p: Vector2 = rp.get("tgt_pos", cur_p) as Vector2
+		rp["pos"] = cur_p.lerp(tgt_p, minf(1.0, dt * 16.0))
+		rp["elev_y"] = lerpf(float(rp.get("elev_y", 0.0)), float(rp.get("tgt_elev_y", 0.0)), minf(1.0, dt * 16.0))
+		rp["visual_facing"] = lerp_angle(float(rp.get("visual_facing", 0.0)), float(rp.get("tgt_facing", 0.0)), minf(1.0, dt * 18.0))
+		rp["atk_anim_t"] = maxf(0.0, float(rp.get("atk_anim_t", 0.0)) - dt)
+		rp["skill_anim_t"] = maxf(0.0, float(rp.get("skill_anim_t", 0.0)) - dt)
+		rp["whirlwind_t"] = maxf(0.0, float(rp.get("whirlwind_t", 0.0)) - dt)
+		rp["stun_t"] = maxf(0.0, float(rp.get("stun_t", 0.0)) - dt)
+		rp["slow_t"] = maxf(0.0, float(rp.get("slow_t", 0.0)) - dt)
+		rp["buff_vanish_t"] = maxf(0.0, float(rp.get("buff_vanish_t", 0.0)) - dt)
+		rp["hurt_flash"] = maxf(0.0, float(rp.get("hurt_flash", 0.0)) - dt)
+		rp["hit_flash_t"] = maxf(0.0, float(rp.get("hit_flash_t", 0.0)) - dt)
+		if bool(rp.get("is_moving", false)):
+			rp["walk_phase"] = float(rp.get("walk_phase", 0.0)) + dt * 9.5
+
+	# Periodic lightweight Ping measurement (every 2.0s) for live Ping HUD!
+	if is_connected_online:
+		_ping_acc += dt
+		if _ping_acc >= 2.0:
+			_ping_acc = 0.0
+			_send_dict({"t": "ping", "ts": Time.get_ticks_msec()})
+
+	# Send local Hero state at 20 Hz
+	if is_connected_online and sim != null and not sim.hero.is_empty():
+		_send_acc += dt
+		if _send_acc >= SEND_INTERVAL:
+			_send_acc = 0.0
+			var h: Dictionary = sim.hero
+			var hp_pos: Vector2 = h["pos"] as Vector2
+			_send_dict({
+				"t": "state",
+				"nm": my_name, "spec": my_spectator, "lob": in_lobby, "dev": my_device,
+				"x": snappedf(hp_pos.x, 0.01), "y": snappedf(hp_pos.y, 0.01),
+				"ey": snappedf(float(h.get("elev_y", 0.0)), 0.02),
+				"f": snappedf(float(h.get("visual_facing", h.get("facing", 0.0))), 0.02),
+				"mv": bool(h.get("is_moving", false)),
+				"al": bool(h.get("alive", true)),
+				"hp": int(h.get("hp", 100)), "mhp": int(h.get("max_hp", 100)),
+				"sh": int(round(float(h.get("shield", 0.0)))),
+				"w": str(h.get("weapon_id", "cutlass")),
+				"hd": str(h.get("head_id", "ghost_hood")),
+				"ch": str(h.get("chest_id", "pirate_coat")),
+				"bt": str(h.get("boots_id", "captain_boots")),
+				"pt": str(h.get("pet_id", "clockwork_parrot")),
+				"mid": str(h.get("mech_id", "blade_bot")),
+				"msk": int(h.get("mech_skin", 0)),
+				"mt": snappedf(float(h.get("mech_active_t", 0.0)), 0.05),
+				"aa": snappedf(float(h.get("atk_anim_t", 0.0)), 0.02),
+				"sa": snappedf(float(h.get("skill_anim_t", 0.0)), 0.02),
+				"ww": snappedf(float(h.get("whirlwind_t", 0.0)), 0.02),
+				"st": snappedf(float(h.get("stun_t", 0.0)), 0.05),
+				"sl": snappedf(maxf(float(h.get("slow_t", 0.0)), float(h.get("heavy_slow_t", 0.0))), 0.05),
+				"van": snappedf(float(h.get("buff_vanish_t", 0.0)), 0.05),
+			})
+
+
+func _handle_packet(d: Dictionary, sim) -> void:
+	var kind: String = str(d.get("t", ""))
+	if kind == "world":
+		var new_pvp: bool = bool(d.get("pvp", false))
+		if new_pvp != pvp_enabled:
+			pvp_enabled = new_pvp
+			pvp_mode_changed.emit(pvp_enabled)
+		if d.has("gvg") and d["gvg"] is Dictionary:
+			gvg_state = (d["gvg"] as Dictionary).duplicate()
+			online_total = maxi(1, int(gvg_state.get("on_tot", 1)))
+			online_pc = int(gvg_state.get("on_pc", 0))
+			online_mob = int(gvg_state.get("on_mob", 0))
+			var was_gvg: bool = gvg_active
+			gvg_active = bool(gvg_state.get("on", false))
+			if gvg_active != was_gvg:
+				gvg_state_changed.emit(gvg_state)
+		var plist: Dictionary = d.get("p", {}) as Dictionary
+		if plist.has(my_peer_id):
+			var me_d: Dictionary = plist[my_peer_id] as Dictionary
+			if me_d.has("tm"):
+				my_team = str(me_d["tm"])
+			if me_d.has("spec"):
+				my_spectator = bool(me_d["spec"])
+		var seen: Dictionary = {}
+		var human_cnt: int = 1
+		for k_pid in plist.keys():
+			var pid: int = int(k_pid)
+			if pid == my_peer_id or pid == 0:
+				continue
+			var pd: Dictionary = plist[k_pid] as Dictionary
+			if bool(pd.get("spec", false)) or bool(pd.get("lob", false)):
+				continue # Don't render spectator or lobby ghosts on battlefield!
+			seen[pid] = true
+			if not bool(pd.get("bot", false)):
+				human_cnt += 1
+			var p_vec := Vector2(float(pd.get("x", 52.0)), float(pd.get("y", 52.0)))
+			var r_tm: String = str(pd.get("tm", "red"))
+			var is_enemy_r: bool = (r_tm != my_team) if gvg_active else pvp_enabled
+			var is_new: bool = not remote_players.has(pid)
+			if is_new:
+				remote_players[pid] = {
+					"uid": 9000 + pid, "peer_id": pid, "pos": p_vec, "tgt_pos": p_vec,
+					"elev_y": float(pd.get("ey", 0.0)), "tgt_elev_y": float(pd.get("ey", 0.0)),
+					"visual_facing": float(pd.get("f", 0.0)), "tgt_facing": float(pd.get("f", 0.0)),
+					"facing": float(pd.get("f", 0.0)), "walk_phase": 0.0, "radius": 0.55,
+					"is_player_fighter": true, "gvg_team": r_tm, "is_bot": bool(pd.get("bot", false)),
+					"team": "remote_pvp" if is_enemy_r else "ally",
+				}
+			var rp: Dictionary = remote_players[pid] as Dictionary
+			rp["name_th"] = str(pd.get("nm", "เพื่อน#%d" % pid))
+			rp["gvg_team"] = r_tm
+			rp["is_bot"] = bool(pd.get("bot", false))
+			rp["role"] = str(pd.get("rl", ""))
+			rp["tgt_pos"] = p_vec
+			if (rp["pos"] as Vector2).distance_to(p_vec) > 9.0:
+				rp["pos"] = p_vec
+			rp["tgt_elev_y"] = float(pd.get("ey", 0.0))
+			rp["tgt_facing"] = float(pd.get("f", 0.0))
+			rp["facing"] = float(pd.get("f", 0.0))
+			rp["is_moving"] = bool(pd.get("mv", false))
+			var prev_hp_r: int = int(rp.get("hp", -1))
+			var prev_sh_r: float = float(rp.get("shield", -1.0))
+			var new_hp_r: int = int(pd.get("hp", 100))
+			var new_sh_r: float = float(pd.get("sh", 0))
+			var new_al_r: bool = bool(pd.get("al", true))
+			rp["alive"] = new_al_r
+			rp["hp"] = new_hp_r
+			rp["max_hp"] = maxi(1, int(pd.get("mhp", 100)))
+			rp["shield"] = new_sh_r
+			rp["dev"] = str(pd.get("dev", "pc"))
+			# Universal Hit-Reaction detection on EVERY remote human & bot when taking damage!
+			if not is_new and new_al_r and prev_hp_r >= 0 and (new_hp_r < prev_hp_r - 1 or new_sh_r < prev_sh_r - 1.0):
+				rp["hurt_flash"] = 0.22
+				rp["hit_flash_t"] = 0.16
+				rp["just_hit_ev"] = true
+			rp["weapon_id"] = str(pd.get("w", "cutlass"))
+			rp["head_id"] = str(pd.get("hd", "ghost_hood"))
+			rp["chest_id"] = str(pd.get("ch", "pirate_coat"))
+			rp["boots_id"] = str(pd.get("bt", "captain_boots"))
+			rp["pet_id"] = str(pd.get("pt", "clockwork_parrot"))
+			rp["mech_id"] = str(pd.get("mid", "blade_bot"))
+			rp["mech_skin"] = int(pd.get("msk", 0))
+			rp["mech_active_t"] = float(pd.get("mt", 0.0))
+			if float(pd.get("aa", 0.0)) > float(rp.get("atk_anim_t", 0.0)) + 0.05:
+				rp["atk_anim_t"] = float(pd.get("aa", 0.0))
+				rp["atk_anim_dur"] = 0.42
+			if float(pd.get("sa", 0.0)) > float(rp.get("skill_anim_t", 0.0)) + 0.05:
+				rp["skill_anim_t"] = float(pd.get("sa", 0.0))
+				rp["skill_anim_dur"] = 0.48
+			if float(pd.get("ww", 0.0)) > float(rp.get("whirlwind_t", 0.0)):
+				rp["whirlwind_t"] = float(pd.get("ww", 0.0))
+			rp["stun_t"] = float(pd.get("st", 0.0))
+			rp["slow_t"] = float(pd.get("sl", 0.0))
+			rp["buff_vanish_t"] = float(pd.get("van", 0.0))
+			rp["team"] = "remote_pvp" if is_enemy_r else "ally"
+		for old_pid in remote_players.keys():
+			if not seen.has(int(old_pid)):
+				remote_players.erase(old_pid)
+				peer_left.emit(int(old_pid))
+		# Sync shared co-op monster HP updates from server
+		var m_hp: Dictionary = d.get("mhp", {}) as Dictionary
+		if sim != null and not m_hp.is_empty():
+			for mk in m_hp.keys():
+				var mi: int = int(mk)
+				if mi >= 0 and mi < sim.monsters.size():
+					var mb: Dictionary = sim.monsters[mi]
+					var srv_hp: int = int(m_hp[mk])
+					if bool(mb.get("alive", false)) and srv_hp < int(mb["hp"]):
+						mb["hp"] = maxi(0, srv_hp)
+						if int(mb["hp"]) <= 0:
+							mb["alive"] = false
+		if gvg_active:
+			_set_status("GvG %dv%d (%d คน)" % [int(gvg_state.get("bc", 0)), int(gvg_state.get("rc", 0)), human_cnt])
+		else:
+			_set_status("ออนไลน์ (%d คน)" % human_cnt)
+	elif kind == "gvg_warp":
+		my_team = str(d.get("tm", my_team))
+		my_spectator = bool(d.get("spec", my_spectator))
+		gvg_warp_requested.emit(Vector2(float(d.get("x", 40.5)), float(d.get("y", 52.0))), my_team, my_spectator)
+	elif kind == "ally_heal":
+		ally_heal_received.emit(Vector2(float(d.get("x", 52.0)), float(d.get("y", 52.0))), float(d.get("r", 4.8)), float(d.get("pct", 0.08)))
+	elif kind == "vfx":
+		var from_id: int = int(d.get("from_id", 0))
+		if from_id != my_peer_id:
+			remote_vfx_received.emit(from_id, d)
+	elif kind == "pvp_hit":
+		if pvp_enabled or gvg_active:
+			var ppos := Vector2(float(d.get("px", -999.0)), float(d.get("py", -999.0)))
+			pvp_hit_received.emit(int(d.get("from_id", 0)), float(d.get("d", 0.0)), bool(d.get("cr", false)), str(d.get("cc", "none")), float(d.get("cs", 0.0)), ppos)
+	elif kind == "tele":
+		if gvg_active:
+			bot_telegraph_received.emit(d)
+	elif kind == "kill_ev":
+		if gvg_active or pvp_enabled:
+			kill_event_received.emit(d)
+	elif kind == "pong":
+		var sent_ts: int = int(d.get("ts", 0))
+		if sent_ts > 0:
+			ping_ms = clampi(Time.get_ticks_msec() - sent_ts, 1, 999)
+	elif kind == "sfx_ev":
+		var sid_from: int = int(d.get("id", 0))
+		if sid_from != my_peer_id:
+			remote_sfx_received.emit(sid_from, str(d.get("s", "")), Vector2(float(d.get("x", 52.0)), float(d.get("y", 52.0))))
+	elif kind == "mob_dmg":
+		var mi2: int = int(d.get("i", -1))
+		var mdmg: float = float(d.get("d", 0.0))
+		if sim != null and mi2 >= 0 and mi2 < sim.monsters.size() and mdmg > 0.0:
+			var mb2: Dictionary = sim.monsters[mi2]
+			if bool(mb2.get("alive", false)):
+				mb2["hp"] = maxi(0, int(mb2["hp"]) - int(round(mdmg)))
+				mb2["hurt_flash"] = 0.16
+				if int(mb2["hp"]) <= 0:
+					mb2["alive"] = false
+
+
+func _send_dict(d: Dictionary) -> void:
+	if peer == null or not is_connected_online:
+		return
+	peer.set_target_peer(1)
+	peer.put_packet(var_to_bytes(d))
+
+
+func _set_status(s: String) -> void:
+	if s != _last_status:
+		_last_status = s
+		status_changed.emit(s, remote_players.size() + (1 if is_connected_online else 0))
