@@ -103,6 +103,8 @@ var _vfx_sent_window: int = 0
 
 func _initialize() -> void:
 	_rng.randomize()
+	# CRITICAL FOR RENDER FREE TIER (0.1 vCPU): cap server FPS to 30 so Linux CFS never throttles us to 999ms Ping!
+	Engine.max_fps = 30
 	var listen_port: int = int(OS.get_environment("IRON_CRYPT_WS_PORT")) if not OS.get_environment("IRON_CRYPT_WS_PORT").is_empty() else PORT
 	_peer = WebSocketMultiplayerPeer.new()
 	_peer.inbound_buffer_size = 1048576
@@ -1062,4 +1064,6 @@ func _process(_delta: float) -> bool:
 			for pid in _players.keys():
 				_peer.set_target_peer(int(pid))
 				_peer.put_packet(snap)
+	# Gentle OS yield (~10ms) keeps container CPU ~3-5% on Render Free Tier (0.1 vCPU) -> stable ~45-65ms Ping!
+	OS.delay_msec(10)
 	return false

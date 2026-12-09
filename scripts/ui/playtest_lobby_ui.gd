@@ -238,8 +238,8 @@ static func build_lobby(
 	# 4. Mix & Match Gear Pieces (Head / Chest / Boots — BIG easy pills!)
 	var gear_rows: Array[Dictionary] = [
 		{"slot": "head",  "ttl": "2. หมวก (Passive ออโต้):", "ids": HEAD_IDS},
-		{"slot": "chest", "ttl": "3. เสื้อเกราะ (สกิลเกราะ):", "ids": CHEST_IDS},
-		{"slot": "boots", "ttl": "4. รองเท้า (สกิลพุ่ง/Space):", "ids": BOOTS_IDS},
+		{"slot": "chest", "ttl": "3. เสื้อเกราะ (สกิลเกราะ [F]):", "ids": CHEST_IDS},
+		{"slot": "boots", "ttl": "4. รองเท้า (สกิลพุ่ง [Space]):", "ids": BOOTS_IDS},
 	]
 	for gr in gear_rows:
 		var slot_k: String = str(gr["slot"])

@@ -11,6 +11,7 @@ IRON CRYPT — Fast-Load Single-Port HTML5 Web Server + Transparent WebSocket (/
 import asyncio
 import mimetypes
 import os
+import socket
 import sys
 import urllib.parse
 
@@ -82,6 +83,15 @@ async def handle_ws_proxy(
         await client_writer.drain()
         client_writer.close()
         return
+
+    # Disable Nagle buffering on both WebSocket ends for instant low-latency PvP packets!
+    for wr in (client_writer, be_writer):
+        sock = wr.get_extra_info("socket")
+        if sock is not None:
+            try:
+                sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            except Exception:
+                pass
 
     be_writer.write(raw_head)
     await be_writer.drain()

@@ -65,7 +65,9 @@ var _hud_root: Control
 var _bot_pc_bar: Control
 var _lbl_online_hud: Label
 var _lbl_toast: Label
-var _lbl_portrait_hint: PanelContainer
+var _lbl_portrait_hint: Control
+var _portrait_layer: CanvasLayer
+var _portrait_dismissed: bool = false
 var _hp_fill: ColorRect
 var _sh_fill: ColorRect
 var _lbl_hp: Label
@@ -383,23 +385,56 @@ func _build_ui() -> void:
 	_lbl_toast.add_theme_constant_override("outline_size", 4)
 	ui_layer.add_child(_lbl_toast)
 
-	# Gentle Portrait Hint on Phones
-	_lbl_portrait_hint = PanelContainer.new()
-	_lbl_portrait_hint.visible = false
-	_lbl_portrait_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_lbl_portrait_hint.anchor_left = 0.5; _lbl_portrait_hint.anchor_right = 0.5
-	_lbl_portrait_hint.anchor_top = 0.0; _lbl_portrait_hint.anchor_bottom = 0.0
-	_lbl_portrait_hint.offset_left = -165; _lbl_portrait_hint.offset_right = 165
-	_lbl_portrait_hint.offset_top = 4; _lbl_portrait_hint.offset_bottom = 34
-	_lbl_portrait_hint.add_theme_stylebox_override("panel", _sb(Color(0.24, 0.14, 0.04, 0.92), Color(1.0, 0.84, 0.30), 1, 8))
+	# Full-Screen Readable Portrait Rotate Gate (layer=25 ABOVE Lobby so Portrait is NEVER microscopic!)
+	_portrait_layer = CanvasLayer.new()
+	_portrait_layer.layer = 25
+	add_child(_portrait_layer)
+	var p_ov := ColorRect.new()
+	p_ov.name = "PortraitRotateGate"
+	p_ov.visible = false
+	p_ov.set_anchors_preset(Control.PRESET_FULL_RECT)
+	p_ov.color = Color(0.03, 0.04, 0.09, 0.96)
+	p_ov.mouse_filter = Control.MOUSE_FILTER_STOP
+	_portrait_layer.add_child(p_ov)
+	var p_cc := CenterContainer.new()
+	p_cc.set_anchors_preset(Control.PRESET_FULL_RECT)
+	p_ov.add_child(p_cc)
+	var p_box := PanelContainer.new()
+	p_box.custom_minimum_size = Vector2(310, 0)
+	p_box.add_theme_stylebox_override("panel", _sb(Color(0.07, 0.09, 0.16, 0.98), Color(1.0, 0.84, 0.30), 2, 16))
+	p_cc.add_child(p_box)
+	var p_mg := MarginContainer.new()
+	p_mg.add_theme_constant_override("margin_left", 18); p_mg.add_theme_constant_override("margin_right", 18)
+	p_mg.add_theme_constant_override("margin_top", 20); p_mg.add_theme_constant_override("margin_bottom", 18)
+	p_box.add_child(p_mg)
+	var p_vb := VBoxContainer.new()
+	p_vb.add_theme_constant_override("separation", 12)
+	p_mg.add_child(p_vb)
+	var pl_t := Label.new()
+	pl_t.text = "IRON CRYPT — PVP 10v10"
+	pl_t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	pl_t.add_theme_font_size_override("font_size", 18)
+	pl_t.add_theme_color_override("font_color", Color(1.0, 0.90, 0.38))
+	p_vb.add_child(pl_t)
 	var pl_l := Label.new()
-	pl_l.text = "หมุนหน้าจอเป็นแนวนอนเพื่อเล่นเต็มตา!"
+	pl_l.text = "กรุณาหมุนมือถือเป็นแนวนอน (Landscape)\nเพื่อเห็นสนามเต็มตาและกดปุ่ม RoV ถนัดมือ!"
 	pl_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	pl_l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	pl_l.add_theme_font_size_override("font_size", 12)
-	pl_l.add_theme_color_override("font_color", Color(1.0, 0.94, 0.62))
-	_lbl_portrait_hint.add_child(pl_l)
-	ui_layer.add_child(_lbl_portrait_hint)
+	pl_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	pl_l.add_theme_font_size_override("font_size", 15)
+	pl_l.add_theme_color_override("font_color", Color(0.94, 0.96, 1.0))
+	p_vb.add_child(pl_l)
+	var pl_b := Button.new()
+	pl_b.text = "เล่นแนวตั้งต่อ (ชั่วคราว)"
+	pl_b.focus_mode = Control.FOCUS_NONE
+	pl_b.custom_minimum_size = Vector2(0, 44)
+	pl_b.add_theme_font_size_override("font_size", 14)
+	pl_b.add_theme_stylebox_override("normal", _sb(Color(0.14, 0.16, 0.26, 0.96), Color(0.54, 0.78, 1.0), 1, 10))
+	pl_b.pressed.connect(func():
+		_portrait_dismissed = true
+		p_ov.visible = false
+	)
+	p_vb.add_child(pl_b)
+	_lbl_portrait_hint = p_ov
 
 	# Lobby Screen (shown immediately on boot!)
 	_lobby_refs = LobbyUI.build_lobby(
@@ -409,7 +444,7 @@ func _build_ui() -> void:
 		func(): _show_toast("โหมดเก็บเลเวลกำลังปรับสมดุลมอนสเตอร์ — ลุย PvP 10v10 ก่อนได้เลยครับ!", 3.6)
 	)
 
-	# Separate Big Settings Modal (Audio BGM/SFX + RoV Mobile Button Size + PC Keys!)
+	# Separate Big Settings Modal (Audio BGM/SFX + RoV Mobile Button Size + PC Keys + Manual PC/Mobile Switch!)
 	_settings_refs = SettingsUI.build_modal(
 		ui_layer, not is_mobile_device, settings_state,
 		_apply_settings,
@@ -417,26 +452,26 @@ func _build_ui() -> void:
 			if audio_mgr != null:
 				audio_mgr.unlock_web_audio()
 				audio_mgr.play_sfx("sword_q"),
-		_open_pc_keys_modal
+		_open_pc_keys_modal,
+		_set_control_mode
 	)
 
-	# PC-Only Control Preset Picker
-	if not is_mobile_device:
-		_build_pc_keys_modal()
+	# PC Control Preset Picker (always built so manual PC/Mobile toggle works anytime!)
+	_build_pc_keys_modal()
 
 
 func _build_bottom_action_bar() -> void:
 	_bot_pc_bar = Control.new()
 	_bot_pc_bar.anchor_left = 0.5; _bot_pc_bar.anchor_right = 0.5
 	_bot_pc_bar.anchor_top = 1.0; _bot_pc_bar.anchor_bottom = 1.0
-	_bot_pc_bar.offset_left = -250; _bot_pc_bar.offset_right = 250
-	_bot_pc_bar.offset_top = -132; _bot_pc_bar.offset_bottom = -8
+	_bot_pc_bar.offset_left = -280; _bot_pc_bar.offset_right = 280
+	_bot_pc_bar.offset_top = -134; _bot_pc_bar.offset_bottom = -8
 	_bot_pc_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_hud_root.add_child(_bot_pc_bar)
 
 	# Mech [R] Core Gauge Button
 	_btn_mech_r = Button.new()
-	_btn_mech_r.position = Vector2(75, 0)
+	_btn_mech_r.position = Vector2(105, 0)
 	_btn_mech_r.size = Vector2(350, 26)
 	_btn_mech_r.focus_mode = Control.FOCUS_NONE
 	_btn_mech_r.add_theme_font_size_override("font_size", 12)
@@ -453,7 +488,7 @@ func _build_bottom_action_bar() -> void:
 
 	# HP + White Appended Shield Bar
 	var hp_bg := ColorRect.new()
-	hp_bg.position = Vector2(22, 30)
+	hp_bg.position = Vector2(52, 30)
 	hp_bg.size = Vector2(456, 20)
 	hp_bg.color = Color(0.08, 0.06, 0.10, 0.94)
 	hp_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -482,11 +517,11 @@ func _build_bottom_action_bar() -> void:
 	_lbl_hp.add_theme_color_override("font_color", Color.WHITE)
 	hp_bg.add_child(_lbl_hp)
 
-	# 6 PC Combat Slots (hidden on Mobile since Mobile uses RoV Touch Controls!)
+	# 6 PC Combat Slots (wider 84px slots + inner clipping -> ZERO text overflow!)
 	var row := HBoxContainer.new()
 	row.name = "PcSlotsRow"
-	row.position = Vector2(18, 54)
-	row.size = Vector2(464, 68)
+	row.position = Vector2(12, 54)
+	row.size = Vector2(536, 70)
 	row.add_theme_constant_override("separation", 6)
 	row.visible = not is_mobile_device
 	_bot_pc_bar.add_child(row)
@@ -496,7 +531,7 @@ func _build_bottom_action_bar() -> void:
 		var b := Button.new()
 		b.focus_mode = Control.FOCUS_NONE
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		b.custom_minimum_size = Vector2(68, 66)
+		b.custom_minimum_size = Vector2(82, 68)
 		b.add_theme_stylebox_override("normal", _sb(Color(0.08, 0.09, 0.16, 0.94), Color(0.84, 0.72, 0.34), 2, 10))
 		var idx_c: int = si
 		b.pressed.connect(func(): _on_pc_slot_clicked(idx_c))
@@ -505,7 +540,7 @@ func _build_bottom_action_bar() -> void:
 
 		var ic := TextureRect.new()
 		ic.set_anchors_preset(Control.PRESET_FULL_RECT)
-		ic.offset_left = 10; ic.offset_right = -10; ic.offset_top = 4; ic.offset_bottom = -18
+		ic.offset_left = 14; ic.offset_right = -14; ic.offset_top = 4; ic.offset_bottom = -18
 		ic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		ic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		ic.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -514,7 +549,7 @@ func _build_bottom_action_bar() -> void:
 
 		var kl := Label.new()
 		kl.text = keys_lbl[si]
-		kl.position = Vector2(4, 2)
+		kl.position = Vector2(5, 2)
 		kl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		kl.add_theme_font_size_override("font_size", 10)
 		kl.add_theme_color_override("font_color", Color(1.0, 0.92, 0.44))
@@ -523,9 +558,11 @@ func _build_bottom_action_bar() -> void:
 		var tl := Label.new()
 		tl.anchor_left = 0.0; tl.anchor_right = 1.0
 		tl.anchor_top = 1.0; tl.anchor_bottom = 1.0
+		tl.offset_left = 3; tl.offset_right = -3
 		tl.offset_top = -17; tl.offset_bottom = -2
 		tl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		tl.clip_text = true
+		tl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		tl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		tl.add_theme_font_size_override("font_size", 9)
 		tl.add_theme_color_override("font_color", Color(0.94, 0.96, 1.0))
@@ -631,14 +668,30 @@ func _apply_render_scale_for_lag() -> void:
 	if vp == null:
 		return
 	var hq: bool = bool(settings_state.get("gfx_hq", false))
-	var base_sc: float = 1.00 if hq else (0.92 if is_mobile_device else 0.96)
+	var base_sc: float = 1.00 # Full 1:1 native crispness by default! Only steps down if sustained FPS drops!
 	if _lag_tier == 1:
-		base_sc = minf(base_sc, 0.86)
+		base_sc = 0.88
 	elif _lag_tier >= 2:
-		base_sc = minf(base_sc, 0.76)
+		base_sc = 0.78
 	vp.scaling_3d_scale = base_sc
 	vp.msaa_3d = Viewport.MSAA_2X if (hq and not OS.has_feature("web")) else Viewport.MSAA_DISABLED
 	Engine.max_fps = 30 if _lag_tier >= 2 else 60
+
+
+func _set_control_mode(use_mobile: bool) -> void:
+	is_mobile_device = use_mobile
+	_clear_all_held_inputs()
+	if mobile_rov != null:
+		mobile_rov.set_mobile_mode(use_mobile)
+		mobile_rov.visible = use_mobile and not in_lobby
+	if _bot_pc_bar != null:
+		var pc_row: Control = _bot_pc_bar.get_node_or_null("PcSlotsRow") as Control
+		if pc_row != null:
+			pc_row.visible = not use_mobile
+	if online_ws != null:
+		online_ws.my_device = "mobile" if use_mobile else "pc"
+	_on_viewport_resized()
+	_show_toast("สลับเป็นโหมดปุ่มทัชมือถือ (RoV) แล้ว!" if use_mobile else "สลับเป็นโหมดคีย์บอร์ด+เมาส์ (PC) แล้ว!", 2.5)
 
 
 func _apply_loadout_and_equalized_stats(ld: Dictionary) -> void:
@@ -790,13 +843,28 @@ func _clear_all_held_inputs() -> void:
 
 
 func _on_viewport_resized() -> void:
+	var win: Window = get_window()
+	var phys_sz: Vector2i = DisplayServer.window_get_size()
+	var is_port: bool = phys_sz.y > int(float(phys_sz.x) * 1.05) and phys_sz.x > 0
+	if win != null:
+		if is_port:
+			# Crisp readable Portrait scale (never microscopic 0.29x postage-stamp!)
+			win.content_scale_size = Vector2i(420, 740)
+			_portrait_dismissed = false if _lbl_portrait_hint != null and not _lbl_portrait_hint.visible and not _portrait_dismissed else _portrait_dismissed
+		elif is_mobile_device or (phys_sz.x > 0 and phys_sz.x <= 920):
+			# Mobile Landscape: +35% larger thumb-friendly Lobby & HUD buttons!
+			win.content_scale_size = Vector2i(960, 540)
+			_portrait_dismissed = false
+		else:
+			win.content_scale_size = Vector2i(1280, 720)
+			_portrait_dismissed = false
 	var vp: Vector2 = get_viewport().get_visible_rect().size
 	if _lbl_portrait_hint != null:
-		_lbl_portrait_hint.visible = is_mobile_device and (vp.y > vp.x)
+		_lbl_portrait_hint.visible = is_port and not _portrait_dismissed
 	if not _lobby_refs.is_empty():
 		var card: PanelContainer = _lobby_refs.get("card") as PanelContainer
 		if card != null:
-			card.custom_minimum_size.x = minf(680.0, maxf(310.0, vp.x - 24.0))
+			card.custom_minimum_size.x = minf(680.0, maxf(340.0, vp.x - 24.0))
 
 
 func _show_toast(txt: String, dur: float = 3.0) -> void:
@@ -804,6 +872,26 @@ func _show_toast(txt: String, dur: float = 3.0) -> void:
 		_lbl_toast.text = txt
 		_lbl_toast.visible = true
 		_toast_t = dur
+
+
+func _input(event: InputEvent) -> void:
+	# CRITICAL MOBILE TOUCH ROUTING: Forward ALL Touch/Drag/Pinch events into MobileRovControls!
+	if in_lobby or (not _settings_refs.is_empty() and (_settings_refs["root"] as Control).visible) or (_pc_keys_modal != null and _pc_keys_modal.visible):
+		return
+	if _lbl_portrait_hint != null and _lbl_portrait_hint.visible:
+		return
+	if event is InputEventMagnifyGesture:
+		var mg := event as InputEventMagnifyGesture
+		if mg.factor > 0.01:
+			_on_pinch_zoom(clampf(1.0 / mg.factor, 0.80, 1.25))
+		return
+	if is_mobile_device and mobile_rov != null and mobile_rov.visible:
+		if event is InputEventScreenTouch or event is InputEventScreenDrag:
+			if audio_mgr != null and event is InputEventScreenTouch and (event as InputEventScreenTouch).pressed:
+				audio_mgr.unlock_web_audio()
+			if mobile_rov.handle_touch_input(event):
+				get_viewport().set_input_as_handled()
+				return
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -1615,18 +1703,25 @@ func _draw_unit_overhead(ci: CanvasItem, fnt: Font, vp: Vector2, pos: Vector2, h
 	if sw > 0.5:
 		ci.draw_rect(Rect2(rx + hw, ry, sw, bh), Color(0.94, 0.97, 1.0, 0.96))
 
-	# Name Tag + Glowing 5-Pointed Vector Gold Star ONLY on Real Human Players (zero font dependency!)
-	var nm_col: Color = Color(1.0, 0.94, 0.40) if is_human else Color(0.86, 0.90, 0.96, 0.84)
+	# Crisp Dark Backdrop Pill behind Name Tag -> 100% readable against bright cobblestones & grass!
+	var fsz_nm: int = 12 if is_human else 10
+	var tw: float = clampf(float(label_txt.length()) * (7.2 if is_human else 6.0) + (24.0 if is_human else 12.0), 46.0, 148.0)
+	var pill_x: float = sc.x - tw * 0.5
+	var pill_y: float = ry - 20.0
+	ci.draw_rect(Rect2(pill_x, pill_y, tw, 16.0), Color(0.03, 0.04, 0.08, 0.80))
 	if is_human:
-		_draw_gold_star(ci, Vector2(sc.x - bw * 0.5 - 9.0, ry - 9.0), 6.5)
-	ci.draw_string(fnt, Vector2(sc.x - 58.0, ry - 5.0), label_txt, HORIZONTAL_ALIGNMENT_CENTER, 116, 12 if is_human else 10, nm_col)
+		_draw_gold_star(ci, Vector2(pill_x + 9.0, pill_y + 8.0), 5.6)
+	var nm_col: Color = Color(1.0, 0.94, 0.42) if is_human else Color(0.92, 0.95, 1.0, 0.95)
+	var txt_x: float = (pill_x + 17.0) if is_human else pill_x
+	var txt_w: float = (tw - 19.0) if is_human else tw
+	ci.draw_string(fnt, Vector2(txt_x, ry - 7.0), label_txt, HORIZONTAL_ALIGNMENT_CENTER, txt_w, fsz_nm, nm_col)
 
 	# Clean Compact Stun/Slow Icon Bar (NO noisy text popups!)
 	if stun_t > 0.05:
-		ci.draw_circle(Vector2(sc.x, ry - 22.0), 6.0, Color(1.0, 0.86, 0.22, 0.95))
-		ci.draw_string(fnt, Vector2(sc.x + 9.0, ry - 18.0), "%.1fs" % stun_t, HORIZONTAL_ALIGNMENT_LEFT, 40, 10, Color(1.0, 0.92, 0.42))
+		ci.draw_circle(Vector2(sc.x, ry - 28.0), 6.0, Color(1.0, 0.86, 0.22, 0.95))
+		ci.draw_string(fnt, Vector2(sc.x + 9.0, ry - 24.0), "%.1fs" % stun_t, HORIZONTAL_ALIGNMENT_LEFT, 40, 10, Color(1.0, 0.92, 0.42))
 	elif slow_t > 0.05:
-		ci.draw_circle(Vector2(sc.x, ry - 22.0), 5.0, Color(0.28, 0.78, 1.0, 0.95))
+		ci.draw_circle(Vector2(sc.x, ry - 28.0), 5.0, Color(0.28, 0.78, 1.0, 0.95))
 
 
 func _draw_gold_star(ci: CanvasItem, center: Vector2, r_out: float) -> void:

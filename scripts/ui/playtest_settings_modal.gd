@@ -49,23 +49,25 @@ static func build_modal(
 	init_st: Dictionary,
 	on_apply: Callable,
 	on_test_sfx: Callable,
-	on_open_pc_keys: Callable
+	on_open_pc_keys: Callable,
+	on_toggle_mobile: Callable = Callable()
 ) -> Dictionary:
 	var overlay := ColorRect.new()
 	overlay.name = "PlaytestSettingsOverlay"
 	overlay.visible = false
 	overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
-	overlay.color = Color(0.0, 0.0, 0.0, 0.62)
+	overlay.color = Color(0.0, 0.0, 0.0, 0.68)
 	overlay.mouse_filter = Control.MOUSE_FILTER_STOP
 	ui_layer.add_child(overlay)
 
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	overlay.add_child(center)
+
 	var panel := PanelContainer.new()
-	panel.anchor_left = 0.5; panel.anchor_right = 0.5
-	panel.anchor_top = 0.5; panel.anchor_bottom = 0.5
-	panel.offset_left = -265; panel.offset_right = 265
-	panel.offset_top = -225; panel.offset_bottom = 225
+	panel.custom_minimum_size = Vector2(510, 0)
 	panel.add_theme_stylebox_override("panel", _sb(Color(0.06, 0.07, 0.14, 0.98), Color(0.46, 0.82, 1.0), 2, 16))
-	overlay.add_child(panel)
+	center.add_child(panel)
 
 	var mg := MarginContainer.new()
 	mg.add_theme_constant_override("margin_left", 18); mg.add_theme_constant_override("margin_right", 18)
@@ -236,5 +238,24 @@ static func build_modal(
 		on_apply.call(st)
 	)
 	vb.add_child(b_gfx)
+
+	# --- 5. Manual Control Mode Switch (PC Keyboard/Mouse <-> Mobile RoV Touch Controls) ---
+	if on_toggle_mobile.is_valid():
+		var ctrl_state: Dictionary = {"mob": not is_pc}
+		var b_ctrl := Button.new()
+		b_ctrl.focus_mode = Control.FOCUS_NONE
+		b_ctrl.custom_minimum_size = Vector2(0, 42)
+		b_ctrl.add_theme_font_size_override("font_size", 14)
+		var upd_ctrl_txt: Callable = func():
+			var m_on: bool = bool(ctrl_state["mob"])
+			b_ctrl.text = "โหมดควบคุม: ปุ่มทัชมือถือแบบ RoV (กดเพื่อสลับเป็น PC)" if m_on else "โหมดควบคุม: คีย์บอร์ด+เมาส์ PC (กดเพื่อเปิดปุ่มทัช RoV)"
+			b_ctrl.add_theme_stylebox_override("normal", _sb(Color(0.14, 0.12, 0.22, 0.96), Color(0.96, 0.78, 0.34) if m_on else Color(0.46, 0.78, 1.0), 2, 10))
+		upd_ctrl_txt.call()
+		b_ctrl.pressed.connect(func():
+			ctrl_state["mob"] = not bool(ctrl_state["mob"])
+			upd_ctrl_txt.call()
+			on_toggle_mobile.call(bool(ctrl_state["mob"]))
+		)
+		vb.add_child(b_ctrl)
 
 	return {"root": overlay, "state": st}

@@ -150,9 +150,9 @@ func set_user_scales(btn_s: float, joy_s: float) -> void:
 func _ui_scale() -> float:
 	var vp: Vector2 = get_viewport_rect().size
 	var short_side: float = minf(vp.x, vp.y)
-	var by_h: float = short_side / 720.0
-	var by_w: float = vp.x / 1220.0
-	return clampf(minf(by_h, by_w * 1.05), 0.54, 1.08)
+	var by_h: float = short_side / 680.0
+	var by_w: float = vp.x / 1140.0
+	return clampf(minf(by_h, by_w * 1.05), 0.68, 1.12)
 
 
 func _safe_pad() -> Vector2:
@@ -335,12 +335,12 @@ func handle_touch_input(event: InputEvent) -> bool:
 						_skill_in_cancel = false
 						skill_press_started.emit(sl)
 						return true
-			# 2. Left-Lower Floating Follow-Thumb Joystick (lower-left x<38%, y>46% so entire upper half is 100% open for 2-finger Zoom IN & OUT!)
-			if pos.x < vp.x * 0.38 and pos.y > vp.y * 0.46 and _joy_touch_id < 0:
+			# 2. Generous Left-Lower Floating Follow-Thumb Joystick (x<46%, y>28% -> instant RoV walk response!)
+			if pos.x < vp.x * 0.46 and pos.y > vp.y * 0.28 and _joy_touch_id < 0:
 				_joy_touch_id = tid
 				_joy_origin = Vector2(
-					clampf(pos.x, sp.x + jrad + 14.0, vp.x * 0.36),
-					clampf(pos.y, vp.y * 0.48, vp.y - sp.y - jrad - 10.0)
+					clampf(pos.x, sp.x + jrad + 14.0, vp.x * 0.44),
+					clampf(pos.y, vp.y * 0.30, vp.y - sp.y - jrad - 10.0)
 				)
 				_joy_knob = _joy_origin
 				joy_vector = Vector2.ZERO

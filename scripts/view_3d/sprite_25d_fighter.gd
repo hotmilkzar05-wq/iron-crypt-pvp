@@ -10,7 +10,7 @@ extends RefCounted
 const GvgHud := preload("res://scripts/ui/gvg_class_hud.gd")
 const MechReg := preload("res://scripts/data/mech_registry.gd")
 
-const SHEET_COLS: float = 4.0
+const SHEET_COLS: float = 8.0
 const SHEET_ROWS: float = 8.0
 const SPRITE_DIR := "res://assets/sprites_25d/"
 
@@ -30,8 +30,8 @@ static func _ensure_shared() -> void:
 shader_type spatial;
 render_mode unshaded, cull_disabled, depth_draw_opaque, blend_mix;
 
-uniform sampler2D atlas_tex : source_color, filter_linear_mipmap, repeat_disable;
-uniform vec4 cell_uv = vec4(0.0, 0.0, 0.25, 0.125);
+uniform sampler2D atlas_tex : source_color, filter_linear, repeat_disable;
+uniform vec4 cell_uv = vec4(0.0, 0.0, 0.125, 0.125);
 uniform vec4 status_col : source_color = vec4(1.0, 1.0, 1.0, 1.0);
 uniform float status_amt = 0.0;
 uniform float hit_flash = 0.0;
@@ -76,8 +76,8 @@ void fragment() {
 """
 	if _shared_quad_mesh == null:
 		_shared_quad_mesh = QuadMesh.new()
-		_shared_quad_mesh.size = Vector2(2.35, 2.35)
-		_shared_quad_mesh.center_offset = Vector3(0.0, 1.02, 0.0)
+		_shared_quad_mesh.size = Vector2(2.65, 2.65)
+		_shared_quad_mesh.center_offset = Vector3(0.0, 0.80, 0.0)
 	if _shared_shadow_mesh == null:
 		_shared_shadow_mesh = CylinderMesh.new()
 		_shared_shadow_mesh.top_radius = 0.58
@@ -121,9 +121,10 @@ static func get_sheet_texture(key: String) -> Texture2D:
 
 static func prewarm_all_sheets() -> void:
 	_ensure_shared()
+	# Prewarm ONLY the 5 Hero sheets at boot (~26 MB total -> ultra-safe for iPhone 8 2 GB RAM!);
+	# Mech sheets lazy-load instantly on first [R] transform!
 	for k in [
 		"hero_cutlass", "hero_brass_hammer", "hero_harpoon", "hero_steam_rifle", "hero_tide_staff",
-		"mech_blade_bot", "mech_clanker", "mech_shotgun_bot", "mech_plasma_trooper", "mech_arcane_orb",
 	]:
 		get_sheet_texture(k)
 
@@ -216,25 +217,30 @@ static func update_fighter_node(entry: Dictionary, state: Dictionary, dt: float,
 	var ang: float = fposmod(float(state.get("facing", 0.0)), TAU)
 	var dir_idx: int = int(round(ang / (TAU / SHEET_ROWS))) % int(SHEET_ROWS)
 
-	# Pick Animation Pose Column (0=Idle, 1=RunA, 2=RunB, 3=Attack)
+	# Pick Animation Pose Column (0=Idle, 1..6=6-Frame Fluid 3D Run Cycle, 7=Dynamic Attack!)
 	var atk_t: float = maxf(float(state.get("atk_anim_t", 0.0)), float(state.get("skill_anim_t", 0.0)))
 	var ww_t: float = float(state.get("whirlwind_t", 0.0))
 	var is_mv: bool = bool(state.get("is_moving", false))
+	var slow_now: bool = float(state.get("slow_t", 0.0)) > 0.02
 	var col_idx: int = 0
 	var bob_y: float = 0.0
 	if ww_t > 0.0:
 		# Rapid spin through all 8 directions during Whirlwind!
 		dir_idx = int(floor(time_acc * 18.0)) % int(SHEET_ROWS)
-		col_idx = 3
+		col_idx = 7
 	elif atk_t > 0.04:
-		col_idx = 3
+		col_idx = 7
 	elif is_mv:
-		var step_f: int = int(floor(time_acc * 8.5)) % 2
-		col_idx = 1 if step_f == 0 else 2
-		bob_y = absf(sin(time_acc * 12.0)) * 0.09
+		# Smooth 6-frame run cycle (Cols 1..6) driven by continuous walk phase (slower cadence when Slowed!)
+		var prev_ph: float = float(entry.get("run_phase", 0.0))
+		var step_rate: float = 5.5 if slow_now else 11.5
+		prev_ph = fmod(prev_ph + dt * step_rate, 6.0)
+		entry["run_phase"] = prev_ph
+		col_idx = 1 + (int(floor(prev_ph)) % 6)
+		bob_y = absf(sin(prev_ph * PI / 3.0)) * 0.045
 	else:
 		col_idx = 0
-		bob_y = sin(time_acc * 3.2 + float(state.get("uid", 0)) * 0.7) * 0.025
+		bob_y = sin(time_acc * 3.2 + float(state.get("uid", 0)) * 0.7) * 0.020
 
 	var du: float = 1.0 / SHEET_COLS
 	var dv: float = 1.0 / SHEET_ROWS

@@ -92,8 +92,8 @@ static func build_gvg_arena(world_root: Node3D) -> Dictionary:
 	var blue_banner := _make_solid_mat(Color(0.16, 0.62, 1.0), 0.55, 0.05, Color(0.12, 0.48, 0.95), 0.40)
 	var red_banner := _make_solid_mat(Color(1.0, 0.22, 0.24), 0.55, 0.05, Color(0.95, 0.18, 0.20), 0.40)
 
-	# 1. Wide Battlefield Turf Ground (top Y = 0.000; 132m x 96m apron -> zero void even at max Spectator zoom!)
-	_add_box(root, Vector3(0.0, -0.20, 0.0), Vector3(132.0, 0.40, 96.0), grass_mat)
+	# 1. Wide Battlefield Turf Ground (top Y = 0.000; 176m x 140m apron -> zero void edges from any zoom!)
+	_add_box(root, Vector3(0.0, -0.20, 0.0), Vector3(176.0, 0.40, 140.0), grass_mat)
 
 	# 2. 3-Lane Road Network (Clean stepped Y heights >= 12mm apart -> ZERO WebGL2 Z-fighting!)
 	# Diagonal Flanking Connectors (top Y = 0.018)

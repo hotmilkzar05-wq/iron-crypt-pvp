@@ -322,8 +322,8 @@ static func build_gvg_scoreboard(ui_layer: CanvasLayer) -> Dictionary:
 	panel.anchor_left = 0.5; panel.anchor_right = 0.5
 	panel.anchor_top = 0.0; panel.anchor_bottom = 0.0
 	panel.offset_left = -265; panel.offset_right = 265
-	panel.offset_top = 8; panel.offset_bottom = 78
-	panel.add_theme_stylebox_override("panel", _sb(Color(0.04, 0.05, 0.11, 0.88), Color(0.92, 0.76, 0.34), 2, 12))
+	panel.offset_top = 6; panel.offset_bottom = 52
+	panel.add_theme_stylebox_override("panel", _sb(Color(0.04, 0.05, 0.11, 0.90), Color(0.92, 0.76, 0.34), 2, 10))
 	ui_layer.add_child(panel)
 
 	var mg := MarginContainer.new()
@@ -367,14 +367,14 @@ static func build_gvg_scoreboard(ui_layer: CanvasLayer) -> Dictionary:
 
 	# Single Central Flag Progress Bar (-100 Red .. 0 .. +100 Blue)
 	var bar_bg := ColorRect.new()
-	bar_bg.custom_minimum_size = Vector2(0, 12)
+	bar_bg.custom_minimum_size = Vector2(0, 15)
 	bar_bg.color = Color(0.10, 0.12, 0.18, 0.95)
 	bar_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	vb.add_child(bar_bg)
 
 	var bar_fill := ColorRect.new()
 	bar_fill.position = Vector2(0, 0)
-	bar_fill.size = Vector2(250, 12)
+	bar_fill.size = Vector2(250, 15)
 	bar_fill.color = Color(0.95, 0.82, 0.34, 0.90)
 	bar_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	bar_bg.add_child(bar_fill)
@@ -384,8 +384,10 @@ static func build_gvg_scoreboard(ui_layer: CanvasLayer) -> Dictionary:
 	lbl_flag.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	lbl_flag.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	lbl_flag.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	lbl_flag.add_theme_font_size_override("font_size", 10)
+	lbl_flag.add_theme_font_size_override("font_size", 11)
 	lbl_flag.add_theme_color_override("font_color", Color.WHITE)
+	lbl_flag.add_theme_color_override("font_outline_color", Color(0.02, 0.02, 0.05, 0.98))
+	lbl_flag.add_theme_constant_override("outline_size", 3)
 	bar_bg.add_child(lbl_flag)
 
 	# Winner celebration banner
@@ -448,13 +450,13 @@ static func sync_gvg_scoreboard(refs: Dictionary, gvg_on: bool, st: Dictionary, 
 	var ratio: float = clampf(absf(fp) / 100.0, 0.0, 1.0)
 	if fp >= 0.0:
 		fill.position.x = 0.0
-		fill.size = Vector2(bg_w * (0.5 + 0.5 * ratio) if fo == "blue" else bg_w * ratio, 12.0)
-		fill.color = Color(0.22, 0.64, 1.0, 0.92) if not fc else Color(1.0, 0.84, 0.22, 0.95)
+		fill.size = Vector2(bg_w * (0.5 + 0.5 * ratio) if fo == "blue" else bg_w * ratio, 15.0)
+		fill.color = Color(0.22, 0.64, 1.0, 0.92) if not fc else Color(0.92, 0.68, 0.12, 0.95)
 	else:
 		var w_r: float = bg_w * (0.5 + 0.5 * ratio) if fo == "red" else bg_w * ratio
 		fill.position.x = bg_w - w_r
-		fill.size = Vector2(w_r, 12.0)
-		fill.color = Color(0.96, 0.26, 0.24, 0.92) if not fc else Color(1.0, 0.84, 0.22, 0.95)
+		fill.size = Vector2(w_r, 15.0)
+		fill.color = Color(0.96, 0.26, 0.24, 0.92) if not fc else Color(0.92, 0.68, 0.12, 0.95)
 
 	var flbl: Label = refs["lbl_flag"] as Label
 	if fc:
