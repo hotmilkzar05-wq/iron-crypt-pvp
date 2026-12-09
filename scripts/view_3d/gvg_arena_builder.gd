@@ -5,6 +5,7 @@ class_name GvgArenaBuilder
 ## - Exact 3-Lane Layout: Wide Mid Stone Boulevard, North & South Flanking Grass Lanes, 4 Symmetric Cover Pillars, Blue & Red Citadel Bases!
 
 const ShaderBank := preload("res://scripts/systems/gothic_shader_bank.gd")
+const MeshBatcher := preload("res://scripts/systems/static_mesh_batcher.gd")
 
 const ARENA_MIN := Vector2(8.5, 24.5)
 const ARENA_MAX := Vector2(95.5, 79.5)
@@ -164,6 +165,27 @@ static func build_gvg_arena(world_root: Node3D) -> Dictionary:
 	for bx_n in [-30.0, -16.0, 0.0, 16.0, 30.0]:
 		var b_m: Material = gold_trim if absf(bx_n) < 1.0 else (blue_banner if bx_n < 0.0 else red_banner)
 		_add_box(root, Vector3(bx_n, 2.35, -27.75), Vector3(1.4, 1.8, 0.14), b_m)
+
+	# 7. Zero-Light Glowing Rune Braziers & Perimeter Moss Hedges (Batched into ~2 static draw calls -> +2x beauty, ~0% GPU!)
+	var ember_mat := _make_solid_mat(Color(1.0, 0.72, 0.24), 0.35, 0.0, Color(1.0, 0.56, 0.14), 1.35)
+	var hedge_mat := _make_solid_mat(Color(0.20, 0.38, 0.22), 0.94, 0.0)
+	var hedge_hi := _make_solid_mat(Color(0.28, 0.48, 0.26), 0.92, 0.0)
+	for br_p in [
+		Vector3(-22.0, 0.0, -5.8), Vector3(-22.0, 0.0, 5.8),
+		Vector3( 22.0, 0.0, -5.8), Vector3( 22.0, 0.0, 5.8),
+		Vector3( -9.5, 0.0, -9.5), Vector3(  9.5, 0.0, -9.5),
+		Vector3( -9.5, 0.0,  9.5), Vector3(  9.5, 0.0,  9.5),
+	]:
+		_add_cyl(root, br_p + Vector3(0.0, 0.55, 0.0), 0.44, 0.56, 1.10, stone_wall, 8)
+		_add_cyl(root, br_p + Vector3(0.0, 1.16, 0.0), 0.52, 0.46, 0.16, stone_trim, 8)
+		_add_cyl(root, br_p + Vector3(0.0, 1.28, 0.0), 0.36, 0.24, 0.18, ember_mat, 8)
+	for hx in [-34.0, -24.0, -14.0, -4.0, 4.0, 14.0, 24.0, 34.0]:
+		_add_box(root, Vector3(hx, 0.52, -26.8), Vector3(4.2, 1.05, 1.4), hedge_mat)
+		_add_box(root, Vector3(hx + 0.4, 0.85, -26.5), Vector3(2.4, 0.75, 1.1), hedge_hi)
+		_add_box(root, Vector3(hx, 0.35,  27.2), Vector3(3.8, 0.70, 1.1), hedge_mat)
+
+	# Batch all static opaque arena props/walls/hedges/braziers into spatial chunks (minimal WebGL2 draw calls!)
+	MeshBatcher.batch_hub_into_chunks(root, [])
 
 	return {
 		"root": root,

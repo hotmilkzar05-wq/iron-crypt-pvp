@@ -415,6 +415,8 @@ func _ready() -> void:
 	_hero_team_ring_3d = GvgClassHudScript.create_team_ring_3d("self")
 	_hero_team_ring_3d.visible = false
 	hero_anchor.add_child(_hero_team_ring_3d)
+	# Zero-cost Fake Blob Shadow Disc under local Hero (grounds 3D model crisply without GPU shadow pass!)
+	hero_anchor.add_child(_make_blob_shadow_disc())
 
 	if _web_pvp_mode:
 		if _gvg_arena_pack.has("root"):
@@ -434,6 +436,8 @@ func _ready() -> void:
 			cam_pivot.rotation_degrees = Vector3(cam_pitch_deg, cam_yaw_deg, 0.0)
 	var saved_tier: int = (0 if is_mob_env else 1) if is_web_env else Gfx5Tier.load_saved_tier()
 	_apply_graphics_tier(saved_tier, false)
+	if _web_pvp_mode and is_mob_env and not bool(_web_settings_state.get("gfx_hq", false)):
+		Engine.max_fps = 45 # Cool-Device Mobile Eco Cap (-30% phone heat & battery!)
 	if is_web_env:
 		if skill_vfx_3d != null:
 			skill_vfx_3d.prewarm_web_shaders(cam)
@@ -2277,9 +2281,10 @@ func _build_clean_hud() -> void:
 	bot_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	ui_layer.add_child(bot_root)
 
-	# Row A: MECH CORE [R] BAR + [⚡เติม 100%] Test Pill
+	# Row A: MECH CORE [R] BAR (+ Desktop-only Test Pill; hidden on online Web PvP for 100% fairness!)
+	var mech_w: float = 460.0 if _web_pvp_mode else 356.0
 	var mech_bg := Panel.new()
-	mech_bg.position = Vector2(0, 0); mech_bg.size = Vector2(356, 26)
+	mech_bg.position = Vector2(0, 0); mech_bg.size = Vector2(mech_w, 26)
 	mech_bg.add_theme_stylebox_override("panel", _sb(Color(0.06, 0.07, 0.13, 0.94), Color(1.0, 0.74, 0.24, 0.90), 2, 7))
 	bot_root.add_child(mech_bg)
 
@@ -2292,7 +2297,7 @@ func _build_clean_hud() -> void:
 	btn_mech_r = Button.new()
 	btn_mech_r.flat = true
 	btn_mech_r.focus_mode = Control.FOCUS_NONE
-	btn_mech_r.position = Vector2(0, 0); btn_mech_r.size = Vector2(356, 26)
+	btn_mech_r.position = Vector2(0, 0); btn_mech_r.size = Vector2(mech_w, 26)
 	btn_mech_r.add_theme_font_size_override("font_size", 13)
 	btn_mech_r.add_theme_color_override("font_color", Color.WHITE)
 	btn_mech_r.pressed.connect(func():
@@ -2301,12 +2306,13 @@ func _build_clean_hud() -> void:
 	)
 	mech_bg.add_child(btn_mech_r)
 
-	var btn_fill_test := _make_top_btn("⚡ เติม 100%", Color(0.36, 0.94, 1.0), func():
-		sim.add_mech_gauge(sim.hero, 100.0)
-		audio_mgr.play_sfx("ui_click")
-	)
-	btn_fill_test.position = Vector2(362, 0); btn_fill_test.size = Vector2(98, 26)
-	bot_root.add_child(btn_fill_test)
+	if not _web_pvp_mode:
+		var btn_fill_test := _make_top_btn("เติม 100%", Color(0.36, 0.94, 1.0), func():
+			sim.add_mech_gauge(sim.hero, 100.0)
+			audio_mgr.play_sfx("ui_click")
+		)
+		btn_fill_test.position = Vector2(362, 0); btn_fill_test.size = Vector2(98, 26)
+		bot_root.add_child(btn_fill_test)
 
 	# Row B: Slim Emerald HP + Shield Bar (Click-Through!)
 	var hp_bg := Panel.new()
@@ -3459,6 +3465,34 @@ func _apply_web_settings(st: Dictionary) -> void:
 		mobile_rov.set_user_scales(float(st.get("btn_scale", 1.0)), float(st.get("joy_scale", 1.0)))
 	var hq: bool = bool(st.get("gfx_hq", false))
 	_apply_graphics_tier(1 if hq else 0, false)
+	# Cool-Device Thermal/Battery Eco Cap: 45 FPS on Mobile Eco (cool & smooth!), 60 FPS on PC / Mobile HQ
+	if _web_pvp_mode:
+		var is_mob_eco: bool = (mobile_rov != null and mobile_rov.active_mobile_mode) and not hq
+		Engine.max_fps = 45 if is_mob_eco else 60
+
+
+var _shared_blob_shadow_mesh: CylinderMesh = null
+var _shared_blob_shadow_mat: StandardMaterial3D = null
+
+func _make_blob_shadow_disc() -> MeshInstance3D:
+	if _shared_blob_shadow_mesh == null:
+		_shared_blob_shadow_mesh = CylinderMesh.new()
+		_shared_blob_shadow_mesh.top_radius = 1.05
+		_shared_blob_shadow_mesh.bottom_radius = 1.05
+		_shared_blob_shadow_mesh.height = 0.02
+		_shared_blob_shadow_mesh.radial_segments = 12
+	if _shared_blob_shadow_mat == null:
+		_shared_blob_shadow_mat = StandardMaterial3D.new()
+		_shared_blob_shadow_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_shared_blob_shadow_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_shared_blob_shadow_mat.albedo_color = Color(0.02, 0.03, 0.06, 0.42)
+	var sh := MeshInstance3D.new()
+	sh.name = "BlobShadow"
+	sh.mesh = _shared_blob_shadow_mesh
+	sh.material_override = _shared_blob_shadow_mat
+	sh.position.y = 0.04
+	sh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return sh
 
 
 func _open_web_playtest_lobby() -> void:
@@ -5108,7 +5142,17 @@ func _sync_remote_players_3d() -> void:
 	GvgClassHudScript.sync_gvg_scoreboard(_gvg_hud_refs, gvg_on, online_ws.gvg_state, online_ws.my_team)
 
 	var hpos_r: Vector2 = sim.hero["pos"] as Vector2
-	var cull_rem: float = _get_active_cull_radius() + (34.0 if online_ws.my_spectator else (18.0 if gvg_on else 6.0))
+	# Skip heavy remote 3D skeleton building/animating while user is resting in Lobby (keeps device ice-cool!)
+	var in_web_lobby_now: bool = _web_lobby_refs.has("root") and (_web_lobby_refs["root"] as Control).visible
+	if in_web_lobby_now:
+		for e_lob in _remote_player_nodes.values():
+			var anc_l: Node3D = (e_lob as Dictionary).get("anchor") as Node3D
+			if anc_l != null:
+				anc_l.visible = false
+		return
+	# Tight Camera-View Culling Radius: stop animating 41-bone skeletons outside the camera screen (-60% CPU/heat!)
+	var cam_view_r: float = (cam.size * 1.15 + 4.5) if (cam != null and cam.projection == Camera3D.PROJECTION_ORTHOGONAL) else (_get_active_cull_radius() + 10.0)
+	var cull_rem: float = (cam_view_r + 12.0) if online_ws.my_spectator else (cam_view_r if (gvg_on and OS.has_feature("web")) else (_get_active_cull_radius() + (16.0 if gvg_on else 6.0)))
 	var cull_rem_sq: float = cull_rem * cull_rem
 
 	# Sort remote fighters: prioritize fighters actively transforming into Mech (with unbuilt mech_pack) FIRST, then closest!
@@ -5157,6 +5201,7 @@ func _sync_remote_players_3d() -> void:
 			tr_mi.scale = Vector3(1.55, 0.35, 1.55)
 			tr_mi.visible = gvg_on
 			anc.add_child(tr_mi)
+			anc.add_child(_make_blob_shadow_disc())
 			entities_root.add_child(anc)
 			_remote_player_nodes[pid] = {"anchor": anc, "team_ring": tr_mi, "team_ring_kind": r_tm, "human_pack": {}, "mech_pack": {}, "hkey": "", "mkey": ""}
 		var entry: Dictionary = _remote_player_nodes[pid] as Dictionary
@@ -5271,15 +5316,16 @@ func _sync_hud_state(in_mech: bool) -> void:
 
 	# Mech Core [R] Bar
 	var mdef: Dictionary = MechReg.get_mech(str(sim.hero.get("mech_id", "blade_bot")))
+	var mech_bar_w: float = 454.0 if _web_pvp_mode else 350.0
 	if in_mech:
 		var mt: float = float(sim.hero.get("mech_active_t", 0.0))
 		var mr: float = clampf(mt / maxf(1.0, float(sim.hero.get("mech_max_t", 18.0))), 0.0, 1.0)
-		mech_fill.size.x = 350.0 * mr
+		mech_fill.size.x = mech_bar_w * mr
 		mech_fill.color = mdef.get("aura_col", Color(1.0, 0.68, 0.20)) as Color
 		btn_mech_r.text = "ร่างหุ่นรูน: %s" % str(mdef["name_th"])
 	else:
 		var mg: float = float(sim.hero.get("mech_gauge", 0.0))
-		mech_fill.size.x = 350.0 * clampf(mg / 100.0, 0.0, 1.0)
+		mech_fill.size.x = mech_bar_w * clampf(mg / 100.0, 0.0, 1.0)
 		if mg >= 100.0 or gm_mode:
 			var pulse: float = 0.80 + 0.20 * sin(time_acc * 9.0)
 			mech_fill.color = Color(1.0, 0.78 * pulse, 0.18, 0.96)

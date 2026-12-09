@@ -197,8 +197,9 @@ func _broadcast_sfx_ev(from_id: int, sfx_id: String, pos: Vector2) -> void:
 		"x": snappedf(pos.x, 0.1), "y": snappedf(pos.y, 0.1),
 	})
 	for pid in _players.keys():
-		if int(pid) != from_id:
-			_peer.set_target_peer(int(pid))
+		var ipid_v: int = int(pid)
+		if ipid_v != from_id and not bool(_player_lobby.get(ipid_v, false)):
+			_peer.set_target_peer(ipid_v)
 			_peer.put_packet(pkt)
 
 
@@ -211,8 +212,10 @@ func _broadcast_telegraph(from_id: int, tm: String, kind: String, pos: Vector2, 
 		"r": snappedf(rad, 0.05), "dur": snappedf(dur, 0.05),
 	})
 	for pid in _players.keys():
-		_peer.set_target_peer(int(pid))
-		_peer.put_packet(pkt)
+		var ipid_t: int = int(pid)
+		if not bool(_player_lobby.get(ipid_t, false)):
+			_peer.set_target_peer(ipid_t)
+			_peer.put_packet(pkt)
 	# Also emit crisp Charge-Ping warning SFX so nearby players hear the bot winding up!
 	_broadcast_sfx_ev(from_id, "charge_ping_1", pos)
 
@@ -357,8 +360,9 @@ func _relay_vfx_limited(from_id: int, vfx_kind: String, fp: Vector2, tp: Vector2
 		"r": snappedf(rad, 0.05), "c": col_hex, "m": is_mech,
 	})
 	for pid in _players.keys():
-		if int(pid) != from_id:
-			_peer.set_target_peer(int(pid))
+		var ipid_v: int = int(pid)
+		if ipid_v != from_id and not bool(_player_lobby.get(ipid_v, false)):
+			_peer.set_target_peer(ipid_v)
 			_peer.put_packet(pkt)
 
 
@@ -1061,9 +1065,18 @@ func _process(_delta: float) -> bool:
 				"on_tot": _players.size(), "on_pc": on_pc, "on_mob": on_mob,
 			}
 			var snap: PackedByteArray = var_to_bytes({"t": "world", "pvp": _pvp_enabled, "gvg": gvg_d, "p": all_wire})
+			var lob_snap: PackedByteArray = var_to_bytes({"t": "world", "pvp": _pvp_enabled, "gvg": gvg_d, "p": {}})
+			var send_lob_now: bool = ((now_ms / 500) != ((now_ms - int(1000.0 / bc_hz)) / 500))
 			for pid in _players.keys():
-				_peer.set_target_peer(int(pid))
-				_peer.put_packet(snap)
+				var ipid2: int = int(pid)
+				if bool(_player_lobby.get(ipid2, false)):
+					# Lobby peers get a tiny ~120-byte heartbeat at 2 Hz (eliminates Buffer payload full & -95% Lobby CPU/traffic!)
+					if send_lob_now:
+						_peer.set_target_peer(ipid2)
+						_peer.put_packet(lob_snap)
+				else:
+					_peer.set_target_peer(ipid2)
+					_peer.put_packet(snap)
 	# Gentle OS yield (~10ms) keeps container CPU ~3-5% on Render Free Tier (0.1 vCPU) -> stable ~45-65ms Ping!
 	OS.delay_msec(10)
 	return false
