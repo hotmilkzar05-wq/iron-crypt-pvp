@@ -294,7 +294,7 @@ func _build_ui() -> void:
 	pm.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	pill.add_child(pm)
 	_lbl_online_hud = Label.new()
-	_lbl_online_hud.text = "🟢 ออนไลน์: 1 คน"
+	_lbl_online_hud.text = "ออนไลน์: 1 คน"
 	_lbl_online_hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_lbl_online_hud.add_theme_font_size_override("font_size", 13)
 	_lbl_online_hud.add_theme_color_override("font_color", Color(0.86, 0.98, 0.90))
@@ -311,7 +311,7 @@ func _build_ui() -> void:
 	_hud_root.add_child(top_r)
 
 	var b_lobby := Button.new()
-	b_lobby.text = "🏠 เปลี่ยนสาย/ของ"
+	b_lobby.text = "เปลี่ยนสาย/ของ"
 	b_lobby.focus_mode = Control.FOCUS_NONE
 	b_lobby.custom_minimum_size = Vector2(126, 38)
 	b_lobby.add_theme_font_size_override("font_size", 13)
@@ -320,7 +320,7 @@ func _build_ui() -> void:
 	top_r.add_child(b_lobby)
 
 	var b_team := Button.new()
-	b_team.text = "🔄 ย้ายทีม"
+	b_team.text = "ย้ายทีม"
 	b_team.focus_mode = Control.FOCUS_NONE
 	b_team.custom_minimum_size = Vector2(82, 38)
 	b_team.add_theme_font_size_override("font_size", 13)
@@ -332,7 +332,7 @@ func _build_ui() -> void:
 	top_r.add_child(b_team)
 
 	var b_set := Button.new()
-	b_set.text = "⚙ ตั้งค่า"
+	b_set.text = "ตั้งค่า"
 	b_set.focus_mode = Control.FOCUS_NONE
 	b_set.custom_minimum_size = Vector2(76, 38)
 	b_set.add_theme_font_size_override("font_size", 13)
@@ -343,7 +343,7 @@ func _build_ui() -> void:
 	# Desktop-Only "Return to Town Hub" button when launched from Play_IronCrypt!
 	if not OS.has_feature("web") and ResourceLoader.exists("res://scenes/iron_crypt_main.tscn"):
 		var b_hub := Button.new()
-		b_hub.text = "🛡 เมือง"
+		b_hub.text = "กลับเมือง"
 		b_hub.focus_mode = Control.FOCUS_NONE
 		b_hub.custom_minimum_size = Vector2(70, 38)
 		b_hub.add_theme_font_size_override("font_size", 13)
@@ -393,7 +393,7 @@ func _build_ui() -> void:
 	_lbl_portrait_hint.offset_top = 4; _lbl_portrait_hint.offset_bottom = 34
 	_lbl_portrait_hint.add_theme_stylebox_override("panel", _sb(Color(0.24, 0.14, 0.04, 0.92), Color(1.0, 0.84, 0.30), 1, 8))
 	var pl_l := Label.new()
-	pl_l.text = "📱 หมุนหน้าจอเป็นแนวนอนเพื่อเล่นเต็มตา!"
+	pl_l.text = "หมุนหน้าจอเป็นแนวนอนเพื่อเล่นเต็มตา!"
 	pl_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	pl_l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	pl_l.add_theme_font_size_override("font_size", 12)
@@ -406,7 +406,7 @@ func _build_ui() -> void:
 		ui_layer, not is_mobile_device, loadout, online_ws.my_name,
 		_on_lobby_enter_pvp, _on_lobby_watch_bots, _open_settings, _open_pc_keys_modal,
 		func(new_ld: Dictionary): _apply_loadout_and_equalized_stats(new_ld),
-		func(): _show_toast("🚧 โหมดเก็บเลเวลกำลังปรับสมดุลมอนสเตอร์ — ลุย PvP 10v10 ก่อนได้เลยครับ!", 3.6)
+		func(): _show_toast("โหมดเก็บเลเวลกำลังปรับสมดุลมอนสเตอร์ — ลุย PvP 10v10 ก่อนได้เลยครับ!", 3.6)
 	)
 
 	# Separate Big Settings Modal (Audio BGM/SFX + RoV Mobile Button Size + PC Keys!)
@@ -570,22 +570,22 @@ func _build_pc_keys_modal() -> void:
 	var hdr := HBoxContainer.new()
 	vb.add_child(hdr)
 	var ttl := Label.new()
-	ttl.text = "🎮 ตั้งค่าปุ่มควบคุมคอมพิวเตอร์ (PC)"
+	ttl.text = "ตั้งค่าปุ่มควบคุมคอมพิวเตอร์ (PC)"
 	ttl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	ttl.add_theme_font_size_override("font_size", 17)
 	ttl.add_theme_color_override("font_color", Color(1.0, 0.90, 0.44))
 	hdr.add_child(ttl)
 	var bc := Button.new()
-	bc.text = "✕ ปิด"
+	bc.text = "X ปิด"
 	bc.focus_mode = Control.FOCUS_NONE
 	bc.custom_minimum_size = Vector2(74, 36)
 	bc.pressed.connect(func(): ov.visible = false)
 	hdr.add_child(bc)
 
 	var presets: Array[Dictionary] = [
-		{"id": "standard",   "t": "🖱 แบบที่ 1: มาตรฐาน (แนะนำ!)", "d": "WASD เดิน · คลิกซ้ายตี · Q / E สกิล (กดค้างชาร์จ!) · F เกราะ · Space พุ่ง · Z ยา · R หุ่น"},
-		{"id": "wasd_mouse", "t": "🖐 แบบที่ 2: WASD + เมาส์แอ็กชัน", "d": "WASD เดิน · คลิกซ้ายตี · คลิกขวา Q · Shift E · Q เกราะ · Space พุ่ง · Z ยา · R หุ่น"},
-		{"id": "wasd_jkl",   "t": "⌨ แบบที่ 3: คีย์บอร์ด 2 มือ (WASD + J K L)", "d": "WASD เดิน · J ตี · K สกิล Q · L สกิล E · U เกราะ · Space พุ่ง · O ยา · R หุ่น"},
+		{"id": "standard",   "t": "แบบที่ 1: มาตรฐาน (แนะนำ!)", "d": "WASD เดิน · คลิกซ้ายตี · Q / E สกิล (กดค้างชาร์จ!) · F เกราะ · Space พุ่ง · Z ยา · R หุ่น"},
+		{"id": "wasd_mouse", "t": "แบบที่ 2: WASD + เมาส์แอ็กชัน", "d": "WASD เดิน · คลิกซ้ายตี · คลิกขวา Q · Shift E · Q เกราะ · Space พุ่ง · Z ยา · R หุ่น"},
+		{"id": "wasd_jkl",   "t": "แบบที่ 3: คีย์บอร์ด 2 มือ (WASD + J K L)", "d": "WASD เดิน · J ตี · K สกิล Q · L สกิล E · U เกราะ · Space พุ่ง · O ยา · R หุ่น"},
 	]
 	for pr in presets:
 		var b := Button.new()
@@ -599,7 +599,7 @@ func _build_pc_keys_modal() -> void:
 			pc_preset = pid
 			_save_pc_preset()
 			ov.visible = false
-			_show_toast("🎮 เปลี่ยนปุ่มคอมเป็น: %s" % str(pr["t"]), 2.8)
+			_show_toast("เปลี่ยนปุ่มคอมเป็น: %s" % str(pr["t"]), 2.8)
 		)
 		vb.add_child(b)
 
@@ -729,7 +729,7 @@ func _on_lobby_enter_pvp(nick: String, ld: Dictionary) -> void:
 	sim.hero["alive"] = true
 	sim.hero["iframe_t"] = 2.5
 	sim.hero["last_combat_t"] = sim.sim_time
-	_show_toast("🚩 เข้าสู่สมรภูมิ PvP 10v10! (Lv.20/+0 เท่าเทียมทุกสาย)", 3.2)
+	_show_toast("เข้าสู่สมรภูมิ PvP 10v10! (Lv.20/+0 เท่าเทียมทุกสาย)", 3.2)
 
 
 func _on_lobby_watch_bots(nick: String, ld: Dictionary) -> void:
@@ -748,7 +748,7 @@ func _on_lobby_watch_bots(nick: String, ld: Dictionary) -> void:
 		online_ws.join_playtest_arena(nick, true)
 	sim.hero["pos"] = Vector2(52.0, 52.0)
 	target_zoom = 14.5
-	_show_toast("👁 กำลังชมศึก 10v10 บอท vs บอท — ใช้ WASD เลื่อนกล้อง ซูมเข้า-ออกได้!", 3.6)
+	_show_toast("กำลังชมศึก 10v10 บอท vs บอท — ใช้ WASD เลื่อนกล้อง ซูมเข้า-ออกได้!", 3.6)
 
 
 func _open_lobby_from_arena() -> void:
@@ -1142,7 +1142,7 @@ func _process(dt: float) -> void:
 			sim.hero["stun_t"] = 0.0; sim.hero["slow_t"] = 0.0; sim.hero["heavy_slow_t"] = 0.0
 			sim.hero["last_combat_t"] = sim.sim_time
 			if audio_mgr != null: audio_mgr.play_sfx("heal")
-			_show_toast("✨ คืนชีพที่ฐานทีมพร้อมลุยต่อ!", 2.2)
+			_show_toast("คืนชีพที่ฐานทีมพร้อมลุยต่อ!", 2.2)
 	else:
 		_revive_t = 0.0
 
@@ -1289,9 +1289,8 @@ func _sync_camera_and_hud(dt: float) -> void:
 		GvgClassHud.sync_gvg_scoreboard(_gvg_hud_refs, not in_lobby, online_ws.gvg_state, online_ws.my_team)
 		LobbyUI.update_online_label(_lobby_refs, online_ws.online_total, online_ws.online_pc, online_ws.online_mob, online_ws.ping_ms)
 		if _lbl_online_hud != null:
-			var p_dot: String = "🟢" if online_ws.ping_ms < 90 else ("🟡" if online_ws.ping_ms < 180 else "🔴")
-			var p_str: String = (" · %s %dms" % [p_dot, online_ws.ping_ms]) if online_ws.ping_ms > 0 else ""
-			_lbl_online_hud.text = "🟢 ออนไลน์: %d คน (💻%d 📱%d)%s" % [online_ws.online_total, online_ws.online_pc, online_ws.online_mob, p_str]
+			var p_str: String = (" · Ping %dms" % online_ws.ping_ms) if online_ws.ping_ms > 0 else ""
+			_lbl_online_hud.text = "ออนไลน์: %d คน (PC %d | มือถือ %d)%s" % [online_ws.online_total, online_ws.online_pc, online_ws.online_mob, p_str]
 
 	if in_lobby:
 		return
@@ -1311,19 +1310,19 @@ func _sync_camera_and_hud(dt: float) -> void:
 	_hp_fill.size.x = hw
 	_sh_fill.position.x = 2.0 + hw
 	_sh_fill.size.x = sw
-	_lbl_hp.text = ("❤ %d / %d (+โล่ %d)" % [hp_n, hp_m, sh_n]) if sh_n > 0 else ("❤ %d / %d" % [hp_n, hp_m])
+	_lbl_hp.text = ("HP %d / %d (+โล่ %d)" % [hp_n, hp_m, sh_n]) if sh_n > 0 else ("HP %d / %d" % [hp_n, hp_m])
 
 	# Mech [R] Bar
 	if in_m:
 		var mt: float = float(sim.hero.get("mech_active_t", 0.0))
 		_mech_fill.size.x = 346.0 * clampf(mt / 10.0, 0.0, 1.0)
 		_mech_fill.color = Color(1.0, 0.72, 0.22, 0.78)
-		_btn_mech_r.text = "🤖 ร่างหุ่นรูน! (%.1f วิ)" % mt
+		_btn_mech_r.text = "ร่างหุ่นรูน! (%.1f วิ)" % mt
 	else:
 		var mg: float = float(sim.hero.get("mech_gauge", 0.0))
 		_mech_fill.size.x = 346.0 * clampf(mg / 100.0, 0.0, 1.0)
 		_mech_fill.color = Color(1.0, 0.82, 0.20, 0.85) if mg >= 100.0 else Color(0.24, 0.78, 1.0, 0.65)
-		_btn_mech_r.text = "⚡ กด [R] แปลงร่างหุ่นรูน 100%!" if mg >= 100.0 else ("🤖 แกนหุ่นรูน [R]: %d%%" % int(mg))
+		_btn_mech_r.text = ">> กด [R] แปลงร่างหุ่นรูน 100%! <<" if mg >= 100.0 else ("แกนหุ่นรูน [R]: %d%%" % int(mg))
 
 	# Slot Cooldowns (PC & Mobile RoV!)
 	var cds: Array = sim.hero.get("skill_cds", []) as Array
@@ -1495,7 +1494,7 @@ func _on_pvp_hit_received(attacker_id: int, dmg: float, is_crit: bool, cc_type: 
 		sim.hero["alive"] = false
 		if online_ws != null:
 			online_ws.report_death(_last_attacker_id)
-		_show_toast("⚔ พ่ายแพ้! กำลังคืนชีพที่ฐานทีมใน 4 วิ...", 3.8)
+		_show_toast("พ่ายแพ้! กำลังคืนชีพที่ฐานทีมใน 4 วิ...", 3.8)
 
 
 func _on_gvg_warp_requested(sim_pos: Vector2, team: String, _is_spec: bool = false) -> void:
@@ -1539,12 +1538,12 @@ func _draw_pvp_overlay(ci: CanvasItem) -> void:
 	var vp: Vector2 = ci.get_viewport_rect().size
 	var fnt: Font = ThemeDB.fallback_font
 
-	# 1. Local Hero Overhead HP Bar + Gold Star ★
+	# 1. Local Hero Overhead HP Bar + Real Glowing 5-Pointed Vector Gold Star!
 	if bool(sim.hero.get("alive", true)) and (online_ws == null or not online_ws.my_spectator):
 		var my_tm_col: Color = Color(0.24, 0.78, 1.0) if (online_ws == null or online_ws.my_team == "blue") else Color(1.0, 0.34, 0.32)
-		_draw_unit_overhead(ci, fnt, vp, sim.hero["pos"] as Vector2, int(sim.hero["hp"]), int(sim.hero["max_hp"]), float(sim.hero.get("shield", 0.0)), "★ " + online_ws.my_name, my_tm_col, true, float(sim.hero.get("stun_t", 0.0)), maxf(float(sim.hero.get("slow_t", 0.0)), float(sim.hero.get("heavy_slow_t", 0.0))), float(sim.hero.get("mech_active_t", 0.0)) > 0.0)
+		_draw_unit_overhead(ci, fnt, vp, sim.hero["pos"] as Vector2, int(sim.hero["hp"]), int(sim.hero["max_hp"]), float(sim.hero.get("shield", 0.0)), online_ws.my_name, my_tm_col, true, float(sim.hero.get("stun_t", 0.0)), maxf(float(sim.hero.get("slow_t", 0.0)), float(sim.hero.get("heavy_slow_t", 0.0))), float(sim.hero.get("mech_active_t", 0.0)) > 0.0)
 
-	# 2. Remote Players (★ Gold Star!) & Bots (No Star!) — strictly frustum-culled!
+	# 2. Remote Players (Real Glowing Gold Star!) & Bots (No Star!) — strictly frustum-culled!
 	if online_ws != null:
 		for pid_v in online_ws.remote_players.keys():
 			var rp: Dictionary = online_ws.remote_players[int(pid_v)] as Dictionary
@@ -1555,7 +1554,7 @@ func _draw_pvp_overlay(ci: CanvasItem) -> void:
 			var is_human: bool = not bool(rp.get("is_bot", true))
 			var r_tm: String = str(rp.get("gvg_team", "red"))
 			var b_col: Color = Color(0.24, 0.76, 1.0) if r_tm == "blue" else Color(1.0, 0.28, 0.28)
-			var nm_disp: String = ("★ " + str(rp.get("name_th", "ผู้เล่น"))) if is_human else str(rp.get("name_th", "บอท"))
+			var nm_disp: String = str(rp.get("name_th", "ผู้เล่น" if is_human else "บอท"))
 			_draw_unit_overhead(ci, fnt, vp, rp["pos"] as Vector2, int(rp.get("hp", 1000)), maxi(1, int(rp.get("max_hp", 1000))), float(rp.get("shield", 0.0)), nm_disp, b_col, is_human, float(rp.get("stun_t", 0.0)), float(rp.get("slow_t", 0.0)), float(rp.get("mech_active_t", 0.0)) > 0.0)
 
 	# 3. Crisp Damage Numbers (uses exact "txt" key from CombatSim!)
@@ -1616,8 +1615,10 @@ func _draw_unit_overhead(ci: CanvasItem, fnt: Font, vp: Vector2, pos: Vector2, h
 	if sw > 0.5:
 		ci.draw_rect(Rect2(rx + hw, ry, sw, bh), Color(0.94, 0.97, 1.0, 0.96))
 
-	# Name Tag (Gold ★ ONLY on Real Human Players -> 0.1s recognition!)
-	var nm_col: Color = Color(1.0, 0.92, 0.36) if is_human else Color(0.86, 0.90, 0.96, 0.84)
+	# Name Tag + Glowing 5-Pointed Vector Gold Star ONLY on Real Human Players (zero font dependency!)
+	var nm_col: Color = Color(1.0, 0.94, 0.40) if is_human else Color(0.86, 0.90, 0.96, 0.84)
+	if is_human:
+		_draw_gold_star(ci, Vector2(sc.x - bw * 0.5 - 9.0, ry - 9.0), 6.5)
 	ci.draw_string(fnt, Vector2(sc.x - 58.0, ry - 5.0), label_txt, HORIZONTAL_ALIGNMENT_CENTER, 116, 12 if is_human else 10, nm_col)
 
 	# Clean Compact Stun/Slow Icon Bar (NO noisy text popups!)
@@ -1626,3 +1627,14 @@ func _draw_unit_overhead(ci: CanvasItem, fnt: Font, vp: Vector2, pos: Vector2, h
 		ci.draw_string(fnt, Vector2(sc.x + 9.0, ry - 18.0), "%.1fs" % stun_t, HORIZONTAL_ALIGNMENT_LEFT, 40, 10, Color(1.0, 0.92, 0.42))
 	elif slow_t > 0.05:
 		ci.draw_circle(Vector2(sc.x, ry - 22.0), 5.0, Color(0.28, 0.78, 1.0, 0.95))
+
+
+func _draw_gold_star(ci: CanvasItem, center: Vector2, r_out: float) -> void:
+	var pts := PackedVector2Array()
+	var r_in: float = r_out * 0.44
+	for i in range(10):
+		var a: float = -PI * 0.5 + float(i) * (PI / 5.0)
+		var r: float = r_out if (i % 2 == 0) else r_in
+		pts.append(center + Vector2(cos(a) * r, sin(a) * r))
+	ci.draw_circle(center, r_out * 1.15, Color(1.0, 0.82, 0.16, 0.28))
+	ci.draw_colored_polygon(pts, Color(1.0, 0.90, 0.24, 1.0))

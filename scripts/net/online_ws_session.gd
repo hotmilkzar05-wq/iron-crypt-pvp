@@ -80,6 +80,9 @@ func connect_to_server(url: String, auto_retry: bool = true) -> void:
 		server_url = get_default_web_ws_url()
 	_auto_reconnect = auto_retry
 	peer = WebSocketMultiplayerPeer.new()
+	peer.inbound_buffer_size = 1048576
+	peer.outbound_buffer_size = 1048576
+	peer.max_queued_packets = 1024
 	var err: Error = peer.create_client(server_url)
 	if err != OK:
 		_set_status("เชื่อมไม่สำเร็จ (%d)" % err)

@@ -437,11 +437,11 @@ static func sync_gvg_scoreboard(refs: Dictionary, gvg_on: bool, st: Dictionary, 
 	var wn: String = str(st.get("wn", ""))
 	var rt: int = maxi(0, int(ceil(float(st.get("rt", 0.0)))))
 
-	var b_me: String = " ★คุณ" if my_team == "blue" else ""
-	var r_me: String = "คุณ★ " if my_team == "red" else ""
-	(refs["lbl_blue"] as Label).text = "🔵 น้ำเงิน(%d)%s · %d/%d (K:%d)" % [bc, b_me, bs, ws, bk]
-	(refs["lbl_red"] as Label).text = "(K:%d) %d/%d · %sแดง(%d) 🔴" % [rk, rs, ws, r_me, rc]
-	(refs["lbl_mid"] as Label).text = "⚔ %02d:%02d · ธงกลาง" % [tl / 60, tl % 60]
+	var b_me: String = " [คุณ]" if my_team == "blue" else ""
+	var r_me: String = "[คุณ] " if my_team == "red" else ""
+	(refs["lbl_blue"] as Label).text = "น้ำเงิน(%d)%s · %d/%d (K:%d)" % [bc, b_me, bs, ws, bk]
+	(refs["lbl_red"] as Label).text = "(K:%d) %d/%d · %sแดง(%d)" % [rk, rs, ws, r_me, rc]
+	(refs["lbl_mid"] as Label).text = "%02d:%02d · ธงกลาง" % [tl / 60, tl % 60]
 
 	var bg_w: float = maxf(200.0, (refs["bar_bg"] as ColorRect).size.x)
 	var fill: ColorRect = refs["bar_fill"] as ColorRect
@@ -458,17 +458,17 @@ static func sync_gvg_scoreboard(refs: Dictionary, gvg_on: bool, st: Dictionary, 
 
 	var flbl: Label = refs["lbl_flag"] as Label
 	if fc:
-		flbl.text = "⚔ กำลังชิงธงกลาง (Contested!)"
+		flbl.text = "กำลังชิงธงกลาง (Contested!)"
 	elif fo == "blue":
-		flbl.text = "🔵 ทีมน้ำเงินครองธง (+2/วิ)"
+		flbl.text = "ทีมน้ำเงินครองธง (+2/วิ)"
 	elif fo == "red":
-		flbl.text = "🔴 ทีมแดงครองธง (+2/วิ)"
+		flbl.text = "ทีมแดงครองธง (+2/วิ)"
 	else:
-		flbl.text = "🚩 ธงกลางว่าง (%d%%) — เข้าวงกลางลานเพื่อยึด!" % int(absf(fp))
+		flbl.text = "ธงกลางว่าง (%d%%) — เข้าวงกลางลานเพื่อยึด!" % int(absf(fp))
 
 	if not wn.is_empty():
 		win_b.visible = true
-		var wtxt: String = "🏆 ทีมน้ำเงินชนะศึก GvG!" if wn == "blue" else ("🏆 ทีมแดงชนะศึก GvG!" if wn == "red" else "⚖ ศึก GvG เสมอกัน!")
+		var wtxt: String = "[WIN] ทีมน้ำเงินชนะศึก GvG!" if wn == "blue" else ("[WIN] ทีมแดงชนะศึก GvG!" if wn == "red" else "ศึก GvG เสมอกัน!")
 		(refs["lbl_win"] as Label).text = "%s\nเริ่มรอบใหม่ใน %d วินาที..." % [wtxt, rt]
 	else:
 		win_b.visible = false
@@ -522,19 +522,19 @@ static func show_kill_banner(refs: Dictionary, ev: Dictionary, my_peer_id: int) 
 	# Don't let background bot 1-kills overwrite our own fresh kill banner!
 	if not is_me and float(refs.get("t", 0.0)) > 0.6 and bool(refs.get("mine", false)):
 		return
-	var badge: String = "⚔ สังหารศัตรู!" if is_me else "⚔ สังหาร!"
+	var badge: String = "สังหารศัตรู!" if is_me else "สังหาร!"
 	var border_col: Color = Color(0.32, 0.78, 1.0) if ktm == "blue" else Color(1.0, 0.34, 0.32)
 	if streak >= 5:
-		badge = "💀 RAMPAGE!! (%d คิลรวด!)" % streak
+		badge = "RAMPAGE!! (%d คิลรวด!)" % streak
 		border_col = Color(1.0, 0.24, 0.68)
 	elif streak == 4:
-		badge = "👑 ULTRA KILL! (4 คิลรวด!)"
+		badge = "ULTRA KILL! (4 คิลรวด!)"
 		border_col = Color(1.0, 0.68, 0.16)
 	elif streak == 3:
-		badge = "⚡ TRIPLE KILL! (3 คิลรวด!)"
+		badge = "TRIPLE KILL! (3 คิลรวด!)"
 		border_col = Color(1.0, 0.88, 0.24)
 	elif streak == 2:
-		badge = "🔥 DOUBLE KILL! (2 คิลรวด!)"
+		badge = "DOUBLE KILL! (2 คิลรวด!)"
 		border_col = Color(1.0, 0.56, 0.22)
 	elif is_me:
 		border_col = Color(1.0, 0.90, 0.36)
@@ -542,8 +542,8 @@ static func show_kill_banner(refs: Dictionary, ev: Dictionary, my_peer_id: int) 
 	panel.add_theme_stylebox_override("panel", _sb(Color(0.06, 0.05, 0.12, 0.92), border_col, 2, 12))
 	(refs["top"] as Label).text = badge
 	(refs["top"] as Label).add_theme_color_override("font_color", border_col.lightened(0.28))
-	var rec_txt: String = "  ·  💚 +12% HP / ⚡ +12% หุ่น!" if is_me else ""
-	(refs["sub"] as Label).text = "%s  ⚔  %s%s" % [knm, vnm, rec_txt]
+	var rec_txt: String = "  ·  +12% HP / +12% หุ่น!" if is_me else ""
+	(refs["sub"] as Label).text = "%s  VS  %s%s" % [knm, vnm, rec_txt]
 	panel.visible = true
 	panel.modulate = Color(1.0, 1.0, 1.0, 1.0)
 	refs["t"] = 2.6 if (is_me or streak >= 2) else 1.8

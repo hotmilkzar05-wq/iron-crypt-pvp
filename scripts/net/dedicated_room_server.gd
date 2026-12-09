@@ -105,6 +105,9 @@ func _initialize() -> void:
 	_rng.randomize()
 	var listen_port: int = int(OS.get_environment("IRON_CRYPT_WS_PORT")) if not OS.get_environment("IRON_CRYPT_WS_PORT").is_empty() else PORT
 	_peer = WebSocketMultiplayerPeer.new()
+	_peer.inbound_buffer_size = 1048576
+	_peer.outbound_buffer_size = 1048576
+	_peer.max_queued_packets = 1024
 	var err: Error = _peer.create_server(listen_port, "127.0.0.1")
 	if err != OK:
 		printerr("[IRON_CRYPT_SERVER] FAILED to listen on port %d (err=%d)" % [listen_port, err])

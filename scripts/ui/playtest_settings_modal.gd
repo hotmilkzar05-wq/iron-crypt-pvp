@@ -79,14 +79,14 @@ static func build_modal(
 	var hdr := HBoxContainer.new()
 	vb.add_child(hdr)
 	var ttl := Label.new()
-	ttl.text = "⚙ ตั้งค่าเสียง & ขนาดปุ่ม"
+	ttl.text = "ตั้งค่าเสียง & ขนาดปุ่ม"
 	ttl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	ttl.add_theme_font_size_override("font_size", 18)
 	ttl.add_theme_color_override("font_color", Color(1.0, 0.90, 0.42))
 	hdr.add_child(ttl)
 
 	var b_cls := Button.new()
-	b_cls.text = "✕ ปิด"
+	b_cls.text = "X ปิด"
 	b_cls.focus_mode = Control.FOCUS_NONE
 	b_cls.custom_minimum_size = Vector2(82, 38)
 	b_cls.add_theme_font_size_override("font_size", 14)
@@ -98,7 +98,7 @@ static func build_modal(
 
 	# --- 1. BGM Volume ---
 	var lbl_bgm := Label.new()
-	lbl_bgm.text = "🎵 เสียงเพลงพื้นหลัง (BGM): %d%%" % int(round(float(st["bgm_vol"]) * 100.0))
+	lbl_bgm.text = "เสียงเพลงพื้นหลัง (BGM): %d%%" % int(round(float(st["bgm_vol"]) * 100.0))
 	lbl_bgm.add_theme_font_size_override("font_size", 14)
 	lbl_bgm.add_theme_color_override("font_color", Color(0.90, 0.94, 1.0))
 	vb.add_child(lbl_bgm)
@@ -110,7 +110,7 @@ static func build_modal(
 	sl_bgm.focus_mode = Control.FOCUS_NONE
 	sl_bgm.value_changed.connect(func(v: float):
 		st["bgm_vol"] = v
-		lbl_bgm.text = "🎵 เสียงเพลงพื้นหลัง (BGM): %d%%" % int(round(v * 100.0))
+		lbl_bgm.text = "เสียงเพลงพื้นหลัง (BGM): %d%%" % int(round(v * 100.0))
 		save_settings(st)
 		on_apply.call(st)
 	)
@@ -120,14 +120,14 @@ static func build_modal(
 	var sfx_hdr := HBoxContainer.new()
 	vb.add_child(sfx_hdr)
 	var lbl_sfx := Label.new()
-	lbl_sfx.text = "🔊 เสียงสกิล & การต่อสู้ (SFX): %d%%" % int(round(float(st["sfx_vol"]) * 100.0))
+	lbl_sfx.text = "เสียงสกิล & การต่อสู้ (SFX): %d%%" % int(round(float(st["sfx_vol"]) * 100.0))
 	lbl_sfx.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	lbl_sfx.add_theme_font_size_override("font_size", 14)
 	lbl_sfx.add_theme_color_override("font_color", Color(0.90, 0.94, 1.0))
 	sfx_hdr.add_child(lbl_sfx)
 
 	var b_tst := Button.new()
-	b_tst.text = "🔔 ทดสอบเสียง"
+	b_tst.text = "ทดสอบเสียง"
 	b_tst.focus_mode = Control.FOCUS_NONE
 	b_tst.custom_minimum_size = Vector2(124, 34)
 	b_tst.add_theme_font_size_override("font_size", 13)
@@ -142,7 +142,7 @@ static func build_modal(
 	sl_sfx.focus_mode = Control.FOCUS_NONE
 	sl_sfx.value_changed.connect(func(v: float):
 		st["sfx_vol"] = v
-		lbl_sfx.text = "🔊 เสียงสกิล & การต่อสู้ (SFX): %d%%" % int(round(v * 100.0))
+		lbl_sfx.text = "เสียงสกิล & การต่อสู้ (SFX): %d%%" % int(round(v * 100.0))
 		save_settings(st)
 		on_apply.call(st)
 	)
@@ -151,7 +151,7 @@ static func build_modal(
 	# --- 3. RoV Mobile Button Size & Joystick Size (shown on Mobile!) ---
 	if not is_pc:
 		var lbl_bs := Label.new()
-		lbl_bs.text = "📱 ขนาดปุ่มสกิลแบบ RoV: %d%%" % int(round(float(st["btn_scale"]) * 100.0))
+		lbl_bs.text = "ขนาดปุ่มสกิลแบบ RoV: %d%%" % int(round(float(st["btn_scale"]) * 100.0))
 		lbl_bs.add_theme_font_size_override("font_size", 14)
 		lbl_bs.add_theme_color_override("font_color", Color(1.0, 0.90, 0.48))
 		vb.add_child(lbl_bs)
@@ -163,7 +163,7 @@ static func build_modal(
 		sl_bs.focus_mode = Control.FOCUS_NONE
 		sl_bs.value_changed.connect(func(v: float):
 			st["btn_scale"] = v
-			lbl_bs.text = "📱 ขนาดปุ่มสกิลแบบ RoV: %d%%" % int(round(v * 100.0))
+			lbl_bs.text = "ขนาดปุ่มสกิลแบบ RoV: %d%%" % int(round(v * 100.0))
 			save_settings(st)
 			on_apply.call(st)
 		)
@@ -187,7 +187,7 @@ static func build_modal(
 			pre_row.add_child(pb)
 
 		var lbl_js := Label.new()
-		lbl_js.text = "🕹 ขนาดจอยเดินด้านซ้าย: %d%%" % int(round(float(st["joy_scale"]) * 100.0))
+		lbl_js.text = "ขนาดจอยเดินด้านซ้าย: %d%%" % int(round(float(st["joy_scale"]) * 100.0))
 		lbl_js.add_theme_font_size_override("font_size", 14)
 		lbl_js.add_theme_color_override("font_color", Color(0.84, 0.92, 1.0))
 		vb.add_child(lbl_js)
@@ -199,7 +199,7 @@ static func build_modal(
 		sl_js.focus_mode = Control.FOCUS_NONE
 		sl_js.value_changed.connect(func(v: float):
 			st["joy_scale"] = v
-			lbl_js.text = "🕹 ขนาดจอยเดินด้านซ้าย: %d%%" % int(round(v * 100.0))
+			lbl_js.text = "ขนาดจอยเดินด้านซ้าย: %d%%" % int(round(v * 100.0))
 			save_settings(st)
 			on_apply.call(st)
 		)
@@ -207,7 +207,7 @@ static func build_modal(
 	else:
 		# PC-Only Control Preset Button!
 		var b_pck := Button.new()
-		b_pck.text = "🎮 ตั้งค่าปุ่มคีย์บอร์ด & เมาส์ (PC)"
+		b_pck.text = "ตั้งค่าปุ่มคีย์บอร์ด & เมาส์ (PC)"
 		b_pck.focus_mode = Control.FOCUS_NONE
 		b_pck.custom_minimum_size = Vector2(0, 48)
 		b_pck.add_theme_font_size_override("font_size", 15)
@@ -226,7 +226,7 @@ static func build_modal(
 	b_gfx.add_theme_font_size_override("font_size", 14)
 	var upd_gfx_txt: Callable = func():
 		var hq: bool = bool(st.get("gfx_hq", false))
-		b_gfx.text = "✨ โหมดภาพ: คมชัดสุด (สำหรับคอม/มือถือแรง)" if hq else "⚡ โหมดภาพ: เบาสุดคมใส (แนะนำ iPhone 8 / คอมเก่า)"
+		b_gfx.text = "โหมดภาพ: คมชัดสุด (สำหรับคอม/มือถือแรง)" if hq else "โหมดภาพ: เบาสุดคมใส (แนะนำ iPhone 8 / คอมเก่า)"
 		b_gfx.add_theme_stylebox_override("normal", _sb(Color(0.10, 0.18, 0.14, 0.96) if not hq else Color(0.14, 0.14, 0.26, 0.96), Color(0.36, 0.96, 0.62) if not hq else Color(0.46, 0.80, 1.0), 2, 10))
 	upd_gfx_txt.call()
 	b_gfx.pressed.connect(func():

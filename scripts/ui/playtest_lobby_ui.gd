@@ -15,11 +15,11 @@ const CHEST_IDS: Array[String] = ["pirate_coat", "bastion_cuirass", "brass_plate
 const BOOTS_IDS: Array[String] = ["captain_boots", "iron_anchor_boots", "wave_boots", "gear_boots", "medic_stride_boots"]
 
 const WEAPON_SHORT: Dictionary = {
-	"cutlass":      {"lbl": "🗡 ดาบคู่",   "sub": "Assassin",  "col": Color(1.00, 0.40, 0.34)},
-	"brass_hammer": {"lbl": "🔨 ค้อนยักษ์", "sub": "Tank",      "col": Color(1.00, 0.76, 0.26)},
-	"harpoon":      {"lbl": "🪝 เคียวโซ่",  "sub": "Hook",      "col": Color(0.76, 0.48, 1.00)},
-	"steam_rifle":  {"lbl": "🔫 ปืนยาว",    "sub": "Marksman",  "col": Color(0.32, 0.86, 1.00)},
-	"tide_staff":   {"lbl": "🌿 คทาเวท",   "sub": "Mage/Heal", "col": Color(0.32, 0.96, 0.58)},
+	"cutlass":      {"lbl": "ดาบคู่",   "sub": "Assassin",  "col": Color(1.00, 0.40, 0.34)},
+	"brass_hammer": {"lbl": "ค้อนยักษ์", "sub": "Tank",      "col": Color(1.00, 0.76, 0.26)},
+	"harpoon":      {"lbl": "เคียวโซ่",  "sub": "Hook",      "col": Color(0.76, 0.48, 1.00)},
+	"steam_rifle":  {"lbl": "ปืนยาว",    "sub": "Marksman",  "col": Color(0.32, 0.86, 1.00)},
+	"tide_staff":   {"lbl": "คทาเวท",   "sub": "Mage/Heal", "col": Color(0.32, 0.96, 0.58)},
 }
 
 
@@ -94,20 +94,20 @@ static func build_lobby(
 	hdr.add_child(title_box)
 
 	var lbl_title := Label.new()
-	lbl_title.text = "🧪 IRON CRYPT — เซิร์ฟเวอร์ทดสอบเกม (PVP PLAYTEST)"
+	lbl_title.text = "[PLAYTEST] IRON CRYPT — เซิร์ฟเวอร์ทดสอบเกม (PVP 10v10)"
 	lbl_title.add_theme_font_size_override("font_size", 18)
 	lbl_title.add_theme_color_override("font_color", Color(1.0, 0.90, 0.38))
 	title_box.add_child(lbl_title)
 
 	var lbl_sub := Label.new()
-	lbl_sub.text = "⚖ สเตตัสเท่าเทียม Lv.20 / +0 ทุกคน (อัปสเตตัสไม่ได้) · บอทสู้ 10v10 อัตโนมัติ · ★ ดาวทอง = ผู้เล่นจริง"
+	lbl_sub.text = "สเตตัสเท่าเทียม Lv.20 / +0 ทุกคน (อัปสเตตัสไม่ได้) · บอทสู้ 10v10 อัตโนมัติ · ดาวทอง = ผู้เล่นจริง"
 	lbl_sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	lbl_sub.add_theme_font_size_override("font_size", 12)
 	lbl_sub.add_theme_color_override("font_color", Color(0.84, 0.90, 0.98))
 	title_box.add_child(lbl_sub)
 
 	var lbl_online := Label.new()
-	lbl_online.text = "🟢 ออนไลน์: 1 คน"
+	lbl_online.text = "[ONLINE] 1 คน"
 	lbl_online.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	lbl_online.add_theme_font_size_override("font_size", 14)
 	lbl_online.add_theme_color_override("font_color", Color(0.42, 1.0, 0.62))
@@ -118,7 +118,7 @@ static func build_lobby(
 		var warn := PanelContainer.new()
 		warn.add_theme_stylebox_override("panel", _sb(Color(0.32, 0.10, 0.08, 0.96), Color(1.0, 0.45, 0.30), 2, 10))
 		var wl := Label.new()
-		wl.text = "⚠️ คุณกำลังเปิดผ่านแอป LINE/Facebook — แนะนำกดจุด 3 จุดมุมขวา แล้วเลือก 'เปิดใน Safari / Chrome' เพื่อความลื่น 60 FPS และเสียงครบ!"
+		wl.text = "[!] คุณกำลังเปิดผ่านแอป LINE/Facebook — แนะนำกดจุด 3 จุดมุมขวา แล้วเลือก 'เปิดใน Safari / Chrome' เพื่อความลื่น 60 FPS และเสียงครบ!"
 		wl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		wl.add_theme_font_size_override("font_size", 12)
 		wl.add_theme_color_override("font_color", Color(1.0, 0.92, 0.72))
@@ -131,7 +131,7 @@ static func build_lobby(
 	vb.add_child(top_bar)
 
 	var lbl_nm := Label.new()
-	lbl_nm.text = "★ ชื่อผู้เล่น:"
+	lbl_nm.text = "* ชื่อผู้เล่น:"
 	lbl_nm.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	lbl_nm.add_theme_font_size_override("font_size", 14)
 	lbl_nm.add_theme_color_override("font_color", Color(1.0, 0.90, 0.44))
@@ -147,7 +147,7 @@ static func build_lobby(
 	top_bar.add_child(inp_name)
 
 	var btn_cfg := Button.new()
-	btn_cfg.text = "⚙ ตั้งค่าเสียง / ปุ่ม"
+	btn_cfg.text = "ตั้งค่าเสียง / ปุ่ม"
 	btn_cfg.focus_mode = Control.FOCUS_NONE
 	btn_cfg.custom_minimum_size = Vector2(150, 38)
 	btn_cfg.add_theme_font_size_override("font_size", 14)
@@ -157,9 +157,9 @@ static func build_lobby(
 
 	if is_pc:
 		var btn_pck := Button.new()
-		btn_pck.text = "🎮 ปุ่มคอม"
+		btn_pck.text = "ปุ่มคอม (PC)"
 		btn_pck.focus_mode = Control.FOCUS_NONE
-		btn_pck.custom_minimum_size = Vector2(106, 38)
+		btn_pck.custom_minimum_size = Vector2(114, 38)
 		btn_pck.add_theme_font_size_override("font_size", 14)
 		btn_pck.add_theme_stylebox_override("normal", _sb(Color(0.14, 0.12, 0.24, 0.96), Color(0.84, 0.62, 1.0), 2, 10))
 		btn_pck.pressed.connect(on_open_pc_keys)
@@ -197,7 +197,7 @@ static func build_lobby(
 		var q_nm: String = str(wsk[0]["name_th"]) if wsk.size() >= 1 else "Q"
 		var e_nm: String = str(wsk[1]["name_th"]) if wsk.size() >= 2 else "E"
 		var m_nm: String = str(MechReg.get_mech(MechReg.get_mech_for_weapon(str(state["weapon"]))).get("sub_th", "Mech")).split("·")[0].strip_edges()
-		lbl_summary.text = "⚡ สกิลชุดนี้:  [Q] %s  |  [E] %s  |  [R] %s\n🪖 %s (%s)  ·  🦺 %s (%s)  ·  🥾 %s (%s)" % [
+		lbl_summary.text = "สกิลชุดนี้:  [Q] %s  |  [E] %s  |  [R] %s\nหมวก: %s (%s)  ·  เกราะ: %s (%s)  ·  รองเท้า: %s (%s)" % [
 			q_nm, e_nm, m_nm,
 			str(h_d["skill"]["name_th"]), str(h_d.get("short_stat_th", "")),
 			str(c_d["skill"]["name_th"]), str(c_d.get("short_stat_th", "")),
@@ -237,9 +237,9 @@ static func build_lobby(
 
 	# 4. Mix & Match Gear Pieces (Head / Chest / Boots — BIG easy pills!)
 	var gear_rows: Array[Dictionary] = [
-		{"slot": "head",  "ttl": "🪖 หมวก (Passive ออโต้):", "ids": HEAD_IDS},
-		{"slot": "chest", "ttl": "🦺 เสื้อเกราะ (สกิลเกราะ):", "ids": CHEST_IDS},
-		{"slot": "boots", "ttl": "🥾 รองเท้า (สกิลพุ่ง/Space):", "ids": BOOTS_IDS},
+		{"slot": "head",  "ttl": "2. หมวก (Passive ออโต้):", "ids": HEAD_IDS},
+		{"slot": "chest", "ttl": "3. เสื้อเกราะ (สกิลเกราะ):", "ids": CHEST_IDS},
+		{"slot": "boots", "ttl": "4. รองเท้า (สกิลพุ่ง/Space):", "ids": BOOTS_IDS},
 	]
 	for gr in gear_rows:
 		var slot_k: String = str(gr["slot"])
@@ -284,7 +284,7 @@ static func build_lobby(
 	vb.add_child(act_row)
 
 	var btn_go := Button.new()
-	btn_go.text = "🚩 เข้าศึก PvP 10 vs 10 ทันที!\n(⚡ แบบ B ลื่นสุด · แสงสีเสียงครบ)"
+	btn_go.text = ">> เข้าศึก PvP 10 vs 10 ทันที!\n(แบบ B ลื่นสุด · แสงสีเสียงครบ)"
 	btn_go.focus_mode = Control.FOCUS_NONE
 	btn_go.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	btn_go.size_flags_stretch_ratio = 1.65
@@ -299,7 +299,7 @@ static func build_lobby(
 	act_row.add_child(btn_go)
 
 	var btn_watch := Button.new()
-	btn_watch.text = "👁 ชมบอท 10v10\n(โหมดผู้ชม)"
+	btn_watch.text = "ชมบอท 10v10\n(โหมดผู้ชม)"
 	btn_watch.focus_mode = Control.FOCUS_NONE
 	btn_watch.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	btn_watch.size_flags_stretch_ratio = 0.72
@@ -313,7 +313,7 @@ static func build_lobby(
 	act_row.add_child(btn_watch)
 
 	var btn_pve := Button.new()
-	btn_pve.text = "⚔ ที่เก็บเลเวล & ตีมอนสเตอร์\n(🚧 กำลังปรับสมดุลเร็วๆ นี้)"
+	btn_pve.text = "ที่เก็บเลเวล & ตีมอนสเตอร์\n(กำลังปรับสมดุลเร็วๆ นี้)"
 	btn_pve.focus_mode = Control.FOCUS_NONE
 	btn_pve.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	btn_pve.size_flags_stretch_ratio = 1.0
@@ -338,4 +338,4 @@ static func update_online_label(refs: Dictionary, tot: int, pc_c: int, mob_c: in
 	var lbl: Label = refs.get("lbl_online") as Label
 	if lbl != null:
 		var p_txt: String = (" · %dms" % ping_ms) if ping_ms > 0 else ""
-		lbl.text = "🟢 ออนไลน์: %d คน (💻%d 📱%d)%s" % [maxi(1, tot), pc_c, mob_c, p_txt]
+		lbl.text = "ออนไลน์: %d คน (PC %d | มือถือ %d)%s" % [maxi(1, tot), pc_c, mob_c, p_txt]
