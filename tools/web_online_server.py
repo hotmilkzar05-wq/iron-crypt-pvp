@@ -103,6 +103,12 @@ async def handle_ws_proxy(
 
 
 async def handle_client(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+    sock_c = writer.get_extra_info("socket")
+    if sock_c is not None:
+        try:
+            sock_c.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        except Exception:
+            pass
     try:
         raw_head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), timeout=15.0)
     except Exception:

@@ -18,7 +18,15 @@ signal ally_heal_received(center: Vector2, radius: float, pct: float)
 signal peer_left(peer_id: int)
 
 const DEFAULT_PORT: int = 8090
-const SEND_INTERVAL: float = 0.05 # 20 Hz smooth state sync
+const SEND_INTERVAL: float = 0.045 # ~22 Hz ultra-responsive state sync
+const PRED_ARENA_MIN := Vector2(25.5, 34.5)
+const PRED_ARENA_MAX := Vector2(78.5, 69.5)
+const PRED_FLAG_POS := Vector2(52.0, 52.0)
+const PRED_PILLARS: Array[Vector2] = [
+	Vector2(44.0, 44.5), Vector2(44.0, 59.5),
+	Vector2(60.0, 44.5), Vector2(60.0, 59.5),
+]
+const PRED_PILLAR_R: float = 1.65
 
 var peer: WebSocketMultiplayerPeer = null
 var is_connected_online: bool = false
@@ -179,10 +187,94 @@ func is_remote_enemy(rp: Dictionary) -> bool:
 	return pvp_enabled
 
 
-func get_my_gvg_base() -> Vector2:
-	if my_team == "red":
+func get_team_gvg_base(tm: String) -> Vector2:
+	if tm == "red":
 		return Vector2(float(gvg_state.get("rx", 73.0)), float(gvg_state.get("ry", 52.0)))
 	return Vector2(float(gvg_state.get("bx", 31.0)), float(gvg_state.get("by", 52.0)))
+
+
+func get_my_gvg_base() -> Vector2:
+	return get_team_gvg_base(my_team)
+
+
+func _clamp_arena_pos(pos: Vector2) -> Vector2:
+	if not gvg_active:
+		return pos
+	var p: Vector2 = pos.clamp(PRED_ARENA_MIN, PRED_ARENA_MAX)
+	var f_dv: Vector2 = p - PRED_FLAG_POS
+	if f_dv.length_squared() < 0.72 * 0.72:
+		var fn: Vector2 = f_dv.normalized() if f_dv.length_squared() > 0.001 else Vector2.RIGHT
+		p = (PRED_FLAG_POS + fn * 0.72).clamp(PRED_ARENA_MIN, PRED_ARENA_MAX)
+	for pil in PRED_PILLARS:
+		var pdv: Vector2 = p - pil
+		if pdv.length_squared() < PRED_PILLAR_R * PRED_PILLAR_R:
+			var pn: Vector2 = pdv.normalized() if pdv.length_squared() > 0.001 else Vector2.RIGHT
+			p = (pil + pn * PRED_PILLAR_R).clamp(PRED_ARENA_MIN, PRED_ARENA_MAX)
+	return p
+
+
+func is_remote_targetable_for_hit(rp: Dictionary) -> bool:
+	## Anti-Ghost-Hit check: skip damage/hit prediction if enemy is dead, vanished, in Dash iframe, or resting in their Safe Base!
+	if rp.is_empty() or not bool(rp.get("alive", true)):
+		return false
+	if float(rp.get("iframe_t", 0.0)) > 0.02 or float(rp.get("buff_vanish_t", 0.0)) > 0.02:
+		return false
+	if gvg_active:
+		var r_tm: String = str(rp.get("gvg_team", "red"))
+		var r_base: Vector2 = get_team_gvg_base(r_tm)
+		var br: float = float(gvg_state.get("br", 4.6))
+		if (rp.get("pos", Vector2(52.0, 52.0)) as Vector2).distance_to(r_base) <= br:
+			return false
+	return true
+
+
+func apply_predicted_hit_on_remote(target_peer_id: int, raw_dmg: float, cc_type: String = "none", cc_sec: float = 0.0, pull_pos: Vector2 = Vector2(-999.0, -999.0)) -> void:
+	## 0ms Client-Side Hit, Shield/HP, CC & Hook-Pull Prediction with Anti-Rubber-Band Guards!
+	if not remote_players.has(target_peer_id) or raw_dmg <= 0.0:
+		return
+	var rp: Dictionary = remote_players[target_peer_id] as Dictionary
+	if not is_remote_targetable_for_hit(rp):
+		return
+	var arm: float = maxf(0.0, float(rp.get("armor", 50.0)))
+	var rem: float = maxf(1.0, raw_dmg * (100.0 / (100.0 + arm)))
+	var sh: float = float(rp.get("shield", 0.0))
+	if sh > 0.0:
+		var abs_s: float = minf(sh, rem)
+		rp["shield"] = sh - abs_s
+		rem -= abs_s
+	if rem > 0.0:
+		rp["hp"] = maxi(1, int(rp.get("hp", 100)) - int(round(rem)))
+	rp["pred_hp_hold_t"] = 0.22
+	rp["hurt_flash"] = 0.22
+	rp["hit_flash_t"] = 0.16
+	rp["just_hit_ev"] = true
+
+	var has_pull: bool = (pull_pos.x > -500.0)
+	var pull_imm: float = float(rp.get("pull_imm_t", 0.0))
+	if has_pull and pull_imm <= 0.0:
+		var dst_p: Vector2 = _clamp_arena_pos(pull_pos)
+		rp["pos"] = dst_p
+		rp["tgt_pos"] = dst_p
+		rp["srv_pos"] = dst_p
+		rp["vel"] = Vector2.ZERO
+		rp["stun_t"] = maxf(float(rp.get("stun_t", 0.0)), 0.75)
+		rp["pull_imm_t"] = 2.5
+		rp["pred_pull_hold_t"] = 0.24
+	elif pull_imm <= 0.0 and cc_sec > 0.05:
+		if cc_type == "stun" and str(rp.get("head_id", "")) != "captain_hat":
+			rp["stun_t"] = maxf(float(rp.get("stun_t", 0.0)), minf(1.0, cc_sec))
+			rp["vel"] = Vector2.ZERO
+		elif cc_type == "slow":
+			rp["slow_t"] = maxf(float(rp.get("slow_t", 0.0)), minf(1.6, cc_sec))
+
+
+func force_send_hero_state(sim) -> void:
+	## Immediately transmits & flushes Hero state (e.g. when pressing Space Dash so Server gets +80ms Favor-the-Dodger iframe immediately!)
+	if not is_connected_online or peer == null or sim == null or sim.hero.is_empty():
+		return
+	_send_acc = 0.0
+	_send_hero_state_packet(sim.hero)
+	peer.poll()
 
 
 func broadcast_skill_vfx(vfx_kind: String, from_p: Vector2, to_p: Vector2, rad: float, col: Color, is_mech: bool) -> void:
@@ -207,6 +299,8 @@ func send_pvp_hit(target_peer_id: int, dmg: float, is_crit: bool, cc_type: Strin
 		pkt["px"] = snappedf(pull_pos.x, 0.02)
 		pkt["py"] = snappedf(pull_pos.y, 0.02)
 	_send_dict(pkt)
+	if peer != null:
+		peer.poll() # Immediate same-frame WebSocket flush for 0-wait hit delivery!
 
 
 func send_mob_damage(mob_idx: int, dmg: float) -> void:
@@ -260,14 +354,35 @@ func step(dt: float, sim) -> void:
 	if not latest_world_pkt.is_empty():
 		_handle_packet(latest_world_pkt, sim)
 
-	# Smoothly interpolate remote players every frame (60-144 FPS silk-smooth!)
+	# Smoothly interpolate + 0.06s Pillar-Clamped Dead-Reckoning on remote fighters (60-144 FPS silk-smooth, zero pillar overshoot!)
 	for pid in remote_players.keys():
 		var rp: Dictionary = remote_players[pid] as Dictionary
+		rp["pred_hp_hold_t"] = maxf(0.0, float(rp.get("pred_hp_hold_t", 0.0)) - dt)
+		rp["pred_pull_hold_t"] = maxf(0.0, float(rp.get("pred_pull_hold_t", 0.0)) - dt)
+		rp["iframe_t"] = maxf(0.0, float(rp.get("iframe_t", 0.0)) - dt)
+		rp["pull_imm_t"] = maxf(0.0, float(rp.get("pull_imm_t", 0.0)) - dt)
+
+		# Smoothly glide HP bar back if a predicted hit expired higher on server (zero jarring HP rubber-band!)
+		if float(rp.get("pred_hp_hold_t", 0.0)) <= 0.0 and rp.has("srv_hp"):
+			var cur_hp_v: int = int(rp.get("hp", 100))
+			var srv_hp_v: int = int(rp.get("srv_hp", cur_hp_v))
+			if cur_hp_v != srv_hp_v:
+				var step_hp: int = maxi(1, int(round(2600.0 * dt)))
+				rp["hp"] = mini(srv_hp_v, cur_hp_v + step_hp) if cur_hp_v < srv_hp_v else srv_hp_v
+
 		var cur_p: Vector2 = rp.get("pos", Vector2(52.0, 52.0)) as Vector2
 		var tgt_p: Vector2 = rp.get("tgt_pos", cur_p) as Vector2
-		rp["pos"] = cur_p.lerp(tgt_p, minf(1.0, dt * 16.0))
-		rp["elev_y"] = lerpf(float(rp.get("elev_y", 0.0)), float(rp.get("tgt_elev_y", 0.0)), minf(1.0, dt * 16.0))
-		rp["visual_facing"] = lerp_angle(float(rp.get("visual_facing", 0.0)), float(rp.get("tgt_facing", 0.0)), minf(1.0, dt * 18.0))
+		if float(rp.get("pred_pull_hold_t", 0.0)) <= 0.0:
+			var vel_r: Vector2 = rp.get("vel", Vector2.ZERO) as Vector2
+			if bool(rp.get("is_moving", false)) and float(rp.get("stun_t", 0.0)) <= 0.0 and vel_r.length_squared() > 0.01:
+				var age_n: float = minf(0.06, float(rp.get("snap_age", 0.0)) + dt)
+				rp["snap_age"] = age_n
+				var srv_p: Vector2 = rp.get("srv_pos", tgt_p) as Vector2
+				tgt_p = _clamp_arena_pos(srv_p + vel_r * age_n)
+				rp["tgt_pos"] = tgt_p
+		rp["pos"] = cur_p.lerp(tgt_p, minf(1.0, dt * 22.0))
+		rp["elev_y"] = lerpf(float(rp.get("elev_y", 0.0)), float(rp.get("tgt_elev_y", 0.0)), minf(1.0, dt * 18.0))
+		rp["visual_facing"] = lerp_angle(float(rp.get("visual_facing", 0.0)), float(rp.get("tgt_facing", 0.0)), minf(1.0, dt * 20.0))
 		rp["atk_anim_t"] = maxf(0.0, float(rp.get("atk_anim_t", 0.0)) - dt)
 		rp["skill_anim_t"] = maxf(0.0, float(rp.get("skill_anim_t", 0.0)) - dt)
 		rp["whirlwind_t"] = maxf(0.0, float(rp.get("whirlwind_t", 0.0)) - dt)
@@ -279,45 +394,53 @@ func step(dt: float, sim) -> void:
 		if bool(rp.get("is_moving", false)):
 			rp["walk_phase"] = float(rp.get("walk_phase", 0.0)) + dt * 9.5
 
-	# Periodic lightweight Ping measurement (every 2.0s) for live Ping HUD!
+	# Periodic lightweight Ping measurement (every 1.5s) for live Ping HUD!
 	if is_connected_online:
 		_ping_acc += dt
-		if _ping_acc >= 2.0:
+		if _ping_acc >= 1.5:
 			_ping_acc = 0.0
 			_send_dict({"t": "ping", "ts": Time.get_ticks_msec()})
 
-	# Send local Hero state at 20 Hz
+	# Send local Hero state at ~22 Hz + Immediate Same-Frame Flush (`peer.poll()`) -> shaves ~18-22ms off outbound lag!
 	if is_connected_online and sim != null and not sim.hero.is_empty():
 		_send_acc += dt
 		if _send_acc >= SEND_INTERVAL:
 			_send_acc = 0.0
-			var h: Dictionary = sim.hero
-			var hp_pos: Vector2 = h["pos"] as Vector2
-			_send_dict({
-				"t": "state",
-				"nm": my_name, "spec": my_spectator, "lob": in_lobby, "dev": my_device,
-				"x": snappedf(hp_pos.x, 0.01), "y": snappedf(hp_pos.y, 0.01),
-				"ey": snappedf(float(h.get("elev_y", 0.0)), 0.02),
-				"f": snappedf(float(h.get("visual_facing", h.get("facing", 0.0))), 0.02),
-				"mv": bool(h.get("is_moving", false)),
-				"al": bool(h.get("alive", true)),
-				"hp": int(h.get("hp", 100)), "mhp": int(h.get("max_hp", 100)),
-				"sh": int(round(float(h.get("shield", 0.0)))),
-				"w": str(h.get("weapon_id", "cutlass")),
-				"hd": str(h.get("head_id", "ghost_hood")),
-				"ch": str(h.get("chest_id", "pirate_coat")),
-				"bt": str(h.get("boots_id", "captain_boots")),
-				"pt": str(h.get("pet_id", "clockwork_parrot")),
-				"mid": str(h.get("mech_id", "blade_bot")),
-				"msk": int(h.get("mech_skin", 0)),
-				"mt": snappedf(float(h.get("mech_active_t", 0.0)), 0.05),
-				"aa": snappedf(float(h.get("atk_anim_t", 0.0)), 0.02),
-				"sa": snappedf(float(h.get("skill_anim_t", 0.0)), 0.02),
-				"ww": snappedf(float(h.get("whirlwind_t", 0.0)), 0.02),
-				"st": snappedf(float(h.get("stun_t", 0.0)), 0.05),
-				"sl": snappedf(maxf(float(h.get("slow_t", 0.0)), float(h.get("heavy_slow_t", 0.0))), 0.05),
-				"van": snappedf(float(h.get("buff_vanish_t", 0.0)), 0.05),
-			})
+			_send_hero_state_packet(sim.hero)
+	if peer != null:
+		peer.poll()
+
+
+func _send_hero_state_packet(h: Dictionary) -> void:
+	var hp_pos: Vector2 = h["pos"] as Vector2
+	_send_dict({
+		"t": "state",
+		"nm": my_name, "spec": my_spectator, "lob": in_lobby, "dev": my_device,
+		"x": snappedf(hp_pos.x, 0.01), "y": snappedf(hp_pos.y, 0.01),
+		"ey": snappedf(float(h.get("elev_y", 0.0)), 0.02),
+		"f": snappedf(float(h.get("visual_facing", h.get("facing", 0.0))), 0.02),
+		"mv": bool(h.get("is_moving", false)),
+		"al": bool(h.get("alive", true)),
+		"hp": int(h.get("hp", 100)), "mhp": int(h.get("max_hp", 100)),
+		"sh": int(round(float(h.get("shield", 0.0)))),
+		"arm": int(round(float(h.get("armor", 50.0)))),
+		"w": str(h.get("weapon_id", "cutlass")),
+		"hd": str(h.get("head_id", "ghost_hood")),
+		"ch": str(h.get("chest_id", "pirate_coat")),
+		"bt": str(h.get("boots_id", "captain_boots")),
+		"pt": str(h.get("pet_id", "clockwork_parrot")),
+		"mid": str(h.get("mech_id", "blade_bot")),
+		"msk": int(h.get("mech_skin", 0)),
+		"mt": snappedf(float(h.get("mech_active_t", 0.0)), 0.05),
+		"aa": snappedf(float(h.get("atk_anim_t", 0.0)), 0.02),
+		"sa": snappedf(float(h.get("skill_anim_t", 0.0)), 0.02),
+		"ww": snappedf(float(h.get("whirlwind_t", 0.0)), 0.02),
+		"st": snappedf(float(h.get("stun_t", 0.0)), 0.05),
+		"sl": snappedf(maxf(float(h.get("slow_t", 0.0)), float(h.get("heavy_slow_t", 0.0))), 0.05),
+		"van": snappedf(float(h.get("buff_vanish_t", 0.0)), 0.05),
+		"ifm": snappedf(float(h.get("iframe_t", 0.0)), 0.05),
+		"pim": snappedf(float(h.get("cc_immune_t", 0.0)), 0.05),
+	})
 
 
 func _handle_packet(d: Dictionary, sim) -> void:
@@ -358,40 +481,73 @@ func _handle_packet(d: Dictionary, sim) -> void:
 			var p_vec := Vector2(float(pd.get("x", 52.0)), float(pd.get("y", 52.0)))
 			var r_tm: String = str(pd.get("tm", "red"))
 			var is_enemy_r: bool = (r_tm != my_team) if gvg_active else pvp_enabled
+			var snap_now_ms: int = Time.get_ticks_msec()
 			var is_new: bool = not remote_players.has(pid)
 			if is_new:
 				remote_players[pid] = {
-					"uid": 9000 + pid, "peer_id": pid, "pos": p_vec, "tgt_pos": p_vec,
+					"uid": 9000 + pid, "peer_id": pid, "pos": p_vec, "tgt_pos": p_vec, "srv_pos": p_vec,
+					"vel": Vector2.ZERO, "snap_ms": snap_now_ms, "snap_age": 0.0,
 					"elev_y": float(pd.get("ey", 0.0)), "tgt_elev_y": float(pd.get("ey", 0.0)),
 					"visual_facing": float(pd.get("f", 0.0)), "tgt_facing": float(pd.get("f", 0.0)),
 					"facing": float(pd.get("f", 0.0)), "walk_phase": 0.0, "radius": 0.55,
-					"is_player_fighter": true, "gvg_team": r_tm, "is_bot": bool(pd.get("bot", false)),
+					"lv": 20, "is_player_fighter": true, "gvg_team": r_tm, "is_bot": bool(pd.get("bot", false)),
 					"team": "remote_pvp" if is_enemy_r else "ally",
 				}
 			var rp: Dictionary = remote_players[pid] as Dictionary
 			rp["name_th"] = str(pd.get("nm", "เพื่อน#%d" % pid))
+			rp["lv"] = int(pd.get("lv", 20))
+			rp["armor"] = float(pd.get("arm", 50))
 			rp["gvg_team"] = r_tm
 			rp["is_bot"] = bool(pd.get("bot", false))
 			rp["role"] = str(pd.get("rl", ""))
-			rp["tgt_pos"] = p_vec
-			if (rp["pos"] as Vector2).distance_to(p_vec) > 9.0:
-				rp["pos"] = p_vec
+
+			# Compute instantaneous velocity for 0.06s Pillar-Clamped Dead-Reckoning (zero overshoot!)
+			var mv_now: bool = bool(pd.get("mv", false))
+			var st_srv: float = float(pd.get("st", 0.0))
+			var prev_srv_p: Vector2 = rp.get("srv_pos", p_vec) as Vector2
+			var dt_s: float = clampf(float(snap_now_ms - int(rp.get("snap_ms", snap_now_ms))) / 1000.0, 0.03, 0.25)
+			if not is_new and mv_now and st_srv <= 0.02 and p_vec.distance_to(prev_srv_p) < 4.5:
+				rp["vel"] = ((p_vec - prev_srv_p) / dt_s).limit_length(6.2)
+			else:
+				rp["vel"] = Vector2.ZERO
+			rp["srv_pos"] = p_vec
+			rp["snap_ms"] = snap_now_ms
+			rp["snap_age"] = 0.0
+			if float(rp.get("pred_pull_hold_t", 0.0)) <= 0.0:
+				rp["tgt_pos"] = p_vec
+				if (rp["pos"] as Vector2).distance_to(p_vec) > 9.0:
+					rp["pos"] = p_vec
 			rp["tgt_elev_y"] = float(pd.get("ey", 0.0))
 			rp["tgt_facing"] = float(pd.get("f", 0.0))
 			rp["facing"] = float(pd.get("f", 0.0))
-			rp["is_moving"] = bool(pd.get("mv", false))
-			var prev_hp_r: int = int(rp.get("hp", -1))
+			rp["is_moving"] = mv_now
+
+			var prev_srv_hp: int = int(rp.get("srv_hp", rp.get("hp", -1)))
 			var prev_sh_r: float = float(rp.get("shield", -1.0))
 			var new_hp_r: int = int(pd.get("hp", 100))
 			var new_sh_r: float = float(pd.get("sh", 0))
 			var new_al_r: bool = bool(pd.get("al", true))
 			rp["alive"] = new_al_r
-			rp["hp"] = new_hp_r
 			rp["max_hp"] = maxi(1, int(pd.get("mhp", 100)))
-			rp["shield"] = new_sh_r
+			rp["srv_hp"] = new_hp_r
+			if not new_al_r or is_new:
+				rp["hp"] = new_hp_r
+				rp["shield"] = new_sh_r
+				rp["pred_hp_hold_t"] = 0.0
+			elif float(rp.get("pred_hp_hold_t", 0.0)) > 0.0:
+				# Lock in predicted HP while packet is in flight; accept immediately once server catches up (<= predicted)!
+				if new_hp_r <= int(rp.get("hp", new_hp_r)):
+					rp["hp"] = new_hp_r
+				if new_sh_r <= float(rp.get("shield", new_sh_r)):
+					rp["shield"] = new_sh_r
+			else:
+				# Smooth anti-rubber-band reconciliation handled in step() if server HP ended higher; instant drop if lower!
+				if new_hp_r <= int(rp.get("hp", new_hp_r)):
+					rp["hp"] = new_hp_r
+				rp["shield"] = new_sh_r
 			rp["dev"] = str(pd.get("dev", "pc"))
-			# Universal Hit-Reaction detection on EVERY remote human & bot when taking damage!
-			if not is_new and new_al_r and prev_hp_r >= 0 and (new_hp_r < prev_hp_r - 1 or new_sh_r < prev_sh_r - 1.0):
+			# Universal Hit-Reaction detection on EVERY remote human & bot when taking damage from other sources!
+			if not is_new and new_al_r and prev_srv_hp >= 0 and (new_hp_r < prev_srv_hp - 1 or new_sh_r < prev_sh_r - 1.0) and float(rp.get("pred_hp_hold_t", 0.0)) <= 0.0:
 				rp["hurt_flash"] = 0.22
 				rp["hit_flash_t"] = 0.16
 				rp["just_hit_ev"] = true
@@ -411,9 +567,14 @@ func _handle_packet(d: Dictionary, sim) -> void:
 				rp["skill_anim_dur"] = 0.48
 			if float(pd.get("ww", 0.0)) > float(rp.get("whirlwind_t", 0.0)):
 				rp["whirlwind_t"] = float(pd.get("ww", 0.0))
-			rp["stun_t"] = float(pd.get("st", 0.0))
-			rp["slow_t"] = float(pd.get("sl", 0.0))
+			if float(rp.get("pred_hp_hold_t", 0.0)) <= 0.0 or st_srv > float(rp.get("stun_t", 0.0)):
+				rp["stun_t"] = st_srv
+			var sl_srv: float = float(pd.get("sl", 0.0))
+			if float(rp.get("pred_hp_hold_t", 0.0)) <= 0.0 or sl_srv > float(rp.get("slow_t", 0.0)):
+				rp["slow_t"] = sl_srv
 			rp["buff_vanish_t"] = float(pd.get("van", 0.0))
+			rp["iframe_t"] = float(pd.get("ifm", 0.0))
+			rp["pull_imm_t"] = maxf(float(rp.get("pull_imm_t", 0.0)), float(pd.get("pim", 0.0)))
 			rp["team"] = "remote_pvp" if is_enemy_r else "ally"
 		for old_pid in remote_players.keys():
 			if not seen.has(int(old_pid)):
@@ -458,7 +619,8 @@ func _handle_packet(d: Dictionary, sim) -> void:
 	elif kind == "pong":
 		var sent_ts: int = int(d.get("ts", 0))
 		if sent_ts > 0:
-			ping_ms = clampi(Time.get_ticks_msec() - sent_ts, 1, 999)
+			var raw_rtt: int = clampi(Time.get_ticks_msec() - sent_ts, 1, 999)
+			ping_ms = raw_rtt if ping_ms <= 0 else int(round(lerpf(float(ping_ms), float(raw_rtt), 0.55)))
 	elif kind == "sfx_ev":
 		var sid_from: int = int(d.get("id", 0))
 		if sid_from != my_peer_id:

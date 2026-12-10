@@ -3542,7 +3542,8 @@ func _on_gvg_state_changed(st: Dictionary) -> void:
 			(hub_pack["root"] as Node3D).visible = false
 		if _gvg_arena_pack.has("root"):
 			(_gvg_arena_pack["root"] as Node3D).visible = true
-		sim.external_obstacles = _gvg_arena_pack.get("obstacles", []) as Array[Dictionary]
+		var empty_obs: Array[Dictionary] = []
+		sim.external_obstacles = (_gvg_arena_pack["obstacles"] as Array[Dictionary]) if _gvg_arena_pack.has("obstacles") else empty_obs
 		sim.island_mode = false
 		sim.landmark_collider = Callable()
 		sim.sync_hero_stats_from_gear(true)
@@ -3554,20 +3555,28 @@ func _on_gvg_state_changed(st: Dictionary) -> void:
 		sim.hero["alive"] = true
 		sim.hero["iframe_t"] = 2.5
 		locked_target_uid = -1
-		if online_ws != null and online_ws.my_spectator:
-			target_ortho_size = maxf(target_ortho_size, 22.0)
+		if _web_pvp_mode:
+			if online_ws != null and online_ws.my_spectator:
+				target_ortho_size = WEB_CAM_ZOOM_SPEC_MAX
+			else:
+				var is_mob_z: bool = mobile_rov != null and mobile_rov.active_mobile_mode
+				target_ortho_size = WEB_CAM_ZOOM_MOB_DEF if is_mob_z else WEB_CAM_ZOOM_PC_DEF
+		elif online_ws != null and online_ws.my_spectator:
+			target_ortho_size = maxf(target_ortho_size, 18.0)
 			_show_toast("👁 โหมดชมศึก บอท vs บอท %dv%d บนสนามใหญ่ 3 เลน (Lv.20 / +0 เท่ากันทุกตัว)!" % [bsz_srv, bsz_srv], 4.2)
 		else:
-			target_ortho_size = maxf(target_ortho_size, 11.0)
+			target_ortho_size = maxf(target_ortho_size, 9.5)
 			_show_toast("🚩 ศึกชิงธง PvP/GvG สนามใหญ่ 3 เลน (ปรับสมดุล Lv.20/+0 เท่ากัน)! บุกยึดธงกลางเลย!", 4.5)
 	else:
 		if online_ws != null:
 			online_ws.my_spectator = false
-		if _gvg_arena_pack.has("root"):
-			(_gvg_arena_pack["root"] as Node3D).visible = false
-		if hub_pack.has("root"):
-			(hub_pack["root"] as Node3D).visible = true
-		sim.external_obstacles = hub_pack.get("obstacles", []) as Array[Dictionary]
+		if not _web_pvp_mode:
+			if _gvg_arena_pack.has("root"):
+				(_gvg_arena_pack["root"] as Node3D).visible = false
+			if hub_pack.has("root"):
+				(hub_pack["root"] as Node3D).visible = true
+			var empty_hub_obs: Array[Dictionary] = []
+			sim.external_obstacles = (hub_pack["obstacles"] as Array[Dictionary]) if hub_pack.has("obstacles") else empty_hub_obs
 		sim.island_mode = true
 		sim.landmark_collider = Callable(Landmarks, "resolve_landmark_collision_sim")
 		target_ortho_size = minf(target_ortho_size, CAM_ORTHO_NORMAL_MAX)
@@ -5003,7 +5012,7 @@ func _process(dt: float) -> void:
 		for pid_px in online_ws.remote_players.keys():
 			var ipid_px: int = int(pid_px)
 			var rp_px: Dictionary = online_ws.remote_players[ipid_px] as Dictionary
-			if not bool(rp_px.get("alive", true)) or not online_ws.is_remote_enemy(rp_px):
+			if not bool(rp_px.get("alive", true)) or not online_ws.is_remote_enemy(rp_px) or not online_ws.is_remote_targetable_for_hit(rp_px):
 				continue
 			sim.online_pvp_proxies.append({
 				"uid": 500000 + absi(ipid_px) * 2 + (1 if ipid_px < 0 else 0),
@@ -5531,25 +5540,30 @@ func _relay_local_vfx_and_pvp(dt: float) -> void:
 	var hpos_now: Vector2 = sim.hero["pos"] as Vector2
 	var in_m: bool = float(sim.hero.get("mech_active_t", 0.0)) > 0.0
 
+	# 0. Immediate Same-Frame Dash Iframe Sync (+80ms Favor-the-Dodger reaches server 50ms earlier!)
+	if bool(sim.hero.get("just_dashed_net", false)):
+		sim.hero["just_dashed_net"] = false
+		online_ws.force_send_hero_state(sim)
+
 	# 1. Drain 100% Exact CombatSim Online PvP/GvG Hits (ALL 20 Human+Mech skills, hooks with pull_pos, cones, bullets & melee combos!)
 	if not sim.online_pvp_hits_out.is_empty():
 		for h_out in sim.online_pvp_hits_out:
 			var to_pid: int = int(h_out.get("to", 0))
 			if to_pid != 0:
 				var p_pull := Vector2(float(h_out.get("px", -999.0)), float(h_out.get("py", -999.0)))
+				var hit_dmg_v: float = float(h_out.get("dmg", 0.0))
+				var hit_cc_v: String = str(h_out.get("cc", "none"))
+				var hit_cs_v: float = float(h_out.get("cs", 0.0))
+				# 0ms Instant Client-Side Hit, Shield/HP, CC & Hook-Pull Prediction (feels 100% offline-snappy!)
+				online_ws.apply_predicted_hit_on_remote(to_pid, hit_dmg_v, hit_cc_v, hit_cs_v, p_pull)
 				online_ws.send_pvp_hit(
 					to_pid,
-					float(h_out.get("dmg", 0.0)),
+					hit_dmg_v,
 					bool(h_out.get("crit", false)),
-					str(h_out.get("cc", "none")),
-					float(h_out.get("cs", 0.0)),
+					hit_cc_v,
+					hit_cs_v,
 					p_pull
 				)
-				# Instant frame-0 visual hit-flash & recoil on enemy fighter for crisp PvE-level impact!
-				if online_ws.remote_players.has(to_pid):
-					var rp_hit: Dictionary = online_ws.remote_players[to_pid] as Dictionary
-					rp_hit["hurt_flash"] = 0.22
-					rp_hit["hit_flash_t"] = 0.16
 		sim.online_pvp_hits_out.clear()
 
 	# 2. Broadcast freshly spawned local hero skill VFX & skill slash arcs so other players see ALL 20 skills!

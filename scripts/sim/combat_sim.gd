@@ -3088,7 +3088,11 @@ func execute_fighter_skill(u: Dictionary, slot_idx: int, aim_pos: Vector2, charg
 		var dash_slide_dur: float = 0.30 + ch_r * 0.08
 		_start_slide(u, aim_dir, dist, dash_slide_dur, {}, false)
 		_set_skill_cd_hold(u, 5, 0.0 if free_now else dash_slide_dur)
-		u["iframe_t"] = float(bsk["iframe"]) + 0.08 + ch_r * 0.08
+		# +80ms Favor-the-Dodger PvP Grace on Dash (absorbs mobile 4G/Wi-Fi jitter edge-hits into clean Perfect Dodges!)
+		var dodger_grace: float = 0.08 if _has_pvp_context() else 0.0
+		u["iframe_t"] = float(bsk["iframe"]) + 0.08 + ch_r * 0.08 + dodger_grace
+		if is_player_u:
+			u["just_dashed_net"] = true
 		u["move_target"] = Vector2(-1.0, -1.0)
 		if is_player_u:
 			auto_attack_uid = -1

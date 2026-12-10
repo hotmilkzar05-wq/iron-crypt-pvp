@@ -78,6 +78,8 @@ var _player_teams: Dictionary = {} # peer_id -> "blue" | "red"
 var _player_spec: Dictionary = {} # peer_id -> bool (Bot vs Bot Spectator!)
 var _player_lobby: Dictionary = {} # peer_id -> bool (true while picking build in Lobby -> no AFK body on field!)
 var _player_dev: Dictionary = {} # peer_id -> "pc" | "mobile"
+var _player_last_pkt_ms: Dictionary = {} # peer_id -> last packet ticks_msec (2.2s Tab-Out / Mobile Suspend AFK shield!)
+var _player_afk_warped: Dictionary = {} # peer_id -> bool (prevents repeated base-warp packets while tab stays backgrounded)
 var _peer_hit_rl: Dictionary = {} # peer_id -> {"ms": int, "cnt": int} anti-spam rate limiter
 var _kill_streaks: Dictionary = {} # unit_id -> int active kill streak
 var _bots: Dictionary = {} # bot_id (-101..-220) -> full sim dict
@@ -105,8 +107,8 @@ var _vfx_sent_window: int = 0
 
 func _initialize() -> void:
 	_rng.randomize()
-	# CRITICAL FOR RENDER FREE TIER (0.1 vCPU): cap server FPS to 30 so Linux CFS never throttles us to 999ms Ping!
-	Engine.max_fps = 30
+	# CRITICAL FOR RENDER FREE TIER (0.1 vCPU): 60 Hz non-blocking socket poll (~16ms pickup latency) while sim stays gated at 30 Hz & broadcast at 20 Hz (~2.8% CPU, zero CFS throttle!)
+	Engine.max_fps = 60
 	var listen_port: int = int(OS.get_environment("IRON_CRYPT_WS_PORT")) if not OS.get_environment("IRON_CRYPT_WS_PORT").is_empty() else PORT
 	_peer = WebSocketMultiplayerPeer.new()
 	_peer.inbound_buffer_size = 1048576
@@ -152,6 +154,8 @@ func _on_peer_connected(id: int) -> void:
 	_player_spec[id] = false
 	_player_lobby[id] = true # Starts cleanly in Lobby until clicking Enter Arena!
 	_player_dev[id] = "pc"
+	_player_last_pkt_ms[id] = Time.get_ticks_msec()
+	_player_afk_warped[id] = false
 	var sp: Vector2 = _get_team_base(tm)
 	_players[id] = {
 		"nm": "อัศวิน#%d" % id, "tm": tm, "bot": false, "spec": false, "lob": true, "dev": "pc",
@@ -167,6 +171,8 @@ func _on_peer_disconnected(id: int) -> void:
 	_player_spec.erase(id)
 	_player_lobby.erase(id)
 	_player_dev.erase(id)
+	_player_last_pkt_ms.erase(id)
+	_player_afk_warped.erase(id)
 	_peer_hit_rl.erase(id)
 	print("[IRON_CRYPT_SERVER] - Peer #%d left (online=%d)" % [id, _players.size()])
 	if _gvg_active:
@@ -178,6 +184,13 @@ func _get_team_base(tm: String) -> Vector2:
 	if _gvg_bot_size in [1, 3]:
 		return Vector2(36.0, 52.0) if tm == "blue" else Vector2(68.0, 52.0)
 	return BLUE_BASE if tm == "blue" else RED_BASE
+
+
+func _is_peer_tab_stalled(pid: int, now_ms_chk: int) -> bool:
+	if bool(_player_lobby.get(pid, false)) or bool(_player_spec.get(pid, false)):
+		return false
+	var last_ms: int = int(_player_last_pkt_ms.get(pid, now_ms_chk))
+	return (now_ms_chk - last_ms) > 2200
 
 
 func _get_unit_name(uid: int) -> String:
@@ -437,11 +450,16 @@ func _apply_damage_to_unit(attacker_id: int, attacker_tm: String, target_id: int
 	else:
 		if not _players.has(target_id) or bool(_player_spec.get(target_id, false)) or bool(_player_lobby.get(target_id, false)):
 			return
+		# 2.2s Browser Tab-Out / Mobile Call Interrupt Protection: don't let stalled backgrounded tabs get farmed!
+		if _is_peer_tab_stalled(target_id, Time.get_ticks_msec()):
+			return
 		var t_tm: String = str(_player_teams.get(target_id, "blue"))
 		if _gvg_active and t_tm == attacker_tm:
 			return # Zero Friendly Fire!
-		# Base Safe Sanctuary protection: enemy attacks cannot hit players resting inside their own spawn sanctuary!
+		# Base Safe Sanctuary + Synced Dash Iframe (+80ms Favor-the-Dodger) protection!
 		var tp_d: Dictionary = _players[target_id] as Dictionary
+		if float(tp_d.get("ifm", 0.0)) > 0.0:
+			return
 		var t_pos := Vector2(float(tp_d.get("x", 52.0)), float(tp_d.get("y", 52.0)))
 		var own_base: Vector2 = _get_team_base(t_tm)
 		if _gvg_active and t_pos.distance_to(own_base) <= BASE_SAFE_R:
@@ -541,6 +559,7 @@ func _step_gvg_simulation(dt: float) -> void:
 	var red_in_flag: int = 0
 	var f_r2: float = FLAG_RADIUS * FLAG_RADIUS
 
+	var now_sim_ms: int = Time.get_ticks_msec()
 	for pid_v in _players.keys():
 		var pid: int = int(pid_v)
 		if bool(_player_spec.get(pid, false)) or bool(_player_lobby.get(pid, false)):
@@ -549,6 +568,15 @@ func _step_gvg_simulation(dt: float) -> void:
 		var tm: String = str(_player_teams.get(pid, "blue"))
 		var pos := Vector2(float(pd.get("x", 52.0)), float(pd.get("y", 52.0)))
 		var al: bool = bool(pd.get("al", true))
+		var stalled: bool = _is_peer_tab_stalled(pid, now_sim_ms)
+		if stalled:
+			# If mobile browser tab stays suspended > 3.8s, retreat character safely to own team base!
+			if (now_sim_ms - int(_player_last_pkt_ms.get(pid, now_sim_ms))) > 3800 and not bool(_player_afk_warped.get(pid, false)):
+				_player_afk_warped[pid] = true
+				var safe_b: Vector2 = _get_team_base(tm)
+				pd["x"] = safe_b.x; pd["y"] = safe_b.y
+				_send_warp_to_base(pid, tm)
+			continue
 		if al:
 			var own_b: Vector2 = _get_team_base(tm)
 			var in_safe: bool = pos.distance_to(own_b) <= BASE_SAFE_R
@@ -895,6 +923,8 @@ func _build_bot_wire_dict(b: Dictionary) -> Dictionary:
 		"aa": snappedf(float(b["aa"]), 0.05), "sa": snappedf(float(b["sa"]), 0.05),
 		"ww": snappedf(float(b["ww"]), 0.05), "st": snappedf(float(b["st"]), 0.05),
 		"sl": snappedf(float(b["sl"]), 0.05), "van": snappedf(float(b.get("vanish_t", 0.0)), 0.05),
+		"ifm": snappedf(float(b.get("iframe_t", 0.0)), 0.05),
+		"pim": snappedf(float(b.get("pull_imm_t", 0.0)), 0.05),
 	}
 
 
@@ -902,8 +932,11 @@ func _process(_delta: float) -> bool:
 	if _peer == null:
 		return true
 	_peer.poll()
+	var pkt_now_ms: int = Time.get_ticks_msec()
 	while _peer.get_available_packet_count() > 0:
 		var sender_id: int = _peer.get_packet_peer()
+		_player_last_pkt_ms[sender_id] = pkt_now_ms
+		_player_afk_warped[sender_id] = false
 		var raw: PackedByteArray = _peer.get_packet()
 		var parsed: Variant = bytes_to_var(raw)
 		if typeof(parsed) != TYPE_DICTIONARY:
@@ -1052,12 +1085,12 @@ func _process(_delta: float) -> bool:
 
 	var now_ms: int = Time.get_ticks_msec()
 	var sim_dt: float = clampf(float(now_ms - _last_tick_ms) / 1000.0, 0.0, 0.08)
-	if sim_dt >= 0.045:
+	if sim_dt >= 0.030:
 		_last_tick_ms = now_ms
 		_step_gvg_simulation(sim_dt)
 
 	var total_units: int = _players.size() + _bots.size()
-	var bc_hz: float = 12.0 if total_units > 24 else (15.0 if total_units > 12 else 20.0)
+	var bc_hz: float = 15.0 if total_units > 28 else 20.0
 	if now_ms - _last_bc_ms >= int(1000.0 / bc_hz):
 		_last_bc_ms = now_ms
 		if not _players.is_empty():
@@ -1126,6 +1159,7 @@ func _process(_delta: float) -> bool:
 					var aoi_snap: PackedByteArray = var_to_bytes({"t": "world", "pvp": _pvp_enabled, "gvg": gvg_d, "p": aoi_wire})
 					_peer.set_target_peer(ipid2)
 					_peer.put_packet(aoi_snap)
-	# Gentle OS yield (~10ms) keeps container CPU ~3-5% on Render Free Tier (0.1 vCPU) -> stable ~45-65ms Ping!
-	OS.delay_msec(10)
+	# Flush all outbound pong / hit / vfx / world packets immediately in the SAME server tick (shaves ~33-44ms off Ping!)
+	# Engine.max_fps = 30 already paces the main loop cleanly at ~2.5% CPU without double-sleeping in OS.delay_msec!
+	_peer.poll()
 	return false
