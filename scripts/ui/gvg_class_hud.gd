@@ -327,14 +327,14 @@ static func build_gvg_scoreboard(ui_layer: CanvasLayer) -> Dictionary:
 	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	panel.anchor_left = 0.5; panel.anchor_right = 0.5
 	panel.anchor_top = 0.0; panel.anchor_bottom = 0.0
-	panel.offset_left = -265; panel.offset_right = 265
-	panel.offset_top = 6; panel.offset_bottom = 52
-	panel.add_theme_stylebox_override("panel", _sb(Color(0.04, 0.05, 0.11, 0.90), Color(0.92, 0.76, 0.34), 2, 10))
+	panel.offset_left = -255; panel.offset_right = 255
+	panel.offset_top = 6; panel.offset_bottom = 58
+	panel.add_theme_stylebox_override("panel", _sb(Color(0.04, 0.05, 0.11, 0.92), Color(0.92, 0.76, 0.34), 2, 10))
 	ui_layer.add_child(panel)
 
 	var mg := MarginContainer.new()
 	mg.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	mg.add_theme_constant_override("margin_left", 10); mg.add_theme_constant_override("margin_right", 10)
+	mg.add_theme_constant_override("margin_left", 12); mg.add_theme_constant_override("margin_right", 12)
 	mg.add_theme_constant_override("margin_top", 5); mg.add_theme_constant_override("margin_bottom", 5)
 	panel.add_child(mg)
 
@@ -351,37 +351,37 @@ static func build_gvg_scoreboard(ui_layer: CanvasLayer) -> Dictionary:
 	var lbl_blue := Label.new()
 	lbl_blue.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	lbl_blue.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	lbl_blue.add_theme_font_size_override("font_size", 14)
-	lbl_blue.add_theme_color_override("font_color", Color(0.42, 0.82, 1.0))
+	lbl_blue.add_theme_font_size_override("font_size", 17)
+	lbl_blue.add_theme_color_override("font_color", Color(0.46, 0.86, 1.0))
 	row.add_child(lbl_blue)
 
 	var lbl_mid := Label.new()
 	lbl_mid.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	lbl_mid.custom_minimum_size = Vector2(150, 0)
+	lbl_mid.custom_minimum_size = Vector2(104, 0)
 	lbl_mid.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	lbl_mid.add_theme_font_size_override("font_size", 13)
-	lbl_mid.add_theme_color_override("font_color", Color(1.0, 0.90, 0.44))
+	lbl_mid.add_theme_font_size_override("font_size", 17)
+	lbl_mid.add_theme_color_override("font_color", Color(1.0, 0.92, 0.44))
 	row.add_child(lbl_mid)
 
 	var lbl_red := Label.new()
 	lbl_red.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	lbl_red.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	lbl_red.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	lbl_red.add_theme_font_size_override("font_size", 14)
-	lbl_red.add_theme_color_override("font_color", Color(1.0, 0.46, 0.44))
+	lbl_red.add_theme_font_size_override("font_size", 17)
+	lbl_red.add_theme_color_override("font_color", Color(1.0, 0.48, 0.46))
 	row.add_child(lbl_red)
 
 	# Single Central Flag Progress Bar (-100 Red .. 0 .. +100 Blue)
 	var bar_bg := ColorRect.new()
-	bar_bg.custom_minimum_size = Vector2(0, 15)
-	bar_bg.color = Color(0.10, 0.12, 0.18, 0.95)
+	bar_bg.custom_minimum_size = Vector2(0, 19)
+	bar_bg.color = Color(0.10, 0.12, 0.18, 0.96)
 	bar_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	vb.add_child(bar_bg)
 
 	var bar_fill := ColorRect.new()
 	bar_fill.position = Vector2(0, 0)
-	bar_fill.size = Vector2(250, 15)
-	bar_fill.color = Color(0.95, 0.82, 0.34, 0.90)
+	bar_fill.size = Vector2(250, 19)
+	bar_fill.color = Color(0.95, 0.82, 0.34, 0.92)
 	bar_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	bar_bg.add_child(bar_fill)
 
@@ -390,10 +390,10 @@ static func build_gvg_scoreboard(ui_layer: CanvasLayer) -> Dictionary:
 	lbl_flag.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	lbl_flag.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	lbl_flag.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	lbl_flag.add_theme_font_size_override("font_size", 11)
+	lbl_flag.add_theme_font_size_override("font_size", 14)
 	lbl_flag.add_theme_color_override("font_color", Color.WHITE)
 	lbl_flag.add_theme_color_override("font_outline_color", Color(0.02, 0.02, 0.05, 0.98))
-	lbl_flag.add_theme_constant_override("outline_size", 3)
+	lbl_flag.add_theme_constant_override("outline_size", 4)
 	bar_bg.add_child(lbl_flag)
 
 	# Winner celebration banner
@@ -402,8 +402,8 @@ static func build_gvg_scoreboard(ui_layer: CanvasLayer) -> Dictionary:
 	win_banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	win_banner.anchor_left = 0.5; win_banner.anchor_right = 0.5
 	win_banner.anchor_top = 0.24; win_banner.anchor_bottom = 0.24
-	win_banner.offset_left = -240; win_banner.offset_right = 240
-	win_banner.offset_top = -36; win_banner.offset_bottom = 36
+	win_banner.offset_left = -250; win_banner.offset_right = 250
+	win_banner.offset_top = -42; win_banner.offset_bottom = 42
 	win_banner.add_theme_stylebox_override("panel", _sb(Color(0.06, 0.05, 0.12, 0.94), Color(1.0, 0.84, 0.28), 3, 14))
 	ui_layer.add_child(win_banner)
 
@@ -411,7 +411,7 @@ static func build_gvg_scoreboard(ui_layer: CanvasLayer) -> Dictionary:
 	lbl_win.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	lbl_win.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	lbl_win.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	lbl_win.add_theme_font_size_override("font_size", 20)
+	lbl_win.add_theme_font_size_override("font_size", 24)
 	lbl_win.add_theme_color_override("font_color", Color(1.0, 0.92, 0.44))
 	win_banner.add_child(lbl_win)
 
@@ -445,39 +445,39 @@ static func sync_gvg_scoreboard(refs: Dictionary, gvg_on: bool, st: Dictionary, 
 	var wn: String = str(st.get("wn", ""))
 	var rt: int = maxi(0, int(ceil(float(st.get("rt", 0.0)))))
 
-	var b_me: String = " [คุณ]" if my_team == "blue" else ""
-	var r_me: String = "[คุณ] " if my_team == "red" else ""
-	(refs["lbl_blue"] as Label).text = "น้ำเงิน(%d)%s · %d/%d (K:%d)" % [bc, b_me, bs, ws, bk]
-	(refs["lbl_red"] as Label).text = "(K:%d) %d/%d · %sแดง(%d)" % [rk, rs, ws, r_me, rc]
-	(refs["lbl_mid"] as Label).text = "%02d:%02d · ธงกลาง" % [tl / 60, tl % 60]
+	var b_me: String = " ★" if my_team == "blue" else ""
+	var r_me: String = "★ " if my_team == "red" else ""
+	(refs["lbl_blue"] as Label).text = "ฟ้า %d/%d%s" % [bs, ws, b_me]
+	(refs["lbl_red"] as Label).text = "%s%d/%d แดง" % [r_me, rs, ws]
+	(refs["lbl_mid"] as Label).text = "%02d:%02d" % [tl / 60, tl % 60]
 
 	var bg_w: float = maxf(200.0, (refs["bar_bg"] as ColorRect).size.x)
 	var fill: ColorRect = refs["bar_fill"] as ColorRect
 	var ratio: float = clampf(absf(fp) / 100.0, 0.0, 1.0)
 	if fp >= 0.0:
 		fill.position.x = 0.0
-		fill.size = Vector2(bg_w * (0.5 + 0.5 * ratio) if fo == "blue" else bg_w * ratio, 15.0)
+		fill.size = Vector2(bg_w * (0.5 + 0.5 * ratio) if fo == "blue" else bg_w * ratio, 19.0)
 		fill.color = Color(0.22, 0.64, 1.0, 0.92) if not fc else Color(0.92, 0.68, 0.12, 0.95)
 	else:
 		var w_r: float = bg_w * (0.5 + 0.5 * ratio) if fo == "red" else bg_w * ratio
 		fill.position.x = bg_w - w_r
-		fill.size = Vector2(w_r, 15.0)
+		fill.size = Vector2(w_r, 19.0)
 		fill.color = Color(0.96, 0.26, 0.24, 0.92) if not fc else Color(0.92, 0.68, 0.12, 0.95)
 
 	var flbl: Label = refs["lbl_flag"] as Label
 	if fc:
-		flbl.text = "กำลังชิงธงกลาง (Contested!)"
+		flbl.text = "ชิงธง!"
 	elif fo == "blue":
-		flbl.text = "ทีมน้ำเงินครองธง (+2/วิ)"
+		flbl.text = "ฟ้าครองธง"
 	elif fo == "red":
-		flbl.text = "ทีมแดงครองธง (+2/วิ)"
+		flbl.text = "แดงครองธง"
 	else:
-		flbl.text = "ธงกลางว่าง (%d%%) — เข้าวงกลางลานเพื่อยึด!" % int(absf(fp))
+		flbl.text = "ธงกลาง %d%%" % int(absf(fp))
 
 	if not wn.is_empty():
 		win_b.visible = true
-		var wtxt: String = "[WIN] ทีมน้ำเงินชนะศึก GvG!" if wn == "blue" else ("[WIN] ทีมแดงชนะศึก GvG!" if wn == "red" else "ศึก GvG เสมอกัน!")
-		(refs["lbl_win"] as Label).text = "%s\nเริ่มรอบใหม่ใน %d วินาที..." % [wtxt, rt]
+		var wtxt: String = "ทีมฟ้าชนะ!" if wn == "blue" else ("ทีมแดงชนะ!" if wn == "red" else "เสมอกัน!")
+		(refs["lbl_win"] as Label).text = "%s (%dวิ)" % [wtxt, rt]
 	else:
 		win_b.visible = false
 
@@ -490,9 +490,9 @@ static func build_kill_banner(ui_layer: CanvasLayer) -> Dictionary:
 	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	panel.anchor_left = 0.5; panel.anchor_right = 0.5
 	panel.anchor_top = 0.0; panel.anchor_bottom = 0.0
-	panel.offset_left = -170; panel.offset_right = 170
-	panel.offset_top = 54; panel.offset_bottom = 94
-	panel.add_theme_stylebox_override("panel", _sb(Color(0.05, 0.05, 0.11, 0.78), Color(1.0, 0.82, 0.30), 1, 10))
+	panel.offset_left = -185; panel.offset_right = 185
+	panel.offset_top = 60; panel.offset_bottom = 106
+	panel.add_theme_stylebox_override("panel", _sb(Color(0.05, 0.05, 0.11, 0.82), Color(1.0, 0.82, 0.30), 2, 10))
 	ui_layer.add_child(panel)
 
 	var vb := VBoxContainer.new()
@@ -504,14 +504,14 @@ static func build_kill_banner(ui_layer: CanvasLayer) -> Dictionary:
 	var lbl_top := Label.new()
 	lbl_top.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	lbl_top.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	lbl_top.add_theme_font_size_override("font_size", 13)
+	lbl_top.add_theme_font_size_override("font_size", 16)
 	lbl_top.add_theme_color_override("font_color", Color(1.0, 0.92, 0.42))
 	vb.add_child(lbl_top)
 
 	var lbl_sub := Label.new()
 	lbl_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	lbl_sub.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	lbl_sub.add_theme_font_size_override("font_size", 11)
+	lbl_sub.add_theme_font_size_override("font_size", 14)
 	lbl_sub.add_theme_color_override("font_color", Color(0.94, 0.96, 1.0))
 	vb.add_child(lbl_sub)
 

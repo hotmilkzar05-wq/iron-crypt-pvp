@@ -30,6 +30,7 @@ const GvgArenaBuilderScript := preload("res://scripts/view_3d/gvg_arena_builder.
 const PlaytestLobbyScript := preload("res://scripts/ui/playtest_lobby_ui.gd")
 const PlaytestSettingsScript := preload("res://scripts/ui/playtest_settings_modal.gd")
 const SpriteFighterScript := preload("res://scripts/view_3d/sprite_25d_fighter.gd")
+const WebLoadingScript := preload("res://scripts/ui/web_loading_overlay.gd")
 
 const CAM_ORTHO_MIN: float = 5.40
 const CAM_ORTHO_NORMAL_MIN: float = 5.40
@@ -259,7 +260,8 @@ var slot_icons: Array[TextureRect] = []
 var slot_names: Array[Label] = []
 var slot_keys: Array[Label] = []
 
-var buff_strip_box: VBoxContainer
+var buff_strip_box: GridContainer
+var _prev_mob_buff_mode: bool = false
 var _buff_strip_sig: String = ""
 var _buff_strip_data: Array[Dictionary] = []
 var _buff_strip_tiles: Array[Dictionary] = []
@@ -302,7 +304,29 @@ var _is_low_end_gpu: bool = false
 var _is_ultra_low_ram_web: bool = false # iPhone 8 / <=2GB RAM Mobile Web -> Pure 2.5D Hero + Bots (0 .glb loaded, -110 MB RAM!)
 var _use_25d_local_hero: bool = false   # True on iPhone 8 AND Integrated-GPU PCs (Intel HD 5500 / UHD / R5 -> 0 WASM bones, 60 FPS!)
 var _is_flagship_mobile: bool = false   # iPhone 12/13/14/15/16 Pro Max & High-DPR Flagship -> Auto 60 FPS + 1.0x Crisp Scale!
-var _local_hero_25d: Dictionary = {}    # Sprite25DFighter entry for local hero on iPhone 8 / Ultra-Low-RAM mode
+var _local_hero_25d: Dictionary = {}    # Sprite25DFighter entry for local hero on Web Playtest (0 .glb loaded, -140 MB RAM!)
+var _hero_25d_state_buf: Dictionary = {} # Reused per-frame dict -> ZERO sim.hero.duplicate() GC churn on iPhone 12!
+var _web_loading_refs: Dictionary = {}
+var _web_spec_info: Dictionary = {}
+var _web_loading_active: bool = false
+var _web_preload_done: bool = false
+var _web_warmup_phase: int = 0
+var _web_pending_nick: String = ""
+var _web_pending_ld: Dictionary = {}
+var _web_pending_spec: bool = false
+var _web_bg_prewarm_tick: int = 0
+var _slot_prev_cd: Array[float] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+var _slot_ready_flash: Array[float] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+var _slot_flash_rects: Array[ColorRect] = []
+var _pc_mech_icon_btn: Button
+var _pc_mech_icon_tex: TextureRect
+var _pc_mech_cd_rect: ColorRect
+var _pc_mech_cd_lbl: Label
+var _pc_mech_name_lbl: Label
+var _pc_mech_flash_rect: ColorRect
+var _prev_mech_ready_hud: bool = false
+var _mech_ready_flash_t: float = 0.0
+var _prev_hero_shout_t: float = 0.0
 var _remote_sprites_25d: Dictionary = {} # peer_id -> Sprite25DFighter dict (used on Web Playtest!)
 var _remote_sprites_25d_pool: Array[Dictionary] = [] # Zero-alloc AOI reuse pool for remote 2.5D fighters!
 var btn_web_lobby: Button
@@ -431,7 +455,13 @@ func _ready() -> void:
 	_is_flagship_mobile = bool(web_dt["flagship"])
 	var gpu_nm: String = RenderingServer.get_video_adapter_name().to_lower()
 	_is_low_end_gpu = (is_mob_env and not _is_flagship_mobile) or gpu_nm.contains("intel") or gpu_nm.contains("hd graphics") or gpu_nm.contains("uhd") or gpu_nm.contains("r5 ") or gpu_nm.contains("swiftshader") or gpu_nm.contains("llvmpipe")
-	_use_25d_local_hero = _is_ultra_low_ram_web or (_web_pvp_mode and is_web_env and _is_low_end_gpu)
+	# ALL Web Playtest devices use Pure-2.5D Hero + Bots -> ZERO .glb loaded (-140 MB Safari RAM) & 0.0ms Mech [R] transform!
+	_use_25d_local_hero = _web_pvp_mode or _is_ultra_low_ram_web
+	if _web_pvp_mode:
+		_web_spec_info = WebLoadingScript.detect_optimal_spec(is_mob_env)
+		SpriteFighterScript.configure_sheet_budget(int(_web_spec_info.get("sheet_px", 1152)))
+		AnimeSkillVfx3DScript.force_lite_vfx = bool(_web_spec_info.get("lite_vfx", true))
+		AnimeSkillVfx3DScript.mobile_cool_vfx = bool(_web_spec_info.get("mob_cool_vfx", false))
 
 	# Defer heavy 3D .glb parsing while in Web Playtest Lobby (and skip .glb 100% on iPhone 8 & Intel HD 5500!)
 	_build_hero_and_pet_3d(_web_pvp_mode)
@@ -492,19 +522,9 @@ func _ready() -> void:
 	var saved_tier: int = (1 if _is_flagship_mobile else (0 if (_is_low_end_gpu or is_mob_env) else 1)) if is_web_env else Gfx5Tier.load_saved_tier()
 	_apply_graphics_tier(saved_tier, false)
 	if _web_pvp_mode:
-		# Razor-Sharp 1.00x Character Clarity on PC & Flagship Mobile (0.90x on iPhone 8 2GB RAM; never blurry 0.72x!)
-		if _is_flagship_mobile:
-			Engine.max_fps = 60
-			if get_viewport() != null:
-				get_viewport().scaling_3d_scale = 1.00
-		elif _is_ultra_low_ram_web:
-			Engine.max_fps = 40
-			if get_viewport() != null:
-				get_viewport().scaling_3d_scale = 0.90
-		else:
-			Engine.max_fps = 60
-			if get_viewport() != null:
-				get_viewport().scaling_3d_scale = 0.92 if (_is_low_end_gpu and not is_mob_env) else 1.00
+		Engine.max_fps = int(_web_spec_info.get("max_fps", 36 if is_mob_env else 60))
+		if get_viewport() != null:
+			get_viewport().scaling_3d_scale = float(_web_spec_info.get("scale_3d", 0.92 if is_mob_env else 1.00))
 	if is_web_env:
 		if skill_vfx_3d != null:
 			skill_vfx_3d.prewarm_web_shaders(cam)
@@ -2394,7 +2414,7 @@ func _build_clean_hud() -> void:
 		_ro_tl_name = Label.new()
 		_ro_tl_name.text = "อัศวินรูน Lv.20"
 		_ro_tl_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		_ro_tl_name.add_theme_font_size_override("font_size", 13)
+		_ro_tl_name.add_theme_font_size_override("font_size", 16)
 		_ro_tl_name.add_theme_color_override("font_color", Color(1.0, 0.92, 0.48))
 		ro_hdr.add_child(_ro_tl_name)
 
@@ -2402,28 +2422,28 @@ func _build_clean_hud() -> void:
 		if lbl_zone_title != null and lbl_zone_title.get_parent() != null:
 			lbl_zone_title.get_parent().remove_child(lbl_zone_title)
 		lbl_zone_title.text = "1 คน"
-		lbl_zone_title.add_theme_font_size_override("font_size", 11)
+		lbl_zone_title.add_theme_font_size_override("font_size", 13)
 		lbl_zone_title.add_theme_color_override("font_color", Color(0.46, 1.0, 0.66))
-		lbl_zone_title.add_theme_constant_override("outline_size", 2)
+		lbl_zone_title.add_theme_constant_override("outline_size", 3)
 		ro_hdr.add_child(lbl_zone_title)
 
-		_hp_bar_max_w = 226.0
-		_mech_bar_max_w = 226.0
+		_hp_bar_max_w = 242.0
+		_mech_bar_max_w = 242.0
 
 		var hp_bg := Panel.new()
-		hp_bg.custom_minimum_size = Vector2(230, 20)
+		hp_bg.custom_minimum_size = Vector2(246, 24)
 		hp_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		hp_bg.add_theme_stylebox_override("panel", _sb(Color(0.05, 0.08, 0.08, 0.94), Color(0.28, 0.88, 0.50, 0.90), 1, 5))
 		ro_vb.add_child(hp_bg)
 
 		hp_fill = ColorRect.new()
-		hp_fill.position = Vector2(2, 2); hp_fill.size = Vector2(_hp_bar_max_w, 16)
+		hp_fill.position = Vector2(2, 2); hp_fill.size = Vector2(_hp_bar_max_w, 20)
 		hp_fill.color = Color(0.20, 0.86, 0.44)
 		hp_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		hp_bg.add_child(hp_fill)
 
 		sh_fill = ColorRect.new()
-		sh_fill.position = Vector2(2, 2); sh_fill.size = Vector2(0, 16)
+		sh_fill.position = Vector2(2, 2); sh_fill.size = Vector2(0, 20)
 		sh_fill.color = Color(0.95, 0.98, 1.0, 0.98)
 		sh_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		hp_bg.add_child(sh_fill)
@@ -2433,19 +2453,19 @@ func _build_clean_hud() -> void:
 		lbl_hp.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		lbl_hp.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		lbl_hp.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		lbl_hp.add_theme_font_size_override("font_size", 12)
+		lbl_hp.add_theme_font_size_override("font_size", 15)
 		lbl_hp.add_theme_color_override("font_color", Color.WHITE)
 		lbl_hp.add_theme_color_override("font_outline_color", Color.BLACK)
-		lbl_hp.add_theme_constant_override("outline_size", 3)
+		lbl_hp.add_theme_constant_override("outline_size", 4)
 		hp_bg.add_child(lbl_hp)
 
 		var mech_bg := Panel.new()
-		mech_bg.custom_minimum_size = Vector2(230, 20)
+		mech_bg.custom_minimum_size = Vector2(246, 24)
 		mech_bg.add_theme_stylebox_override("panel", _sb(Color(0.06, 0.07, 0.13, 0.94), Color(1.0, 0.74, 0.24, 0.90), 1, 5))
 		ro_vb.add_child(mech_bg)
 
 		mech_fill = ColorRect.new()
-		mech_fill.position = Vector2(2, 2); mech_fill.size = Vector2(0, 16)
+		mech_fill.position = Vector2(2, 2); mech_fill.size = Vector2(0, 20)
 		mech_fill.color = Color(0.26, 0.84, 1.0, 0.88)
 		mech_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		mech_bg.add_child(mech_fill)
@@ -2454,7 +2474,7 @@ func _build_clean_hud() -> void:
 		btn_mech_r.flat = true
 		btn_mech_r.focus_mode = Control.FOCUS_NONE
 		btn_mech_r.set_anchors_preset(Control.PRESET_FULL_RECT)
-		btn_mech_r.add_theme_font_size_override("font_size", 11)
+		btn_mech_r.add_theme_font_size_override("font_size", 14)
 		btn_mech_r.add_theme_color_override("font_color", Color.WHITE)
 		btn_mech_r.pressed.connect(func():
 			if sim.trigger_hero_mech_transform():
@@ -2462,12 +2482,12 @@ func _build_clean_hud() -> void:
 		)
 		mech_bg.add_child(btn_mech_r)
 
-		# === ENLARGED PC 6-SKILL HOTBAR AT BOTTOM CENTER (Clean! No HP bar above it!) ===
-		bot_root.offset_left = -248; bot_root.offset_right = 248
-		bot_root.offset_top = -90; bot_root.offset_bottom = -8
+		# === ENLARGED PC 6-SKILL + MECH [R] ICON HOTBAR AT BOTTOM CENTER ===
+		bot_root.offset_left = -292; bot_root.offset_right = 292
+		bot_root.offset_top = -94; bot_root.offset_bottom = -8
 		var slots_panel := Panel.new()
 		_slots_panel = slots_panel
-		slots_panel.position = Vector2(0, 0); slots_panel.size = Vector2(496, 80)
+		slots_panel.position = Vector2(0, 0); slots_panel.size = Vector2(584, 84)
 		slots_panel.add_theme_stylebox_override("panel", _sb(Color(0.05, 0.06, 0.11, 0.94), Color(0.88, 0.70, 0.28, 0.92), 2, 12))
 		bot_root.add_child(slots_panel)
 
@@ -2476,14 +2496,14 @@ func _build_clean_hud() -> void:
 			[ 0, "RMB", "สกิล 1"],
 			[ 1, "Shf", "สกิล 2"],
 			[ 4, "Q",   "เกราะ"],
-			[ 5, "Spc", "พุ่งหลบ"],
-			[ 6, "F",   "ยาเลือด"],
+			[ 5, "Spc", "พุ่ง"],
+			[ 6, "F",   "ยา"],
 		]
 		for i in range(6):
 			var b := Button.new()
 			b.focus_mode = Control.FOCUS_NONE
-			b.position = Vector2(10 + i * 80, 6)
-			b.size = Vector2(74, 68)
+			b.position = Vector2(10 + i * 81, 6)
+			b.size = Vector2(76, 72)
 			b.add_theme_stylebox_override("normal", _sb(Color(0.10, 0.12, 0.20, 0.96), Color(0.86, 0.68, 0.28, 0.90), 2, 9))
 			b.add_theme_stylebox_override("hover", _sb(Color(0.18, 0.22, 0.34, 0.98), Color(1.0, 0.88, 0.42), 2, 9))
 			var s_idx: int = int(slot_defs_w[i][0])
@@ -2492,7 +2512,7 @@ func _build_clean_hud() -> void:
 			slot_btns.append(b)
 
 			var ic := TextureRect.new()
-			ic.position = Vector2(16, 7); ic.size = Vector2(42, 42)
+			ic.position = Vector2(16, 7); ic.size = Vector2(44, 44)
 			ic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 			ic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 			ic.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -2503,7 +2523,7 @@ func _build_clean_hud() -> void:
 			kl.text = str(slot_defs_w[i][1])
 			kl.position = Vector2(5, 2)
 			kl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			kl.add_theme_font_size_override("font_size", 11)
+			kl.add_theme_font_size_override("font_size", 12)
 			kl.add_theme_color_override("font_color", Color(1.0, 0.90, 0.42))
 			kl.add_theme_color_override("font_outline_color", Color.BLACK)
 			kl.add_theme_constant_override("outline_size", 3)
@@ -2512,17 +2532,19 @@ func _build_clean_hud() -> void:
 
 			var nl := Label.new()
 			nl.text = str(slot_defs_w[i][2])
-			nl.position = Vector2(2, 50); nl.size = Vector2(70, 15)
+			nl.position = Vector2(2, 51); nl.size = Vector2(72, 18)
 			nl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 			nl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			nl.add_theme_font_size_override("font_size", 11)
-			nl.add_theme_color_override("font_color", Color(0.92, 0.96, 1.0))
+			nl.add_theme_font_size_override("font_size", 13)
+			nl.add_theme_color_override("font_color", Color(0.95, 0.97, 1.0))
+			nl.add_theme_color_override("font_outline_color", Color.BLACK)
+			nl.add_theme_constant_override("outline_size", 3)
 			b.add_child(nl)
 			slot_names.append(nl)
 
 			var cd_r := ColorRect.new()
-			cd_r.position = Vector2(2, 2); cd_r.size = Vector2(70, 0)
-			cd_r.color = Color(0.02, 0.03, 0.06, 0.76)
+			cd_r.position = Vector2(2, 2); cd_r.size = Vector2(72, 0)
+			cd_r.color = Color(0.01, 0.02, 0.05, 0.84)
 			cd_r.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			b.add_child(cd_r)
 			slot_cd_rects.append(cd_r)
@@ -2532,14 +2554,86 @@ func _build_clean_hud() -> void:
 			cd_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 			cd_l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 			cd_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			cd_l.add_theme_font_size_override("font_size", 15)
-			cd_l.add_theme_color_override("font_color", Color(1.0, 0.92, 0.48))
+			cd_l.add_theme_font_size_override("font_size", 25)
+			cd_l.add_theme_color_override("font_color", Color(1.0, 0.94, 0.50))
 			cd_l.add_theme_color_override("font_outline_color", Color.BLACK)
-			cd_l.add_theme_constant_override("outline_size", 3)
+			cd_l.add_theme_constant_override("outline_size", 6)
 			b.add_child(cd_l)
 			slot_cd_lbls.append(cd_l)
 
-		# === CLEAN 3-BUTTON TOP-RIGHT BAR (Replaces cluttered 15-button drawer on Web!) ===
+			var fl_r := ColorRect.new()
+			fl_r.set_anchors_preset(Control.PRESET_FULL_RECT)
+			fl_r.color = Color(1.0, 0.96, 0.58, 0.0)
+			fl_r.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			b.add_child(fl_r)
+			_slot_flash_rects.append(fl_r)
+
+		# Dedicated PC Mech [R] Flashing Icon Button right beside the 6 skill slots!
+		_pc_mech_icon_btn = Button.new()
+		_pc_mech_icon_btn.focus_mode = Control.FOCUS_NONE
+		_pc_mech_icon_btn.position = Vector2(498, 6)
+		_pc_mech_icon_btn.size = Vector2(76, 72)
+		_pc_mech_icon_btn.add_theme_stylebox_override("normal", _sb(Color(0.12, 0.10, 0.06, 0.96), Color(1.0, 0.76, 0.24, 0.95), 2, 10))
+		_pc_mech_icon_btn.add_theme_stylebox_override("hover", _sb(Color(0.22, 0.18, 0.08, 0.98), Color(1.0, 0.92, 0.46), 3, 10))
+		_pc_mech_icon_btn.pressed.connect(func():
+			if sim.trigger_hero_mech_transform():
+				_cancel_aiming()
+		)
+		slots_panel.add_child(_pc_mech_icon_btn)
+
+		_pc_mech_icon_tex = TextureRect.new()
+		_pc_mech_icon_tex.texture = SkillIcons.get_skill_icon("buff_overdrive")
+		_pc_mech_icon_tex.position = Vector2(16, 7); _pc_mech_icon_tex.size = Vector2(44, 44)
+		_pc_mech_icon_tex.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		_pc_mech_icon_tex.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		_pc_mech_icon_tex.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_pc_mech_icon_btn.add_child(_pc_mech_icon_tex)
+
+		var m_kl := Label.new()
+		m_kl.text = "R"
+		m_kl.position = Vector2(6, 2)
+		m_kl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		m_kl.add_theme_font_size_override("font_size", 13)
+		m_kl.add_theme_color_override("font_color", Color(1.0, 0.90, 0.36))
+		m_kl.add_theme_color_override("font_outline_color", Color.BLACK)
+		m_kl.add_theme_constant_override("outline_size", 4)
+		_pc_mech_icon_btn.add_child(m_kl)
+
+		_pc_mech_name_lbl = Label.new()
+		_pc_mech_name_lbl.text = "หุ่น"
+		_pc_mech_name_lbl.position = Vector2(2, 51); _pc_mech_name_lbl.size = Vector2(72, 18)
+		_pc_mech_name_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		_pc_mech_name_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_pc_mech_name_lbl.add_theme_font_size_override("font_size", 13)
+		_pc_mech_name_lbl.add_theme_color_override("font_color", Color(1.0, 0.94, 0.62))
+		_pc_mech_name_lbl.add_theme_color_override("font_outline_color", Color.BLACK)
+		_pc_mech_name_lbl.add_theme_constant_override("outline_size", 3)
+		_pc_mech_icon_btn.add_child(_pc_mech_name_lbl)
+
+		_pc_mech_cd_rect = ColorRect.new()
+		_pc_mech_cd_rect.position = Vector2(2, 2); _pc_mech_cd_rect.size = Vector2(72, 68)
+		_pc_mech_cd_rect.color = Color(0.01, 0.02, 0.05, 0.78)
+		_pc_mech_cd_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_pc_mech_icon_btn.add_child(_pc_mech_cd_rect)
+
+		_pc_mech_cd_lbl = Label.new()
+		_pc_mech_cd_lbl.set_anchors_preset(Control.PRESET_FULL_RECT)
+		_pc_mech_cd_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		_pc_mech_cd_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		_pc_mech_cd_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_pc_mech_cd_lbl.add_theme_font_size_override("font_size", 19)
+		_pc_mech_cd_lbl.add_theme_color_override("font_color", Color(0.76, 0.95, 1.0))
+		_pc_mech_cd_lbl.add_theme_color_override("font_outline_color", Color.BLACK)
+		_pc_mech_cd_lbl.add_theme_constant_override("outline_size", 5)
+		_pc_mech_icon_btn.add_child(_pc_mech_cd_lbl)
+
+		_pc_mech_flash_rect = ColorRect.new()
+		_pc_mech_flash_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+		_pc_mech_flash_rect.color = Color(1.0, 0.96, 0.58, 0.0)
+		_pc_mech_flash_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_pc_mech_icon_btn.add_child(_pc_mech_flash_rect)
+
+		# === CLEAN 3-BUTTON TOP-RIGHT BAR (Big Minimal Text!) ===
 		btn_menu_toggle.visible = false
 		menu_drawer.visible = false
 		_web_top_bar = HBoxContainer.new()
@@ -2547,17 +2641,17 @@ func _build_clean_hud() -> void:
 		_web_top_bar.anchor_left = 1.0; _web_top_bar.anchor_right = 1.0
 		_web_top_bar.anchor_top = 0.0; _web_top_bar.anchor_bottom = 0.0
 		_web_top_bar.offset_left = -316; _web_top_bar.offset_right = -10
-		_web_top_bar.offset_top = 8; _web_top_bar.offset_bottom = 48
+		_web_top_bar.offset_top = 8; _web_top_bar.offset_bottom = 50
 		_web_top_bar.alignment = BoxContainer.ALIGNMENT_END
 		_web_top_bar.z_index = 25
 		_web_top_bar.add_theme_constant_override("separation", 6)
 		ui_layer.add_child(_web_top_bar)
 
 		var b_top_lob := Button.new()
-		b_top_lob.text = "เปลี่ยนสาย/ของ"
+		b_top_lob.text = "เปลี่ยนสาย"
 		b_top_lob.focus_mode = Control.FOCUS_NONE
-		b_top_lob.custom_minimum_size = Vector2(124, 38)
-		b_top_lob.add_theme_font_size_override("font_size", 13)
+		b_top_lob.custom_minimum_size = Vector2(116, 40)
+		b_top_lob.add_theme_font_size_override("font_size", 15)
 		b_top_lob.add_theme_color_override("font_color", Color(1.0, 0.94, 0.62))
 		b_top_lob.add_theme_stylebox_override("normal", _sb(Color(0.16, 0.12, 0.06, 0.95), Color(1.0, 0.84, 0.30), 2, 10))
 		b_top_lob.pressed.connect(_open_web_playtest_lobby)
@@ -2566,8 +2660,8 @@ func _build_clean_hud() -> void:
 		var b_top_tm := Button.new()
 		b_top_tm.text = "ย้ายทีม"
 		b_top_tm.focus_mode = Control.FOCUS_NONE
-		b_top_tm.custom_minimum_size = Vector2(78, 38)
-		b_top_tm.add_theme_font_size_override("font_size", 13)
+		b_top_tm.custom_minimum_size = Vector2(84, 40)
+		b_top_tm.add_theme_font_size_override("font_size", 15)
 		b_top_tm.add_theme_color_override("font_color", Color(0.84, 0.95, 1.0))
 		b_top_tm.add_theme_stylebox_override("normal", _sb(Color(0.08, 0.13, 0.24, 0.95), Color(0.42, 0.78, 1.0), 2, 10))
 		b_top_tm.pressed.connect(_on_switch_gvg_team)
@@ -2576,8 +2670,8 @@ func _build_clean_hud() -> void:
 		var b_top_cfg := Button.new()
 		b_top_cfg.text = "ตั้งค่า"
 		b_top_cfg.focus_mode = Control.FOCUS_NONE
-		b_top_cfg.custom_minimum_size = Vector2(72, 38)
-		b_top_cfg.add_theme_font_size_override("font_size", 13)
+		b_top_cfg.custom_minimum_size = Vector2(78, 40)
+		b_top_cfg.add_theme_font_size_override("font_size", 15)
 		b_top_cfg.add_theme_color_override("font_color", Color(0.92, 0.96, 1.0))
 		b_top_cfg.add_theme_stylebox_override("normal", _sb(Color(0.10, 0.12, 0.20, 0.95), Color(0.64, 0.74, 0.92), 2, 10))
 		b_top_cfg.pressed.connect(_open_web_playtest_settings)
@@ -2707,7 +2801,7 @@ func _build_clean_hud() -> void:
 
 			var cd_r := ColorRect.new()
 			cd_r.position = Vector2(2, 2); cd_r.size = Vector2(59, 0)
-			cd_r.color = Color(0.02, 0.03, 0.06, 0.76)
+			cd_r.color = Color(0.01, 0.02, 0.05, 0.84)
 			cd_r.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			b.add_child(cd_r)
 			slot_cd_rects.append(cd_r)
@@ -2717,62 +2811,72 @@ func _build_clean_hud() -> void:
 			cd_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 			cd_l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 			cd_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			cd_l.add_theme_font_size_override("font_size", 13)
-			cd_l.add_theme_color_override("font_color", Color(1.0, 0.92, 0.48))
+			cd_l.add_theme_font_size_override("font_size", 21)
+			cd_l.add_theme_color_override("font_color", Color(1.0, 0.94, 0.50))
 			cd_l.add_theme_color_override("font_outline_color", Color.BLACK)
-			cd_l.add_theme_constant_override("outline_size", 3)
+			cd_l.add_theme_constant_override("outline_size", 5)
 			b.add_child(cd_l)
 			slot_cd_lbls.append(cd_l)
 
-	# Bottom-Left Dynamic Key Legend (Updates automatically per Control Scheme!)
+			var fl_r := ColorRect.new()
+			fl_r.set_anchors_preset(Control.PRESET_FULL_RECT)
+			fl_r.color = Color(1.0, 0.96, 0.58, 0.0)
+			fl_r.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			b.add_child(fl_r)
+			_slot_flash_rects.append(fl_r)
+
+	# Bottom-Left Dynamic Key Legend (hidden cleanly on Web Playtest so screen stays minimal & big-text!)
 	hint_lbl = Label.new()
+	hint_lbl.visible = not _web_pvp_mode
 	hint_lbl.anchor_top = 1.0; hint_lbl.anchor_bottom = 1.0
 	hint_lbl.offset_left = 12; hint_lbl.offset_right = 415
 	hint_lbl.offset_top = -30; hint_lbl.offset_bottom = -8
 	hint_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	hint_lbl.add_theme_font_size_override("font_size", 11)
+	hint_lbl.add_theme_font_size_override("font_size", 13)
 	hint_lbl.add_theme_color_override("font_color", Color(0.84, 0.90, 1.0, 0.92))
 	hint_lbl.add_theme_color_override("font_outline_color", Color.BLACK)
 	hint_lbl.add_theme_constant_override("outline_size", 3)
 	ui_layer.add_child(hint_lbl)
 
-	# Classic Ragnarok Online Right-Edge Vertical Square Buff Icon Column (Up to 7 Individual Combat Buff Icons — ZERO Combined ALL-BUFF Icon!)
-	buff_strip_box = VBoxContainer.new()
+	# Enlarged Zero-Overlap Right-Side Buff & Debuff Strip (PC = 54x54 vertical column; Mobile = 48x48 safe upper-right RTL grid ABOVE all RoV buttons!)
+	buff_strip_box = GridContainer.new()
+	buff_strip_box.layout_direction = Control.LAYOUT_DIRECTION_RTL
+	buff_strip_box.columns = 1
 	buff_strip_box.anchor_left = 1.0; buff_strip_box.anchor_right = 1.0
-	buff_strip_box.offset_left = -52; buff_strip_box.offset_right = -14
-	buff_strip_box.offset_top = 56; buff_strip_box.offset_bottom = 390
-	buff_strip_box.alignment = BoxContainer.ALIGNMENT_BEGIN
-	buff_strip_box.add_theme_constant_override("separation", 4)
+	buff_strip_box.offset_left = -68; buff_strip_box.offset_right = -12
+	buff_strip_box.offset_top = 60; buff_strip_box.offset_bottom = 520
+	buff_strip_box.add_theme_constant_override("h_separation", 6)
+	buff_strip_box.add_theme_constant_override("v_separation", 6)
 	buff_strip_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	ui_layer.add_child(buff_strip_box)
 
-	# Classic Ragnarok Online Buff Hover Tooltip (pops cleanly beside hovered Right-Edge buff icon — ZERO click blocking!)
+	# Classic Ragnarok Online Buff Hover Tooltip (Enlarged clear text!)
 	buff_tooltip_panel = PanelContainer.new()
 	buff_tooltip_panel.visible = false
 	buff_tooltip_panel.z_index = 40
 	buff_tooltip_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var tt_sb := StyleBoxFlat.new()
-	tt_sb.bg_color = Color(0.06, 0.08, 0.15, 0.95)
-	tt_sb.border_color = Color(0.95, 0.78, 0.34, 0.94)
+	tt_sb.bg_color = Color(0.06, 0.08, 0.15, 0.96)
+	tt_sb.border_color = Color(0.95, 0.78, 0.34, 0.96)
 	tt_sb.set_border_width_all(2)
-	tt_sb.set_corner_radius_all(6)
-	tt_sb.content_margin_left = 10; tt_sb.content_margin_right = 10
-	tt_sb.content_margin_top = 7; tt_sb.content_margin_bottom = 7
+	tt_sb.set_corner_radius_all(8)
+	tt_sb.content_margin_left = 12; tt_sb.content_margin_right = 12
+	tt_sb.content_margin_top = 8; tt_sb.content_margin_bottom = 8
 	buff_tooltip_panel.add_theme_stylebox_override("panel", tt_sb)
 	var tt_vb := VBoxContainer.new()
-	tt_vb.add_theme_constant_override("separation", 3)
+	tt_vb.add_theme_constant_override("separation", 4)
 	tt_vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	buff_tooltip_title = Label.new()
-	buff_tooltip_title.add_theme_font_size_override("font_size", 13)
+	buff_tooltip_title.add_theme_font_size_override("font_size", 16)
 	buff_tooltip_title.add_theme_color_override("font_outline_color", Color.BLACK)
-	buff_tooltip_title.add_theme_constant_override("outline_size", 3)
+	buff_tooltip_title.add_theme_constant_override("outline_size", 4)
 	buff_tooltip_title.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	tt_vb.add_child(buff_tooltip_title)
 	buff_tooltip_desc = Label.new()
-	buff_tooltip_desc.add_theme_font_size_override("font_size", 11)
-	buff_tooltip_desc.add_theme_color_override("font_color", Color(0.92, 0.95, 1.0))
+	buff_tooltip_desc.add_theme_font_size_override("font_size", 14)
+	buff_tooltip_desc.add_theme_color_override("font_color", Color(0.94, 0.97, 1.0))
 	buff_tooltip_desc.add_theme_color_override("font_outline_color", Color.BLACK)
-	buff_tooltip_desc.add_theme_constant_override("outline_size", 2)
+	buff_tooltip_desc.add_theme_constant_override("outline_size", 3)
 	buff_tooltip_desc.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	tt_vb.add_child(buff_tooltip_desc)
 	buff_tooltip_panel.add_child(tt_vb)
@@ -2980,17 +3084,36 @@ func _layout_responsive_hud() -> void:
 	var aspect: float = vp.x / maxf(1.0, vp.y)
 	var right_safe: float = (vp.x * 0.015) if aspect > 1.85 else 8.0
 	if _web_top_bar != null:
-		var top_bar_w: float = 248.0 if is_narrow_vp else 298.0
+		var top_bar_w: float = 248.0 if is_narrow_vp else 296.0
 		_web_top_bar.offset_right = -right_safe
 		_web_top_bar.offset_left = -right_safe - top_bar_w
-		var b_widths: Array = [104.0, 64.0, 58.0] if is_narrow_vp else [124.0, 78.0, 72.0]
+		var b_widths: Array = [98.0, 68.0, 62.0] if is_narrow_vp else [116.0, 84.0, 78.0]
 		for bi in range(mini(_web_top_bar.get_child_count(), 3)):
 			var tb: Button = _web_top_bar.get_child(bi) as Button
 			if tb != null:
 				tb.custom_minimum_size.x = float(b_widths[bi])
-				tb.add_theme_font_size_override("font_size", 11 if is_narrow_vp else 13)
+				tb.add_theme_font_size_override("font_size", 13 if is_narrow_vp else 15)
 	if _ro_tl_panel != null:
-		_ro_tl_panel.custom_minimum_size.x = 228.0 if is_narrow_vp else 246.0
+		_ro_tl_panel.custom_minimum_size.x = 242.0 if is_narrow_vp else 260.0
+	if buff_strip_box != null:
+		var is_mob_bf: bool = mobile_rov != null and mobile_rov.active_mobile_mode
+		if is_mob_bf != _prev_mob_buff_mode:
+			_prev_mob_buff_mode = is_mob_bf
+			_buff_strip_sig = ""
+		if is_mob_bf:
+			# Mobile Safe Strip: 5-column RTL grid at y = 56..164 (100% below top-right buttons AND 100% above RoV skill buttons!)
+			buff_strip_box.columns = 5
+			buff_strip_box.offset_right = -right_safe - 4.0
+			buff_strip_box.offset_left = -right_safe - 274.0
+			buff_strip_box.offset_top = 56.0
+			buff_strip_box.offset_bottom = 164.0
+		else:
+			# PC Right-Edge Column: 54x54 large icons clearly below top-right buttons (y = 60..540)!
+			buff_strip_box.columns = 1
+			buff_strip_box.offset_right = -right_safe - 4.0
+			buff_strip_box.offset_left = -right_safe - 62.0
+			buff_strip_box.offset_top = 60.0
+			buff_strip_box.offset_bottom = 540.0
 	if btn_menu_toggle != null:
 		btn_menu_toggle.offset_right = -right_safe
 		btn_menu_toggle.offset_left = -right_safe - 134.0
@@ -3104,11 +3227,11 @@ func _refresh_hotbar_labels() -> void:
 			"arcane_orb": mech_na_lbl = "ลำแสงรูน"
 	var short_names: Array = [
 		mech_na_lbl,
-		str(q_sk.get("name_th", "สกิล 1")).substr(0, 8),
-		str(e_sk.get("name_th", "สกิล 2")).substr(0, 8),
+		"สกิล 1" if _web_pvp_mode else str(q_sk.get("name_th", "สกิล 1")).substr(0, 8),
+		"สกิล 2" if _web_pvp_mode else str(e_sk.get("name_th", "สกิล 2")).substr(0, 8),
 		"เกราะ",
-		"พุ่งหลบ" if bool(bdef.get("is_dash", true)) else "ท่าบูท",
-		"ยาเลือด",
+		"พุ่ง" if bool(bdef.get("is_dash", true)) else "บูท",
+		"ยา",
 	]
 	for i in range(6):
 		slot_keys[i].text = str(key_labels[i])
@@ -3285,7 +3408,7 @@ func _apply_mobile_hud_layout() -> void:
 	if _slots_panel != null:
 		_slots_panel.visible = not is_mob
 	if hint_lbl != null:
-		hint_lbl.visible = not is_mob
+		hint_lbl.visible = (not is_mob) and (not _web_pvp_mode)
 	_layout_responsive_hud()
 
 
@@ -3803,6 +3926,8 @@ func _setup_web_playtest_overlays(is_mob_env: bool) -> void:
 	)
 	if _web_settings_refs.has("root"):
 		(_web_settings_refs["root"] as Control).z_index = 45
+	_web_loading_refs = WebLoadingScript.build_overlay(ui_layer)
+	WebLoadingScript.update_progress(_web_loading_refs, 0.0, str(_web_spec_info.get("label_th", "")))
 
 	# Hide local hero & gameplay HUD while player picks loadout in Lobby (zero AFK standing body!)
 	if hero_anchor != null:
@@ -3844,19 +3969,14 @@ func _apply_web_settings(st: Dictionary) -> void:
 	_apply_graphics_tier(1 if (hq or _is_flagship_mobile) else 0, false)
 	# Razor-Sharp 1.00x Character Clarity (0.90x on iPhone 8 2GB RAM) + Cool-Device FPS Cap!
 	if _web_pvp_mode:
-		if _is_ultra_low_ram_web:
-			Engine.max_fps = 40
-			if get_viewport() != null:
-				get_viewport().scaling_3d_scale = 0.92 if hq else 0.90
-		elif _is_flagship_mobile or hq:
+		if hq:
 			Engine.max_fps = 60
 			if get_viewport() != null:
 				get_viewport().scaling_3d_scale = 1.00
 		else:
-			var is_mob_cur: bool = (mobile_rov != null and mobile_rov.active_mobile_mode)
-			Engine.max_fps = 48 if is_mob_cur else 60
+			Engine.max_fps = int(_web_spec_info.get("max_fps", 36 if (mobile_rov != null and mobile_rov.active_mobile_mode) else 60))
 			if get_viewport() != null:
-				get_viewport().scaling_3d_scale = 0.92 if (_is_low_end_gpu and not is_mob_cur) else 1.00
+				get_viewport().scaling_3d_scale = float(_web_spec_info.get("scale_3d", 0.92))
 
 
 var _shared_blob_shadow_mesh: CylinderMesh = null
@@ -3918,6 +4038,76 @@ func _open_web_playtest_settings() -> void:
 
 func _on_web_lobby_enter(nick: String, ld: Dictionary, is_spec: bool) -> void:
 	_clear_all_held_inputs()
+	if audio_mgr != null:
+		audio_mgr.unlock_web_audio()
+	if _web_preload_done or DisplayServer.get_name() == "headless":
+		_finish_web_lobby_enter(nick, ld, is_spec)
+		return
+	# Show Big Loading Bar (0% -> 100%) + Auto Spec Badge + Finish 100% Hero/Mech/Shader/SFX Preload!
+	_web_pending_nick = nick
+	_web_pending_ld = ld.duplicate()
+	_web_pending_spec = is_spec
+	_web_loading_active = true
+	_web_warmup_phase = 0
+	if _web_lobby_refs.has("root"):
+		(_web_lobby_refs["root"] as Control).visible = false
+	if _web_loading_refs.has("root"):
+		(_web_loading_refs["root"] as Control).visible = true
+		WebLoadingScript.update_progress(_web_loading_refs, SpriteFighterScript.get_prewarm_ratio() * 0.65, str(_web_spec_info.get("label_th", "")))
+
+
+func _step_web_loading_sequence() -> void:
+	if not _web_pvp_mode:
+		return
+	# Silent background preload while browsing Lobby (1 sheet every 3 frames -> 0ms lag, instant Start!)
+	if not _web_loading_active:
+		if not _web_preload_done:
+			_web_bg_prewarm_tick += 1
+			if (_web_bg_prewarm_tick % 3) == 0:
+				SpriteFighterScript.prewarm_step_one()
+		return
+
+	var sp_st: Dictionary = SpriteFighterScript.prewarm_step_one()
+	var sp_r: float = float(sp_st["loaded"]) / float(maxi(1, int(sp_st["total"])))
+	if not bool(sp_st["done"]):
+		WebLoadingScript.update_progress(_web_loading_refs, sp_r * 0.68, str(_web_spec_info.get("label_th", "")))
+		return
+
+	# Phase 1: Real 1-Frame WebGL2 Draw Warmup behind opaque Loading curtain (compiles Sprite + Mech Burst + Heal Zone shaders 100%!)
+	if _web_warmup_phase == 0:
+		_web_warmup_phase = 1
+		_build_hero_and_pet_3d(false)
+		if not _local_hero_25d.is_empty() and _local_hero_25d.has("root"):
+			(_local_hero_25d["root"] as Node3D).visible = true
+		var wpos: Vector2 = sim.hero["pos"] as Vector2
+		sim._push_skill_vfx({"kind": "mech_burst", "from": wpos, "to": wpos, "pos": wpos, "radius": 2.4, "col": Color(1.0, 0.8, 0.3), "life": 0.08, "max_life": 0.08, "_net_sent": true})
+		sim._push_skill_vfx({"kind": "heal_pulse", "from": wpos, "to": wpos, "pos": wpos, "radius": 2.0, "col": Color(0.3, 1.0, 0.6), "life": 0.08, "max_life": 0.08, "_net_sent": true})
+		WebLoadingScript.update_progress(_web_loading_refs, 0.82, str(_web_spec_info.get("label_th", "")))
+		return
+	elif _web_warmup_phase == 1:
+		_web_warmup_phase = 2
+		WebLoadingScript.update_progress(_web_loading_refs, 0.90, str(_web_spec_info.get("label_th", "")))
+		return
+
+	# Phase 2: Drain remaining Core + Mech [R] Audio Prewarm
+	var sfx_done: bool = audio_mgr.drain_prewarm_step(5) if audio_mgr != null else true
+	if not sfx_done:
+		var rem_a: int = audio_mgr.get_prewarm_remaining()
+		var ar: float = clampf(1.0 - float(rem_a) / 28.0, 0.0, 1.0)
+		WebLoadingScript.update_progress(_web_loading_refs, 0.90 + ar * 0.09, str(_web_spec_info.get("label_th", "")))
+		return
+
+	# 100% Warmed & Ready!
+	WebLoadingScript.update_progress(_web_loading_refs, 1.0, str(_web_spec_info.get("label_th", "")))
+	_web_loading_active = false
+	_web_preload_done = true
+	if _web_loading_refs.has("root"):
+		(_web_loading_refs["root"] as Control).visible = false
+	_finish_web_lobby_enter(_web_pending_nick, _web_pending_ld, _web_pending_spec)
+
+
+func _finish_web_lobby_enter(nick: String, ld: Dictionary, is_spec: bool) -> void:
+	_clear_all_held_inputs()
 	if not nick.strip_edges().is_empty():
 		sim.hero["name_th"] = nick.strip_edges().substr(0, 16)
 	_apply_web_loadout(ld, true)
@@ -3966,6 +4156,15 @@ func _on_remote_vfx_received(peer_id: int, vd: Dictionary) -> void:
 		return
 	var is_human_vfx: bool = (peer_id > 0)
 	var raw_kind: String = str(vd.get("k", "slash_arc"))
+	# Stamp overhead Skill Bar on ANY remote player or bot whenever they cast a skill!
+	var sk_nm_in: String = str(vd.get("sn", "")).strip_edges()
+	if not sk_nm_in.is_empty() and online_ws != null and online_ws.remote_players.has(peer_id):
+		var rp_sk: Dictionary = online_ws.remote_players[peer_id] as Dictionary
+		rp_sk["skill_bar_txt"] = sk_nm_in
+		rp_sk["skill_bar_t"] = 1.28
+		rp_sk["skill_bar_max"] = 1.28
+	if raw_kind == "cast_bar":
+		return
 	# Play spatialized remote combat SFX (distance-attenuated + rate-limited so 20v20 & Bot-vs-Bot sound alive without WebAudio clipping!)
 	if audio_mgr != null:
 		var now_ms_sfx: int = Time.get_ticks_msec()
@@ -4053,16 +4252,23 @@ func _on_remote_vfx_received(peer_id: int, vd: Dictionary) -> void:
 
 
 func _on_bot_telegraph_received(td: Dictionary) -> void:
-	## Spawn true 3D Albion Red Fill-Up Ground Telegraph (0.55s windup) when enemy GvG bots charge big skills!
+	## Spawn true 3D Albion Red Fill-Up Ground Telegraph (0.55s windup) + Overhead Skill Bar when GvG bots charge skills!
 	if sim == null or online_ws == null or not online_ws.gvg_active:
 		return
+	var tdur: float = clampf(float(td.get("dur", 0.55)), 0.25, 1.2)
+	var bot_id: int = int(td.get("id", 0))
+	var bot_sn: String = str(td.get("sn", "")).strip_edges()
+	if not bot_sn.is_empty() and online_ws.remote_players.has(bot_id):
+		var rp_b: Dictionary = online_ws.remote_players[bot_id] as Dictionary
+		rp_b["skill_bar_txt"] = bot_sn
+		rp_b["skill_bar_t"] = tdur + 0.72
+		rp_b["skill_bar_max"] = tdur + 0.72
 	var bot_tm: String = str(td.get("tm", "red"))
 	var is_enemy_tg: bool = (bot_tm != online_ws.my_team) or online_ws.my_spectator
 	if not is_enemy_tg:
 		return
 	var tpos := Vector2(float(td.get("x", 52.0)), float(td.get("y", 52.0)))
 	var trad: float = clampf(float(td.get("r", 3.4)), 1.4, 6.5)
-	var tdur: float = clampf(float(td.get("dur", 0.55)), 0.25, 1.2)
 	var max_tg_cap: int = 6 if OS.has_feature("web") else 16
 	if sim.telegraphs.size() < max_tg_cap:
 		sim.telegraphs.append({
@@ -4142,7 +4348,6 @@ func _on_pvp_hit_received(attacker_id: int, dmg: float, is_crit: bool, cc_type: 
 			"radius": 1.6, "col": Color(0.84, 0.46, 1.0),
 			"owner_uid": -999, "life": 0.34, "max_life": 0.34, "_net_sent": true,
 		})
-		sim._set_skill_shout(sim.hero, "🪝 โดนเกี่ยวโซ่!", Color(1.0, 0.46, 0.92), 1.1)
 	# Real Equipment Armor Mitigation + Chest/Boots DR + Unique-Attacker Focus-Fire DR (55% Hard Cap) + 32% Single-Hit Burst Cap!
 	var armor_val: float = maxf(0.0, float(sim.hero.get("armor", 50.0)))
 	var eff_dmg: float = maxf(1.0, dmg) * (100.0 / (100.0 + armor_val))
@@ -5112,6 +5317,23 @@ func _process(dt: float) -> void:
 					online_ws.send_mob_damage(mi_post, float(pre_mob_hp[mi_post] - cur_mhp))
 			_relay_local_vfx_and_pvp(eff_dt)
 		online_ws.step(eff_dt, sim)
+		if not online_ws.remote_num_events.is_empty():
+			var cam_num_r: float = clampf((cam.size * 1.32 + 3.0) if cam != null else 15.5, 11.5, 22.0)
+			var cam_num_r2: float = cam_num_r * cam_num_r
+			var hpos_num: Vector2 = sim.hero["pos"] as Vector2
+			var is_spec_num: bool = online_ws.my_spectator
+			for ev_n in online_ws.remote_num_events:
+				var ev_p: Vector2 = ev_n["pos"] as Vector2
+				if is_spec_num or hpos_num.distance_squared_to(ev_p) <= cam_num_r2:
+					var is_h_ev: bool = bool(ev_n["heal"])
+					var amt_ev: int = int(ev_n["amt"])
+					sim._spawn_dmg_num(
+						ev_p,
+						("+%d" % amt_ev) if is_h_ev else str(amt_ev),
+						Color(0.24, 1.00, 0.50) if is_h_ev else Color(1.00, 0.18, 0.16),
+						false, false, "heal" if is_h_ev else "pvp_remote"
+					)
+			online_ws.remote_num_events.clear()
 	GvgClassHudScript.tick_kill_banner(_kill_banner_refs, eff_dt)
 
 	# Hub Hero Auto-Revive (2.0s Hub / 4.0s at GvG Team Base -> zero soft-lock!)
@@ -5190,6 +5412,7 @@ func _process(dt: float) -> void:
 				_box_respawn_t = 0.0
 				_spawn_hub_buff_box()
 	_step_auto_fps_guard(eff_dt)
+	_step_web_loading_sequence()
 
 	# Walk-In Portal Pad Trigger
 	if not _is_any_modal_open() and _portal_cooldown <= 0.0 and bool(sim.hero.get("alive", true)):
@@ -5332,10 +5555,32 @@ func _sync_3d_entities_and_lights(dt: float, in_mech: bool) -> void:
 				h25_root.visible = false
 			else:
 				var ch_r_loc: float = float(sim.hero.get("charge_ratio", 0.0))
-				var st_25: Dictionary = sim.hero.duplicate()
-				st_25["ring_kind"] = "self"
-				st_25["charge_stage"] = 2 if ch_r_loc >= 0.96 else (1 if ch_r_loc >= 0.48 else 0)
-				SpriteFighterScript.update_fighter_node(_local_hero_25d, st_25, dt, time_acc)
+				_hero_25d_state_buf["pos"] = sim.hero["pos"]
+				_hero_25d_state_buf["elev_y"] = sim.hero.get("elev_y", 0.0)
+				_hero_25d_state_buf["visual_facing"] = sim.hero.get("visual_facing", sim.hero.get("facing", 0.0))
+				_hero_25d_state_buf["facing"] = sim.hero.get("facing", 0.0)
+				_hero_25d_state_buf["alive"] = sim.hero.get("alive", true)
+				_hero_25d_state_buf["hp"] = sim.hero.get("hp", 100)
+				_hero_25d_state_buf["max_hp"] = sim.hero.get("max_hp", 100)
+				_hero_25d_state_buf["shield"] = sim.hero.get("shield", 0.0)
+				_hero_25d_state_buf["weapon_id"] = sim.hero.get("weapon_id", "cutlass")
+				_hero_25d_state_buf["mech_id"] = sim.hero.get("mech_id", "blade_bot")
+				_hero_25d_state_buf["mech_active_t"] = sim.hero.get("mech_active_t", 0.0)
+				_hero_25d_state_buf["is_moving"] = sim.hero.get("is_moving", false)
+				_hero_25d_state_buf["walk_phase"] = sim.hero.get("walk_phase", time_acc * 9.0)
+				_hero_25d_state_buf["atk_anim_t"] = sim.hero.get("atk_anim_t", 0.0)
+				_hero_25d_state_buf["atk_anim_dur"] = sim.hero.get("atk_anim_dur", 0.42)
+				_hero_25d_state_buf["skill_anim_t"] = sim.hero.get("skill_anim_t", 0.0)
+				_hero_25d_state_buf["skill_anim_dur"] = sim.hero.get("skill_anim_dur", 0.48)
+				_hero_25d_state_buf["whirlwind_t"] = sim.hero.get("whirlwind_t", 0.0)
+				_hero_25d_state_buf["stun_t"] = sim.hero.get("stun_t", 0.0)
+				_hero_25d_state_buf["slow_t"] = maxf(float(sim.hero.get("slow_t", 0.0)), float(sim.hero.get("heavy_slow_t", 0.0)))
+				_hero_25d_state_buf["armor_break_t"] = sim.hero.get("armor_break_t", 0.0)
+				_hero_25d_state_buf["buff_vanish_t"] = sim.hero.get("buff_vanish_t", 0.0)
+				_hero_25d_state_buf["hurt_flash"] = sim.hero.get("hurt_flash", 0.0)
+				_hero_25d_state_buf["ring_kind"] = "self"
+				_hero_25d_state_buf["charge_stage"] = 2 if ch_r_loc >= 0.96 else (1 if ch_r_loc >= 0.48 else 0)
+				SpriteFighterScript.update_fighter_node(_local_hero_25d, _hero_25d_state_buf, dt, time_acc)
 	elif _hero_team_ring_3d != null:
 		var show_self_ring: bool = (_web_pvp_mode or (online_ws != null and online_ws.gvg_active)) and (not is_gvg_spec) and (not in_web_lob) and bool(sim.hero.get("alive", true))
 		_hero_team_ring_3d.visible = show_self_ring
@@ -5627,7 +5872,16 @@ func _relay_local_vfx_and_pvp(dt: float) -> void:
 				)
 		sim.online_pvp_hits_out.clear()
 
-	# 2. Broadcast freshly spawned local hero skill VFX & skill slash arcs so other players see ALL 20 skills!
+	# 2. Broadcast freshly spawned local hero skill VFX, slash arcs & Overhead Skill Bar name (`sn`) so ALL players see every skill!
+	var cur_sh_t: float = float(sim.hero.get("skill_shout_t", 0.0))
+	var fresh_sk_name: String = ""
+	if cur_sh_t > _prev_hero_shout_t + 0.12:
+		var raw_sh: String = str(sim.hero.get("skill_shout_txt", "")).trim_suffix("!").strip_edges()
+		if not raw_sh.is_empty() and not raw_sh.contains("หลบพริบตา") and not raw_sh.contains("OVERCLOCK"):
+			fresh_sk_name = raw_sh
+	_prev_hero_shout_t = cur_sh_t
+	var sk_name_attached: bool = false
+
 	for sv in sim.skill_vfx:
 		if not bool(sv.get("remote_mirror", false)) and not bool(sv.get("_net_sent", false)) and int(sv.get("owner_uid", h_uid)) == h_uid:
 			sv["_net_sent"] = true
@@ -5636,13 +5890,21 @@ func _relay_local_vfx_and_pvp(dt: float) -> void:
 			var rad: float = float(sv.get("radius", 2.2))
 			var col: Color = sv.get("col", Color(1.0, 0.85, 0.35)) as Color
 			var sv_kind: String = str(sv.get("kind", "slash_arc"))
-			online_ws.broadcast_skill_vfx(sv_kind, fp, tp, rad, col, in_m)
+			var sn_send: String = ""
+			if not fresh_sk_name.is_empty() and not sk_name_attached:
+				sn_send = fresh_sk_name
+				sk_name_attached = true
+			online_ws.broadcast_skill_vfx(sv_kind, fp, tp, rad, col, in_m, sn_send)
 	for sfx_arc in sim.slash_fx:
 		if bool(sfx_arc.get("is_skill", false)) and not bool(sfx_arc.get("_net_sent", false)):
 			sfx_arc["_net_sent"] = true
 			var afp: Vector2 = sfx_arc.get("pos", hpos_now) as Vector2
 			var atp: Vector2 = sfx_arc.get("end", hpos_now) as Vector2
-			online_ws.broadcast_skill_vfx("crescent_q", afp, atp, float(sfx_arc.get("radius", 3.4)), sfx_arc.get("col", Color(1.0, 0.85, 0.35)) as Color, in_m)
+			var sn_arc: String = ""
+			if not fresh_sk_name.is_empty() and not sk_name_attached:
+				sn_arc = fresh_sk_name
+				sk_name_attached = true
+			online_ws.broadcast_skill_vfx("crescent_q", afp, atp, float(sfx_arc.get("radius", 3.4)), sfx_arc.get("col", Color(1.0, 0.85, 0.35)) as Color, in_m, sn_arc)
 	# Broadcast freshly launched local projectiles (Harpoon Scythe Hook / Rifle shots / Staff orbs) so other players see them!
 	for pr_v in sim.projectiles:
 		if not bool(pr_v.get("_net_sent", false)) and int(pr_v.get("owner_uid", h_uid)) == h_uid:
@@ -5653,7 +5915,9 @@ func _relay_local_vfx_and_pvp(dt: float) -> void:
 			var p_rng: float = float(pr_v.get("max_range", 6.0))
 			var p_col: Color = pr_v.get("col", Color(0.45, 0.90, 1.0)) as Color
 			if pk_v == "hook":
-				online_ws.broadcast_skill_vfx("chain_pull", p_from, p_from + p_dir * p_rng, 1.6, p_col, in_m)
+				var sn_hk: String = fresh_sk_name if not fresh_sk_name.is_empty() else "Soul Chain Hook"
+				sk_name_attached = true
+				online_ws.broadcast_skill_vfx("chain_pull", p_from, p_from + p_dir * p_rng, 1.6, p_col, in_m, sn_hk)
 			elif pk_v in ["bullet", "orb", "laser", "plasma"]:
 				online_ws.broadcast_skill_vfx("sonic_shot", p_from, p_from + p_dir * minf(p_rng, 6.8), 1.4, p_col, in_m)
 
@@ -5663,7 +5927,8 @@ func _relay_local_vfx_and_pvp(dt: float) -> void:
 			if not bool(hz_v.get("_net_sent", false)) and not bool(hz_v.get("visual_only", false)):
 				hz_v["_net_sent"] = true
 				var hzp_v: Vector2 = hz_v.get("pos", hpos_now) as Vector2
-				online_ws.broadcast_skill_vfx("heal_zone", hzp_v, hzp_v, float(hz_v.get("radius", 3.8)), Color(0.24, 0.96, 0.56), in_m)
+				sk_name_attached = true
+				online_ws.broadcast_skill_vfx("heal_zone", hzp_v, hzp_v, float(hz_v.get("radius", 3.8)), Color(0.24, 0.96, 0.56), in_m, "Sanctuary Circle")
 		_gvg_heal_zone_acc += dt
 		if _gvg_heal_zone_acc >= 0.95:
 			_gvg_heal_zone_acc = 0.0
@@ -5672,6 +5937,8 @@ func _relay_local_vfx_and_pvp(dt: float) -> void:
 					online_ws.send_ally_heal(hz.get("pos", hpos_now) as Vector2, float(hz.get("radius", 3.8)) + 0.6, float(hz.get("heal_pct_per_tick", 0.065)))
 	else:
 		_gvg_heal_zone_acc = 0.85
+	if not fresh_sk_name.is_empty() and not sk_name_attached:
+		online_ws.broadcast_skill_vfx("cast_bar", hpos_now, hpos_now, 1.0, Color(1.0, 0.88, 0.36), in_m, fresh_sk_name)
 	_last_hero_atk_anim_t = float(sim.hero.get("atk_anim_t", 0.0))
 
 
@@ -5914,48 +6181,97 @@ func _sync_hud_state(in_mech: bool) -> void:
 	sh_fill.size.x = sh_w_hud
 	lbl_hp.text = ("HP %d/%d (+%d)" % [hp_now, hp_max, sh_now]) if sh_now > 0 else ("HP %d / %d" % [hp_now, hp_max])
 
-	# Mech Core [R] Bar
+	# Mech Core [R] Bar + Flashing PC Mech [R] Icon!
+	var dt_hud: float = minf(get_process_delta_time(), 0.08)
 	var mdef: Dictionary = MechReg.get_mech(str(sim.hero.get("mech_id", "blade_bot")))
 	var mech_bar_w: float = _mech_bar_max_w
+	var mg: float = float(sim.hero.get("mech_gauge", 0.0))
+	var mech_rdy_now: bool = (not in_mech) and (mg >= 100.0 or gm_mode)
+	if not _prev_mech_ready_hud and mech_rdy_now:
+		_mech_ready_flash_t = 0.55
+	_prev_mech_ready_hud = mech_rdy_now
+	_mech_ready_flash_t = maxf(0.0, _mech_ready_flash_t - dt_hud)
+	var rdy_pulse: float = 0.5 + 0.5 * sin(time_acc * 11.5)
+
 	if in_mech:
 		var mt: float = float(sim.hero.get("mech_active_t", 0.0))
 		var mr: float = clampf(mt / maxf(1.0, float(sim.hero.get("mech_max_t", 18.0))), 0.0, 1.0)
 		mech_fill.size.x = mech_bar_w * mr
 		mech_fill.color = mdef.get("aura_col", Color(1.0, 0.68, 0.20)) as Color
-		btn_mech_r.text = ("หุ่น: %s" % str(mdef["name_th"]).substr(0, 12)) if _web_pvp_mode else ("ร่างหุ่นรูน: %s" % str(mdef["name_th"]))
+		btn_mech_r.text = ("หุ่น: %.0fวิ" % mt) if _web_pvp_mode else ("ร่างหุ่นรูน: %s" % str(mdef["name_th"]))
+		btn_mech_r.add_theme_color_override("font_color", Color(1.0, 0.96, 0.72))
+		if _pc_mech_icon_btn != null:
+			_pc_mech_cd_rect.size.y = 0.0
+			_pc_mech_cd_lbl.text = "%.0f" % ceil(mt)
+			_pc_mech_name_lbl.text = "หุ่น!"
+			_pc_mech_icon_tex.modulate = Color(1.15, 1.10, 0.95, 1.0)
+			_pc_mech_flash_rect.color.a = 0.0
 	else:
-		var mg: float = float(sim.hero.get("mech_gauge", 0.0))
 		mech_fill.size.x = mech_bar_w * clampf(mg / 100.0, 0.0, 1.0)
-		if mg >= 100.0 or gm_mode:
-			var pulse: float = 0.80 + 0.20 * sin(time_acc * 9.0)
-			mech_fill.color = Color(1.0, 0.78 * pulse, 0.18, 0.96)
-			btn_mech_r.text = "พร้อม 100%! กด [R] แปลงหุ่น!" if _web_pvp_mode else ">> แกนหุ่นพร้อม 100%! กด [R] แปลงร่างหุ่นรูน! <<"
+		if mech_rdy_now:
+			mech_fill.color = Color(1.0, 0.80 * rdy_pulse + 0.20, 0.16, 0.98)
+			btn_mech_r.text = "READY! กด [R]" if _web_pvp_mode else ">> READY! กด [R] แปลงหุ่น! <<"
+			btn_mech_r.add_theme_color_override("font_color", Color(1.0, 0.90, 0.26).lerp(Color.WHITE, rdy_pulse))
+			if _pc_mech_icon_btn != null:
+				_pc_mech_cd_rect.size.y = 0.0
+				_pc_mech_cd_lbl.text = ""
+				_pc_mech_name_lbl.text = "READY!"
+				_pc_mech_name_lbl.add_theme_color_override("font_color", Color(1.0, 0.88, 0.24).lerp(Color.WHITE, rdy_pulse))
+				_pc_mech_icon_tex.modulate = Color(1.0, 0.96, 0.65, 1.0).lerp(Color(1.35, 1.32, 1.15, 1.0), rdy_pulse)
+				var mf_a: float = maxf(0.18 + 0.34 * rdy_pulse, (_mech_ready_flash_t / 0.55) * 0.82)
+				_pc_mech_flash_rect.color = Color(1.0, 0.95, 0.45, mf_a)
 		else:
-			mech_fill.color = Color(0.24, 0.78, 1.0, 0.82)
-			btn_mech_r.text = ("หุ่น [R]: %d%%" % int(round(mg))) if _web_pvp_mode else ("แกนหุ่นรูน [R]: %d%%  (%s)" % [int(round(mg)), str(mdef["name_th"])])
+			mech_fill.color = Color(0.24, 0.78, 1.0, 0.84)
+			btn_mech_r.text = ("หุ่น [R] %d%%" % int(round(mg))) if _web_pvp_mode else ("แกนหุ่นรูน [R]: %d%%" % int(round(mg)))
+			btn_mech_r.add_theme_color_override("font_color", Color.WHITE)
+			if _pc_mech_icon_btn != null:
+				_pc_mech_cd_rect.size.y = 68.0 * clampf(1.0 - mg / 100.0, 0.0, 1.0)
+				_pc_mech_cd_lbl.text = "%d%%" % int(round(mg))
+				_pc_mech_name_lbl.text = "หุ่น"
+				_pc_mech_name_lbl.add_theme_color_override("font_color", Color(0.68, 0.74, 0.86))
+				_pc_mech_icon_tex.modulate = Color(0.28, 0.30, 0.38, 0.88)
+				_pc_mech_flash_rect.color.a = 0.0
 
-	# Cooldown Curtains on all 6 Golden Combat Slots (Post-Animation CD Hold: shows ⚡ during cast/release, then counts down cleanly from full CD!)
+	# Cooldown Curtains + Darkened Icon + Big Countdown + Bright "Ready Flash" on all 6 Golden Combat Slots!
 	var cds: Array = sim.hero.get("skill_cds", [])
 	var cd_holds: Array = sim.hero.get("skill_cd_hold", [])
 	var real_mcds: Array = sim.hero.get("skill_max_cds", [4.4, 10.4, 1.0, 1.0, 18.5, 6.5, 14.0])
 	var map_idx: Array = [-1, 0, 1, 4, 5, 6]
-	var cd_max_h: float = 64.0 if _web_pvp_mode else 52.0
+	var cd_max_h: float = 68.0 if _web_pvp_mode else 52.0
 	for i in range(6):
 		var c_idx: int = int(map_idx[i])
 		var cd_v: float = float(sim.hero.get("atk_cd", 0.0)) if c_idx == -1 else (float(cds[c_idx]) if (c_idx >= 0 and c_idx < cds.size()) else 0.0)
 		var hold_v: float = 0.0 if c_idx == -1 else (float(cd_holds[c_idx]) if (c_idx >= 0 and c_idx < cd_holds.size()) else 0.0)
 		var max_v: float = maxf(0.1, float(sim.hero.get("atk_cd_last", 0.86))) if c_idx == -1 else (maxf(0.1, float(real_mcds[c_idx])) if (c_idx >= 0 and c_idx < real_mcds.size()) else 1.0)
+		if c_idx != -1 and _slot_prev_cd[i] > 0.05 and cd_v <= 0.05:
+			_slot_ready_flash[i] = 0.44
+		_slot_prev_cd[i] = cd_v
+		if _slot_ready_flash[i] > 0.0:
+			_slot_ready_flash[i] = maxf(0.0, _slot_ready_flash[i] - dt_hud)
+		var fl_ratio: float = clampf(_slot_ready_flash[i] / 0.44, 0.0, 1.0)
+		if i < _slot_flash_rects.size():
+			_slot_flash_rects[i].color = Color(1.0, 0.96, 0.56, fl_ratio * 0.82)
+
 		if hold_v > 0.02:
 			slot_cd_rects[i].size.y = 0.0
 			slot_cd_lbls[i].add_theme_color_override("font_color", Color(0.55, 1.0, 0.96))
 			slot_cd_lbls[i].text = "⚡"
-		elif cd_v > 0.05:
+			slot_icons[i].modulate = Color(1.12, 1.15, 1.15, 1.0)
+		elif cd_v > 0.05 and c_idx != -1:
 			slot_cd_rects[i].size.y = cd_max_h * clampf(cd_v / max_v, 0.0, 1.0)
-			slot_cd_lbls[i].add_theme_color_override("font_color", Color(1.0, 0.92, 0.48))
-			slot_cd_lbls[i].text = "%.1f" % cd_v
+			slot_cd_lbls[i].add_theme_color_override("font_color", Color(1.0, 1.0, 1.0) if cd_v < 2.0 else Color(1.0, 0.94, 0.48))
+			slot_cd_lbls[i].text = ("%d" % int(ceil(cd_v))) if cd_v >= 2.0 else ("%.1f" % cd_v)
+			slot_icons[i].modulate = Color(0.24, 0.26, 0.34, 0.88)
+			slot_names[i].modulate = Color(0.58, 0.62, 0.70, 0.92)
+		elif cd_v > 0.05 and c_idx == -1:
+			slot_cd_rects[i].size.y = cd_max_h * clampf(cd_v / max_v, 0.0, 1.0) * 0.55
+			slot_cd_lbls[i].text = ""
+			slot_icons[i].modulate = Color(0.85, 0.85, 0.90, 1.0)
 		else:
 			slot_cd_rects[i].size.y = 0.0
 			slot_cd_lbls[i].text = ""
+			slot_icons[i].modulate = Color(1.0 + 0.35 * fl_ratio, 1.0 + 0.32 * fl_ratio, 1.0 + 0.15 * fl_ratio, 1.0)
+			slot_names[i].modulate = Color.WHITE
 
 	_sync_buff_strip()
 	_sync_ro_loot_ui(get_process_delta_time())
@@ -6153,49 +6469,53 @@ func _sync_buff_strip() -> void:
 		for ch in buff_strip_box.get_children():
 			ch.queue_free()
 		buff_strip_box.visible = not buffs.is_empty()
+		var is_mob_tile: bool = mobile_rov != null and mobile_rov.active_mobile_mode
+		var t_sz: float = 48.0 if is_mob_tile else 54.0
+		var ic_sz: float = 34.0 if is_mob_tile else 38.0
+		var ic_pad: float = (t_sz - ic_sz) * 0.5
 		for b in buffs:
 			var bc: Color = b.get("col", Color(1.0, 0.84, 0.30)) as Color
 			var is_deb: bool = bool(b.get("debuff", false))
 			var tile := Panel.new()
-			tile.custom_minimum_size = Vector2(36, 36)
+			tile.custom_minimum_size = Vector2(t_sz, t_sz)
 			tile.size_flags_horizontal = Control.SIZE_SHRINK_END
 			tile.clip_contents = true
 			tile.mouse_filter = Control.MOUSE_FILTER_PASS
 			var sb := StyleBoxFlat.new()
-			sb.bg_color = Color(0.26, 0.05, 0.07, 0.94) if is_deb else Color(bc.r * 0.18, bc.g * 0.18, bc.b * 0.18, 0.92)
-			sb.border_color = Color(1.0, 0.24, 0.24) if is_deb else bc
-			sb.set_border_width_all(2)
-			sb.set_corner_radius_all(6)
+			sb.bg_color = Color(0.32, 0.04, 0.06, 0.95) if is_deb else Color(bc.r * 0.20, bc.g * 0.20, bc.b * 0.20, 0.94)
+			sb.border_color = Color(1.0, 0.20, 0.20) if is_deb else bc.lightened(0.15)
+			sb.set_border_width_all(3)
+			sb.set_corner_radius_all(8)
 			tile.add_theme_stylebox_override("panel", sb)
 
 			var ic := TextureRect.new()
 			ic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 			ic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 			ic.texture = SkillIcons.get_skill_icon(str(b.get("icon", "buff_overdrive")))
-			ic.position = Vector2(6, 3)
-			ic.size = Vector2(24, 24)
-			ic.modulate = bc.lerp(Color.WHITE, 0.48)
+			ic.position = Vector2(ic_pad, 3.0)
+			ic.size = Vector2(ic_sz, ic_sz)
+			ic.modulate = bc.lerp(Color.WHITE, 0.55)
 			ic.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			tile.add_child(ic)
 
 			var sec_lbl := Label.new()
-			sec_lbl.position = Vector2(0, 21)
-			sec_lbl.size = Vector2(36, 14)
+			sec_lbl.position = Vector2(0, t_sz - 22.0)
+			sec_lbl.size = Vector2(t_sz, 21.0)
 			sec_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 			sec_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			sec_lbl.add_theme_font_size_override("font_size", 10)
+			sec_lbl.add_theme_font_size_override("font_size", 15 if is_mob_tile else 17)
 			sec_lbl.add_theme_color_override("font_outline_color", Color.BLACK)
-			sec_lbl.add_theme_constant_override("outline_size", 3)
+			sec_lbl.add_theme_constant_override("outline_size", 5)
 			tile.add_child(sec_lbl)
 
 			var st_lbl := Label.new()
-			st_lbl.position = Vector2(18, 1)
-			st_lbl.size = Vector2(16, 13)
+			st_lbl.position = Vector2(t_sz - 22.0, 1.0)
+			st_lbl.size = Vector2(19.0, 19.0)
 			st_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 			st_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			st_lbl.add_theme_font_size_override("font_size", 10)
+			st_lbl.add_theme_font_size_override("font_size", 14 if is_mob_tile else 15)
 			st_lbl.add_theme_color_override("font_outline_color", Color.BLACK)
-			st_lbl.add_theme_constant_override("outline_size", 3)
+			st_lbl.add_theme_constant_override("outline_size", 4)
 			tile.add_child(st_lbl)
 
 			buff_strip_box.add_child(tile)

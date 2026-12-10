@@ -55,6 +55,8 @@ var gvg_state: Dictionary = {
 
 # Remote players keyed by peer_id (int) -> Dictionary with interpolated display state
 var remote_players: Dictionary = {}
+# Battlefield-wide floating combat numbers ({pos: Vector2, amt: int, heal: bool}) drained by iron_crypt_main.gd
+var remote_num_events: Array[Dictionary] = []
 # Authoritative monster HP/pos overrides from room host/leader
 var synced_monsters: Dictionary = {}
 
@@ -246,6 +248,9 @@ func apply_predicted_hit_on_remote(target_peer_id: int, raw_dmg: float, cc_type:
 	if rem > 0.0:
 		rp["hp"] = maxi(1, int(rp.get("hp", 100)) - int(round(rem)))
 	rp["pred_hp_hold_t"] = 0.22
+	rp["pred_floor_hp"] = int(rp.get("hp", 100))
+	rp["pred_floor_sh"] = float(rp.get("shield", 0.0))
+	rp["pred_floor_t"] = 0.48
 	rp["hurt_flash"] = 0.22
 	rp["hit_flash_t"] = 0.16
 	rp["just_hit_ev"] = true
@@ -258,7 +263,10 @@ func apply_predicted_hit_on_remote(target_peer_id: int, raw_dmg: float, cc_type:
 		rp["tgt_pos"] = dst_p
 		rp["srv_pos"] = dst_p
 		rp["vel"] = Vector2.ZERO
-		rp["stun_t"] = maxf(float(rp.get("stun_t", 0.0)), 0.75)
+		if cc_type == "slow":
+			rp["slow_t"] = maxf(float(rp.get("slow_t", 0.0)), maxf(0.55, cc_sec))
+		else:
+			rp["stun_t"] = maxf(float(rp.get("stun_t", 0.0)), 0.75)
 		rp["pull_imm_t"] = 2.5
 		rp["pred_pull_hold_t"] = 0.24
 	elif pull_imm <= 0.0 and cc_sec > 0.05:
@@ -278,15 +286,18 @@ func force_send_hero_state(sim) -> void:
 	peer.poll()
 
 
-func broadcast_skill_vfx(vfx_kind: String, from_p: Vector2, to_p: Vector2, rad: float, col: Color, is_mech: bool) -> void:
+func broadcast_skill_vfx(vfx_kind: String, from_p: Vector2, to_p: Vector2, rad: float, col: Color, is_mech: bool, skill_name: String = "") -> void:
 	if not is_connected_online:
 		return
-	_send_dict({
+	var pkt_v: Dictionary = {
 		"t": "vfx", "k": vfx_kind,
 		"fx": snappedf(from_p.x, 0.02), "fy": snappedf(from_p.y, 0.02),
 		"tx": snappedf(to_p.x, 0.02), "ty": snappedf(to_p.y, 0.02),
 		"r": snappedf(rad, 0.05), "c": col.to_html(false), "m": is_mech,
-	})
+	}
+	if not skill_name.is_empty():
+		pkt_v["sn"] = skill_name
+	_send_dict(pkt_v)
 
 
 func send_pvp_hit(target_peer_id: int, dmg: float, is_crit: bool, cc_type: String = "none", cc_sec: float = 0.0, pull_pos: Vector2 = Vector2(-999.0, -999.0)) -> void:
@@ -360,9 +371,20 @@ func step(dt: float, sim) -> void:
 	for pid in remote_players.keys():
 		var rp: Dictionary = remote_players[pid] as Dictionary
 		rp["pred_hp_hold_t"] = maxf(0.0, float(rp.get("pred_hp_hold_t", 0.0)) - dt)
+		rp["pred_floor_t"] = maxf(0.0, float(rp.get("pred_floor_t", 0.0)) - dt)
 		rp["pred_pull_hold_t"] = maxf(0.0, float(rp.get("pred_pull_hold_t", 0.0)) - dt)
 		rp["iframe_t"] = maxf(0.0, float(rp.get("iframe_t", 0.0)) - dt)
 		rp["pull_imm_t"] = maxf(0.0, float(rp.get("pull_imm_t", 0.0)) - dt)
+		rp["skill_bar_t"] = maxf(0.0, float(rp.get("skill_bar_t", 0.0)) - dt)
+		if int(rp.get("heal_acc", 0)) > 0:
+			var ht_n: float = float(rp.get("heal_acc_t", 0.0)) + dt
+			rp["heal_acc_t"] = ht_n
+			if ht_n >= 0.34:
+				var h_amt_f: int = int(rp.get("heal_acc", 0))
+				rp["heal_acc"] = 0
+				rp["heal_acc_t"] = 0.0
+				if h_amt_f >= 12 and bool(rp.get("alive", true)) and remote_num_events.size() < 32:
+					remote_num_events.append({"pos": rp.get("pos", Vector2(52.0, 52.0)) as Vector2, "amt": h_amt_f, "heal": true})
 
 		# Smoothly glide HP bar back if a predicted hit expired higher on server (zero jarring HP rubber-band!)
 		if float(rp.get("pred_hp_hold_t", 0.0)) <= 0.0 and rp.has("srv_hp"):
@@ -525,17 +547,22 @@ func _handle_packet(d: Dictionary, sim) -> void:
 			rp["is_moving"] = mv_now
 
 			var prev_srv_hp: int = int(rp.get("srv_hp", rp.get("hp", -1)))
-			var prev_sh_r: float = float(rp.get("shield", -1.0))
+			var prev_sh_r: float = float(rp.get("srv_sh", rp.get("shield", -1.0)))
+			var prev_al_r: bool = bool(rp.get("was_alive", false))
 			var new_hp_r: int = int(pd.get("hp", 100))
 			var new_sh_r: float = float(pd.get("sh", 0))
 			var new_al_r: bool = bool(pd.get("al", true))
+			rp["was_alive"] = new_al_r
 			rp["alive"] = new_al_r
 			rp["max_hp"] = maxi(1, int(pd.get("mhp", 100)))
 			rp["srv_hp"] = new_hp_r
+			rp["srv_sh"] = new_sh_r
 			if not new_al_r or is_new:
 				rp["hp"] = new_hp_r
 				rp["shield"] = new_sh_r
 				rp["pred_hp_hold_t"] = 0.0
+				rp["pred_floor_t"] = 0.0
+				rp["heal_acc"] = 0
 			elif float(rp.get("pred_hp_hold_t", 0.0)) > 0.0:
 				# Lock in predicted HP while packet is in flight; accept immediately once server catches up (<= predicted)!
 				if new_hp_r <= int(rp.get("hp", new_hp_r)):
@@ -548,11 +575,39 @@ func _handle_packet(d: Dictionary, sim) -> void:
 					rp["hp"] = new_hp_r
 				rp["shield"] = new_sh_r
 			rp["dev"] = str(pd.get("dev", "pc"))
-			# Universal Hit-Reaction detection on EVERY remote human & bot when taking damage from other sources!
-			if not is_new and new_al_r and prev_srv_hp >= 0 and (new_hp_r < prev_srv_hp - 1 or new_sh_r < prev_sh_r - 1.0) and float(rp.get("pred_hp_hold_t", 0.0)) <= 0.0:
-				rp["hurt_flash"] = 0.22
-				rp["hit_flash_t"] = 0.16
-				rp["just_hit_ev"] = true
+			# Universal Hit-Reaction + Battlefield-Wide Damage & Heal Numbers on EVERY remote human & bot!
+			if not is_new and prev_al_r and prev_srv_hp > 0:
+				var use_floor: bool = float(rp.get("pred_floor_t", 0.0)) > 0.0
+				var ref_hp_d: int = mini(prev_srv_hp, int(rp.get("pred_floor_hp", prev_srv_hp))) if use_floor else prev_srv_hp
+				var ref_sh_d: float = minf(prev_sh_r, float(rp.get("pred_floor_sh", prev_sh_r))) if use_floor else prev_sh_r
+				var hp_loss_r: int = maxi(0, ref_hp_d - (new_hp_r if new_al_r else 0))
+				var sh_loss_r: int = maxi(0, int(round(ref_sh_d - new_sh_r))) if ref_sh_d > 0.0 else 0
+				var tot_loss_r: int = hp_loss_r + sh_loss_r
+				if tot_loss_r >= 3 and tot_loss_r <= 4500:
+					if use_floor:
+						rp["pred_floor_hp"] = mini(int(rp.get("pred_floor_hp", new_hp_r)), new_hp_r)
+						rp["pred_floor_sh"] = minf(float(rp.get("pred_floor_sh", new_sh_r)), new_sh_r)
+					rp["hurt_flash"] = 0.22
+					rp["hit_flash_t"] = 0.16
+					rp["just_hit_ev"] = true
+					if remote_num_events.size() < 32:
+						remote_num_events.append({"pos": p_vec, "amt": tot_loss_r, "heal": false})
+				elif new_al_r and new_hp_r > prev_srv_hp:
+					var h_gain_r: int = new_hp_r - prev_srv_hp
+					if h_gain_r >= 45:
+						if remote_num_events.size() < 32:
+							remote_num_events.append({"pos": p_vec, "amt": h_gain_r + int(rp.get("heal_acc", 0)), "heal": true})
+						rp["heal_acc"] = 0
+						rp["heal_acc_t"] = 0.0
+					else:
+						var acc_h: int = int(rp.get("heal_acc", 0)) + h_gain_r
+						if acc_h >= 36:
+							if remote_num_events.size() < 32:
+								remote_num_events.append({"pos": p_vec, "amt": acc_h, "heal": true})
+							rp["heal_acc"] = 0
+							rp["heal_acc_t"] = 0.0
+						else:
+							rp["heal_acc"] = acc_h
 			rp["weapon_id"] = str(pd.get("w", "cutlass"))
 			rp["head_id"] = str(pd.get("hd", "ghost_hood"))
 			rp["chest_id"] = str(pd.get("ch", "pirate_coat"))

@@ -198,7 +198,7 @@ func play_sfx_spatial(sfx_id: String, dist_m: float, max_dist_m: float = 18.0, b
 
 
 func prewarm_core_web_sfx() -> void:
-	## Queues core SFX for smooth staggered loading (2 files/frame in _process -> ZERO boot freeze on iPhone 8 & old PCs!)
+	## Queues core + ALL Mech [R] SFX for smooth staggered loading (ZERO boot or Mech transform freeze!)
 	if _is_headless:
 		return
 	_prewarm_queue = [
@@ -207,7 +207,25 @@ func prewarm_core_web_sfx() -> void:
 		"metal-small1", "chainmail1", "explosion",
 		"spell", "magic1", "shade2", "cure1", "bottle",
 		"hit", "crit", "ui_click", "dodge", "heal", "equip", "level_up", "fanfare_win", "gunshot", "slash",
+		"mech_computer", "mech_door_open", "mech_door_close", "mech_transform", "mech_boom",
+		"mech_laser_retro", "mech_laser_heavy", "mech_quake_boom", "mech_thruster_a", "mech_forcefield",
 	]
+
+
+func drain_prewarm_step(max_items: int = 3) -> bool:
+	if _is_headless or _prewarm_queue.is_empty():
+		_prewarm_queue.clear()
+		return true
+	var n: int = mini(max_items, _prewarm_queue.size())
+	for _i in range(n):
+		var s_nm: String = str(_prewarm_queue.pop_front())
+		if not s_nm.is_empty():
+			_load_sfx_stream(s_nm)
+	return _prewarm_queue.is_empty()
+
+
+func get_prewarm_remaining() -> int:
+	return _prewarm_queue.size()
 
 
 func _load_sfx_stream(sfx_name: String) -> AudioStream:

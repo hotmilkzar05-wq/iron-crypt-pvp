@@ -139,6 +139,10 @@ func _init_buttons() -> void:
 		b["cd_max"] = 1.0
 		b["hold_v"] = 0.0
 		b["glow_ready"] = false
+		b["prev_cd"] = 0.0
+		b["prev_glow"] = false
+		b["ready_flash_t"] = 0.0
+		b["mech_ratio"] = 0.0
 
 
 func set_user_scales(btn_s: float, joy_s: float) -> void:
@@ -251,13 +255,24 @@ func sync_from_hotbar(icon_ids: Array, sim) -> void:
 			b["cd_max"] = maxf(0.1, float(sim.hero.get("atk_cd_last", 0.85)))
 			b["hold_v"] = 0.0
 		elif sl == 99:
+			var now_glow: bool = (mg >= 100.0) and not in_m
+			if not bool(b.get("prev_glow", false)) and now_glow:
+				b["ready_flash_t"] = 0.55
+				_dirty_redraw = true
+			b["prev_glow"] = now_glow
 			b["cd_v"] = 0.0 if (mg >= 100.0 or in_m) else (100.0 - mg)
 			b["cd_max"] = 100.0
 			b["hold_v"] = 1.0 if in_m else 0.0
-			b["glow_ready"] = (mg >= 100.0) and not in_m
-			b["lbl"] = "หุ่น!" if in_m else ("หุ่น %d%%" % int(round(mg)))
+			b["glow_ready"] = now_glow
+			b["mech_ratio"] = clampf(mg / 100.0, 0.0, 1.0)
+			b["lbl"] = "หุ่น!" if in_m else ("READY!" if now_glow else "หุ่น R")
 		elif sl >= 0 and sl < cds.size():
-			b["cd_v"] = float(cds[sl])
+			var new_cd_s: float = float(cds[sl])
+			if float(b.get("prev_cd", 0.0)) > 0.05 and new_cd_s <= 0.05:
+				b["ready_flash_t"] = 0.45
+				_dirty_redraw = true
+			b["prev_cd"] = new_cd_s
+			b["cd_v"] = new_cd_s
 			b["cd_max"] = maxf(0.1, float(mcds[sl])) if sl < mcds.size() else 1.0
 			b["hold_v"] = float(holds[sl]) if sl < holds.size() else 0.0
 		sig += "%d:%d|" % [int(round(float(b["cd_v"]) * 10.0)), 1 if float(b["hold_v"]) > 0.02 else 0]
@@ -277,10 +292,18 @@ func _process(dt: float) -> void:
 	if _joy_touch_id < 0:
 		_joy_origin = _joy_default_origin
 		_joy_knob = _joy_default_origin
-	# Smart Dirty-Redraw: 60 Hz ONLY while thumb is actively dragging/aiming; lightweight 10 Hz when idle!
+	var has_anim_fx: bool = false
+	for b_fx in _buttons:
+		var rf_cur: float = float(b_fx.get("ready_flash_t", 0.0))
+		if rf_cur > 0.0:
+			b_fx["ready_flash_t"] = maxf(0.0, rf_cur - dt)
+			has_anim_fx = true
+		elif bool(b_fx.get("glow_ready", false)):
+			has_anim_fx = true
+	# Smart Dirty-Redraw: smooth animation while thumb/flash/mech-ready is active; lightweight 10 Hz when idle!
 	_redraw_acc += dt
 	var active_touch: bool = (_joy_touch_id >= 0) or (_atk_touch_id >= 0) or (_skill_touch_id >= 0)
-	if _dirty_redraw or active_touch or _redraw_acc >= 0.10:
+	if _dirty_redraw or active_touch or (has_anim_fx and _redraw_acc >= 0.032) or _redraw_acc >= 0.10:
 		_redraw_acc = 0.0
 		_dirty_redraw = false
 		queue_redraw()
@@ -454,52 +477,77 @@ func _draw() -> void:
 	draw_circle(_joy_knob, 30.0 * s, Color(0.96, 0.82, 0.42, 0.34 * joy_a))
 	draw_circle(_joy_knob, 23.0 * s, Color(0.98, 0.93, 0.76, 0.88 * joy_a))
 
-	# 2. Right-Side Auto-Scaled RoV Curved Thumb Arc Buttons
-	var fs_lbl: int = maxi(10, int(round(13.0 * s)))
-	var fs_cd: int = maxi(13, int(round(18.0 * s)))
+	# 2. Right-Side Auto-Scaled RoV Curved Thumb Arc Buttons (Clear Dark CD Veil + Big Countdown + Bright Ready Flash!)
+	var fs_lbl: int = maxi(12, int(round(15.0 * s)))
+	var fs_cd: int = maxi(19, int(round(25.0 * s)))
 	for b in _buttons:
 		var c: Vector2 = _btn_center(b)
 		var r: float = _btn_rad(b)
 		var col: Color = b["col"] as Color
+		var sl_i: int = int(b["slot"])
+		var is_mech_b: bool = (sl_i == 99)
 		var cd_v: float = float(b.get("cd_v", 0.0))
 		var cd_m: float = maxf(0.1, float(b.get("cd_max", 1.0)))
 		var hold_v: float = float(b.get("hold_v", 0.0))
-		var is_pressed_b: bool = (str(b["id"]) == "atk" and attack_held) or (int(b["slot"]) == _skill_touch_slot and _skill_touch_id >= 0)
+		var rf_t: float = float(b.get("ready_flash_t", 0.0))
+		var is_pressed_b: bool = (str(b["id"]) == "atk" and attack_held) or (sl_i == _skill_touch_slot and _skill_touch_id >= 0)
 		var glow_r: bool = bool(b.get("glow_ready", false))
+		var on_cd_now: bool = (not is_mech_b and sl_i != -1 and cd_v > 0.05 and hold_v <= 0.02)
+		var mech_wait_now: bool = (is_mech_b and not glow_r and hold_v <= 0.02)
 
+		var p_g: float = 0.5 + 0.5 * sin(_time_acc * 11.5)
 		if glow_r:
-			var p_g: float = 0.72 + 0.28 * sin(_time_acc * 9.0)
-			draw_circle(c, r + 7.0 * s, Color(1.0, 0.82, 0.24, 0.42 * p_g))
+			draw_circle(c, r + (5.0 + 7.5 * p_g) * s, Color(1.0, 0.86, 0.18, 0.34 + 0.42 * p_g))
 		elif is_pressed_b:
-			draw_circle(c, r + 6.0 * s, Color(col.r, col.g, col.b, 0.46))
+			draw_circle(c, r + 6.0 * s, Color(col.r, col.g, col.b, 0.48))
 
-		draw_circle(c, r, Color(0.06, 0.08, 0.15, 0.88))
+		draw_circle(c, r, Color(0.05, 0.07, 0.13, 0.92))
 		var tex: Texture2D = b.get("icon_tex") as Texture2D
 		if tex != null:
-			var ic_s: float = r * 1.24
-			draw_texture_rect(tex, Rect2(c - Vector2(ic_s * 0.5, ic_s * 0.5), Vector2(ic_s, ic_s)), false, Color(1, 1, 1, 0.95))
+			var ic_mult: float = (1.28 + 0.12 * p_g) if glow_r else (1.24 + (0.14 * (rf_t / 0.45) if rf_t > 0.0 else 0.0))
+			var ic_s: float = r * ic_mult
+			var ic_mod: Color = Color(0.26, 0.28, 0.35, 0.88) if (on_cd_now or mech_wait_now) else (Color(1.0, 1.0, 1.0).lerp(Color(1.0, 0.94, 0.45), p_g) if glow_r else Color(1, 1, 1, 0.98))
+			draw_texture_rect(tex, Rect2(c - Vector2(ic_s * 0.5, ic_s * 0.5), Vector2(ic_s, ic_s)), false, ic_mod)
 
-		if hold_v > 0.02 and int(b["slot"]) != 99:
-			draw_arc(c, r + 2.5 * s, 0.0, TAU, 32, Color(0.45, 1.0, 0.95, 0.96), 3.4 * s, true)
-			var z_sz: Vector2 = font.get_string_size("พร้อม", HORIZONTAL_ALIGNMENT_LEFT, -1, fs_lbl)
-			draw_string_outline(font, c + Vector2(-z_sz.x * 0.5, z_sz.y * 0.30), "พร้อม", HORIZONTAL_ALIGNMENT_LEFT, -1, fs_lbl, 3, Color.BLACK)
-			draw_string(font, c + Vector2(-z_sz.x * 0.5, z_sz.y * 0.30), "พร้อม", HORIZONTAL_ALIGNMENT_LEFT, -1, fs_lbl, Color(0.55, 1.0, 0.96))
-		elif cd_v > 0.05 and int(b["slot"]) != 99:
-			draw_circle(c, r - 2.0, Color(0.02, 0.03, 0.06, 0.68))
+		if is_mech_b:
+			if glow_r:
+				draw_circle(c, r, Color(1.0, 0.92, 0.32, 0.14 + 0.26 * p_g))
+				draw_arc(c, r + 3.0 * s, 0.0, TAU, 32, Color(1.0, 0.96, 0.52, 0.65 + 0.35 * p_g), 4.0 * s, true)
+			elif hold_v <= 0.02:
+				draw_circle(c, r - 2.0, Color(0.02, 0.03, 0.06, 0.74))
+				var mr_g: float = float(b.get("mech_ratio", 0.0))
+				if mr_g > 0.01:
+					draw_arc(c, r - 2.5, -PI * 0.5, -PI * 0.5 + TAU * mr_g, 28, Color(0.28, 0.86, 1.0, 0.95), 3.8 * s, true)
+				var pct_txt: String = "%d%%" % int(round(mr_g * 100.0))
+				var psz: Vector2 = font.get_string_size(pct_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_lbl + 2)
+				draw_string_outline(font, c + Vector2(-psz.x * 0.5, psz.y * 0.32), pct_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_lbl + 2, 4, Color.BLACK)
+				draw_string(font, c + Vector2(-psz.x * 0.5, psz.y * 0.32), pct_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_lbl + 2, Color(0.76, 0.95, 1.0))
+		elif hold_v > 0.02:
+			draw_arc(c, r + 2.5 * s, 0.0, TAU, 32, Color(0.45, 1.0, 0.95, 0.96), 3.6 * s, true)
+		elif cd_v > 0.05 and sl_i != -1:
+			draw_circle(c, r - 1.5, Color(0.01, 0.02, 0.05, 0.82))
 			var ratio_c: float = clampf(cd_v / cd_m, 0.0, 1.0)
-			draw_arc(c, r - 2.0, -PI * 0.5, -PI * 0.5 + TAU * ratio_c, 28, Color(1.0, 0.88, 0.36, 0.94), 3.4 * s, true)
-			var cd_txt: String = "%.1f" % cd_v
+			draw_arc(c, r - 2.0, -PI * 0.5, -PI * 0.5 + TAU * ratio_c, 28, Color(1.0, 0.88, 0.32, 0.96), 4.0 * s, true)
+			var cd_txt: String = ("%d" % int(ceil(cd_v))) if cd_v >= 2.0 else ("%.1f" % cd_v)
 			var tsz: Vector2 = font.get_string_size(cd_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_cd)
-			draw_string_outline(font, c + Vector2(-tsz.x * 0.5, tsz.y * 0.30), cd_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_cd, 3, Color.BLACK)
-			draw_string(font, c + Vector2(-tsz.x * 0.5, tsz.y * 0.30), cd_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_cd, Color(1.0, 0.94, 0.50))
+			draw_string_outline(font, c + Vector2(-tsz.x * 0.5, tsz.y * 0.32), cd_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_cd, 5, Color(0.01, 0.01, 0.03, 0.99))
+			draw_string(font, c + Vector2(-tsz.x * 0.5, tsz.y * 0.32), cd_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_cd, Color(1.0, 1.0, 1.0) if cd_v < 2.0 else Color(1.0, 0.94, 0.48))
 
-		draw_arc(c, r, 0.0, TAU, 32, col.lightened(0.28 if (is_pressed_b or glow_r) else 0.0), 3.0 * s, true)
+		# Bright White-Gold "Ready Flash" Burst the moment cooldown completes!
+		if rf_t > 0.005:
+			var rf_u: float = clampf(rf_t / 0.45, 0.0, 1.0)
+			draw_circle(c, r, Color(1.0, 0.97, 0.64, rf_u * 0.78))
+			draw_arc(c, r + (1.0 - rf_u) * 18.0 * s, 0.0, TAU, 32, Color(1.0, 0.95, 0.48, rf_u * 0.98), (2.8 + 3.4 * rf_u) * s, true)
+
+		var rim_c: Color = Color(0.28, 0.32, 0.42, 0.85) if (on_cd_now or mech_wait_now) else (Color(1.0, 0.96, 0.48) if glow_r else col.lightened(0.28 if is_pressed_b else 0.05))
+		draw_arc(c, r, 0.0, TAU, 32, rim_c, 3.2 * s, true)
 
 		var lbl: String = str(b.get("lbl", ""))
 		if not lbl.is_empty():
+			var l_col: Color = Color(1.0, 0.92, 0.32).lerp(Color.WHITE, p_g) if glow_r else (Color(0.58, 0.62, 0.70) if on_cd_now else Color(0.98, 0.96, 0.90))
 			var lsz: Vector2 = font.get_string_size(lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_lbl)
-			draw_string_outline(font, c + Vector2(-lsz.x * 0.5, r + 14.0 * s), lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_lbl, 3, Color.BLACK)
-			draw_string(font, c + Vector2(-lsz.x * 0.5, r + 14.0 * s), lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_lbl, Color(0.98, 0.96, 0.90))
+			draw_string_outline(font, c + Vector2(-lsz.x * 0.5, r + 15.0 * s), lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_lbl, 4, Color.BLACK)
+			draw_string(font, c + Vector2(-lsz.x * 0.5, r + 15.0 * s), lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_lbl, l_col)
 
 	# 3. Active RoV Skill Drag-Aim Reticle + Red [X ยกเลิก] Cancel Button!
 	if _skill_touch_id >= 0 and _skill_touch_slot in [0, 1, 5]:

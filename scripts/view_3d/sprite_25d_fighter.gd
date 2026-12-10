@@ -30,7 +30,14 @@ const SHEET_SCALE_NORM: Dictionary = {
 	"mech_clanker": 0.98,
 }
 
+const ALL_SHEET_KEYS: Array[String] = [
+	"hero_cutlass", "hero_brass_hammer", "hero_harpoon", "hero_steam_rifle", "hero_tide_staff",
+	"mech_blade_bot", "mech_clanker", "mech_shotgun_bot", "mech_plasma_trooper", "mech_arcane_orb",
+]
+
+static var max_sheet_px: int = 1152 # Auto-tuned per device: 576 (iPhone 8 2GB), 768 (iPhone 12/Mobile), 1152 (PC)!
 static var _tex_cache: Dictionary = {}
+static var _prewarm_idx: int = 0
 static var _sprite_shader: Shader = null
 static var _shared_quad_mesh: QuadMesh = null
 static var _shared_shadow_mesh: CylinderMesh = null
@@ -124,18 +131,28 @@ void fragment() {
 		_shared_glint_mat.albedo_color = Color(1.0, 0.92, 0.32, 0.92)
 
 
+static func configure_sheet_budget(target_px: int) -> void:
+	var clamped_px: int = clampi(target_px, 512, 1152)
+	if clamped_px != max_sheet_px:
+		max_sheet_px = clamped_px
+		_tex_cache.clear()
+		_prewarm_idx = 0
+
+
 static func get_sheet_texture(key: String) -> Texture2D:
 	if _tex_cache.has(key):
 		return _tex_cache[key] as Texture2D
 	var res_p: String = SPRITE_DIR + key + ".png"
 	var tex: Texture2D = null
-	# Load directly as crisp non-mipmapped RGBA8 texture (works inside Web .pck AND Desktop,
-	# eliminates oblique mipmap blur AND saves -33% GPU VRAM on iPhone 8 2GB RAM!)
+	# Load directly as crisp non-mipmapped RGBA8 texture, auto-resizing on iPhone 8 (576) / iPhone 12 (768)
+	# so all 10 Hero+Mech sheets stay 100% resident in RAM at just 13-23 MB total (ZERO Safari Jetsam reloads, ZERO transform freeze!)
 	if FileAccess.file_exists(res_p):
 		var buf: PackedByteArray = FileAccess.get_file_as_bytes(res_p)
 		if not buf.is_empty():
 			var img := Image.new()
 			if img.load_png_from_buffer(buf) == OK:
+				if max_sheet_px < img.get_width():
+					img.resize(max_sheet_px, max_sheet_px, Image.INTERPOLATE_BILINEAR)
 				tex = ImageTexture.create_from_image(img)
 	if tex == null and ResourceLoader.exists(res_p):
 		tex = load(res_p) as Texture2D
@@ -144,15 +161,36 @@ static func get_sheet_texture(key: String) -> Texture2D:
 		if FileAccess.file_exists(abs_p):
 			var img2 := Image.new()
 			if img2.load(abs_p) == OK:
+				if max_sheet_px < img2.get_width():
+					img2.resize(max_sheet_px, max_sheet_px, Image.INTERPOLATE_BILINEAR)
 				tex = ImageTexture.create_from_image(img2)
 	if tex != null:
 		_tex_cache[key] = tex
 	return tex
 
 
+static func prewarm_step_one() -> Dictionary:
+	## Loads at most 1 sprite sheet per call so Lobby & Loading Bar stay silky-smooth (0ms freeze)!
+	_ensure_shared()
+	while _prewarm_idx < ALL_SHEET_KEYS.size():
+		var k: String = ALL_SHEET_KEYS[_prewarm_idx]
+		_prewarm_idx += 1
+		if not _tex_cache.has(k):
+			get_sheet_texture(k)
+			break
+	return {
+		"done": _prewarm_idx >= ALL_SHEET_KEYS.size(),
+		"loaded": mini(_prewarm_idx, ALL_SHEET_KEYS.size()),
+		"total": ALL_SHEET_KEYS.size(),
+	}
+
+
+static func get_prewarm_ratio() -> float:
+	return clampf(float(_tex_cache.size()) / float(ALL_SHEET_KEYS.size()), 0.0, 1.0)
+
+
 static func prewarm_all_sheets() -> void:
 	_ensure_shared()
-	# Lazy on-demand sheet loading keeps Frame-1 boot instant and saves ~35 MB RAM on iPhone 8!
 	get_sheet_texture("hero_cutlass")
 
 

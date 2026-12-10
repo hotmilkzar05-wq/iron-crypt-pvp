@@ -37,6 +37,7 @@ static var _mesh_unit_sphere: SphereMesh = null
 static var _arc_ribbon_cache: Dictionary = {}
 static var _prim_mesh_cache: Dictionary = {}
 static var force_lite_vfx: bool = false
+static var mobile_cool_vfx: bool = false
 
 
 static func _cached_sphere(r: float, h: float, segs: int = 12, rings: int = 6) -> SphereMesh:
@@ -658,10 +659,10 @@ static func _dim_remote_vfx_entry(entry: Dictionary, mult: float = 0.40) -> void
 				sm.set_shader_parameter("intensity", base_i * mult)
 				sm.render_priority = mini(sm.render_priority, -1)
 			elif mat is StandardMaterial3D:
-				var st_m: StandardMaterial3D = (mat as StandardMaterial3D).duplicate() as StandardMaterial3D
+				# Mutate instance-owned StandardMaterial3D in place (ZERO .duplicate() Metal/WebGL2 driver memory churn on iPhone 12!)
+				var st_m: StandardMaterial3D = mat as StandardMaterial3D
 				st_m.albedo_color.a *= mult
 				st_m.render_priority = mini(st_m.render_priority, -1)
-				mi.material_override = st_m
 
 
 func sync_from_sim(sim, remote_units: Array = []) -> void:
@@ -678,7 +679,7 @@ func sync_from_sim(sim, remote_units: Array = []) -> void:
 			continue
 		seen[vid] = true
 		if not _active.has(vid):
-			var vfx_cap: int = 20 if is_lite_vfx() else MAX_ACTIVE_VFX
+			var vfx_cap: int = 10 if mobile_cool_vfx else (20 if is_lite_vfx() else MAX_ACTIVE_VFX)
 			if _active.size() >= vfx_cap:
 				continue
 			var entry: Dictionary = _spawn_skill_vfx_3d(sv)

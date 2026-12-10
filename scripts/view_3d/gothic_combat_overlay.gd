@@ -174,29 +174,67 @@ static func _draw_player_foot_hud(ci: CanvasItem, cam: Camera3D, font: Font, u: 
 			gc = Color(1.0, 0.84 * gp + 0.16, 0.22)
 		if mg > 0.01:
 			ci.draw_rect(Rect2(bx, my, bw * mg, 3.5), gc)
+		# Flashing "READY!" directly under our local character when Mech [R] reaches 100%!
+		if is_local and mg >= 0.999:
+			var rdy_wave: float = 0.5 + 0.5 * sin(t_now * 11.5)
+			var rdy_fs: int = 20 + int(round(rdy_wave * 2.0))
+			var rdy_txt: String = "READY!"
+			var rdy_w: float = font.get_string_size(rdy_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, rdy_fs).x
+			var rdy_y: float = my + 23.0
+			var rdy_col: Color = Color(1.0, 0.82, 0.16).lerp(Color(1.0, 1.0, 0.95), rdy_wave)
+			rdy_col.a = 0.78 + 0.22 * rdy_wave
+			ci.draw_rect(Rect2(foot_sp.x - rdy_w * 0.5 - 7.0, rdy_y - float(rdy_fs) + 1.0, rdy_w + 14.0, float(rdy_fs) + 5.0), Color(0.16, 0.10, 0.02, 0.72 * rdy_col.a))
+			ci.draw_string_outline(font, Vector2(foot_sp.x - rdy_w * 0.5, rdy_y), rdy_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, rdy_fs, 6, Color(0.02, 0.02, 0.05, 0.98))
+			ci.draw_string(font, Vector2(foot_sp.x - rdy_w * 0.5, rdy_y), rdy_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, rdy_fs, rdy_col)
 
-	# 3. BIG Crisp Overhead Nameplate (15px!) + Real Glowing 5-Pointed Vector Gold Star ONLY on Real Human Players!
+	# 3. BIG Crisp Overhead Nameplate (16px!) + Real Glowing 5-Pointed Vector Gold Star ONLY on Real Human Players!
 	var is_human: bool = is_local or (not bool(u.get("is_bot", true)))
 	var nm: String = str(u.get("name_th", "อัศวินของคุณ" if is_local else "พันธมิตร"))
-	var name_fs: int = 15 if gvg_overhead else 13
+	var name_fs: int = 16 if gvg_overhead else 14
 	var nw: float = font.get_string_size(nm, HORIZONTAL_ALIGNMENT_LEFT, -1, name_fs).x
-	var ny: float = (head_sp.y - 6.0) if gvg_overhead else (my + 16.0)
+	var ny: float = (head_sp.y - 6.0) if gvg_overhead else (my + (38.0 if (is_local and not in_mech and float(u.get("mech_gauge", 0.0)) >= 99.9) else 17.0))
 	var show_red_nm: bool = (gvg_team_col == "red") if (gvg_overhead and is_spectator_view) else is_enemy
-	var nc: Color = Color(1.0, 0.95, 0.46) if is_human else (Color(1.0, 0.56, 0.54) if show_red_nm else Color(0.76, 0.93, 1.0))
+	var nc: Color = Color(1.0, 0.95, 0.46) if is_human else (Color(1.0, 0.58, 0.56) if show_red_nm else Color(0.78, 0.94, 1.0))
 	var star_pad: float = 18.0 if (gvg_overhead and is_human) else 0.0
-	var pill_w: float = nw + star_pad + 14.0
-	var pill_h: float = float(name_fs) + 6.0
+	var pill_w: float = nw + star_pad + 16.0
+	var pill_h: float = float(name_fs) + 7.0
 	var pill_x: float = (head_sp.x if gvg_overhead else foot_sp.x) - pill_w * 0.5
-	ci.draw_rect(Rect2(pill_x, ny - float(name_fs) - 1.0, pill_w, pill_h), Color(0.03, 0.04, 0.08, 0.84))
+	ci.draw_rect(Rect2(pill_x, ny - float(name_fs) - 1.0, pill_w, pill_h), Color(0.03, 0.04, 0.08, 0.86))
 	if gvg_overhead and is_human:
 		var sc_st := Vector2(pill_x + 11.0, ny - float(name_fs) * 0.36)
 		var pts := PackedVector2Array()
 		for si in range(10):
 			var sa: float = -PI * 0.5 + float(si) * (PI / 5.0)
-			var sr: float = 6.2 if (si % 2 == 0) else 2.8
+			var sr: float = 6.5 if (si % 2 == 0) else 3.0
 			pts.append(sc_st + Vector2(cos(sa) * sr, sin(sa) * sr))
 		ci.draw_colored_polygon(pts, Color(1.0, 0.90, 0.24, 1.0))
-	ci.draw_string(font, Vector2(pill_x + 7.0 + star_pad, ny), nm, HORIZONTAL_ALIGNMENT_LEFT, -1, name_fs, nc)
+	ci.draw_string_outline(font, Vector2(pill_x + 8.0 + star_pad, ny), nm, HORIZONTAL_ALIGNMENT_LEFT, -1, name_fs, 4, Color(0.01, 0.02, 0.05, 0.96))
+	ci.draw_string(font, Vector2(pill_x + 8.0 + star_pad, ny), nm, HORIZONTAL_ALIGNMENT_LEFT, -1, name_fs, nc)
+
+	# 3B. Overhead Skill Bar on ALL Other Players & Bots whenever they cast a skill!
+	if not is_local:
+		var sb_t: float = float(u.get("skill_bar_t", 0.0))
+		var sb_txt: String = str(u.get("skill_bar_txt", ""))
+		if sb_t > 0.02 and not sb_txt.is_empty():
+			var sb_max: float = maxf(0.1, float(u.get("skill_bar_max", 1.15)))
+			var sb_prog: float = clampf(1.0 - (sb_t / sb_max), 0.0, 1.0)
+			var sb_a: float = clampf(sb_t / 0.22, 0.0, 1.0)
+			var fill_r: float = clampf(sb_prog / 0.38, 0.22, 1.0)
+			var sk_fs: int = 15
+			var sk_tw: float = font.get_string_size(sb_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, sk_fs).x
+			var sb_w: float = maxf(92.0, sk_tw + 20.0)
+			var sb_h: float = 23.0
+			var sb_cx: float = head_sp.x
+			var sb_top: float = (ny - float(name_fs) - sb_h - 5.0) if gvg_overhead else (head_sp.y - sb_h - 6.0)
+			var sb_x: float = sb_cx - sb_w * 0.5
+			var fill_c: Color = Color(0.92, 0.22, 0.20, 0.88 * sb_a) if show_red_nm else Color(0.18, 0.64, 0.98, 0.86 * sb_a)
+			var bd_c: Color = Color(1.0, 0.64, 0.36, 0.98 * sb_a) if show_red_nm else Color(0.58, 0.94, 1.0, 0.98 * sb_a)
+			ci.draw_rect(Rect2(sb_x, sb_top, sb_w, sb_h), Color(0.03, 0.04, 0.09, 0.94 * sb_a))
+			ci.draw_rect(Rect2(sb_x + 2.0, sb_top + 2.0, (sb_w - 4.0) * fill_r, sb_h - 4.0), fill_c)
+			ci.draw_rect(Rect2(sb_x, sb_top, sb_w, sb_h), bd_c, false, 2.0)
+			var sk_tx_p := Vector2(sb_cx - sk_tw * 0.5, sb_top + sb_h - 6.0)
+			ci.draw_string_outline(font, sk_tx_p, sb_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, sk_fs, 4, Color(0.01, 0.02, 0.05, 0.98 * sb_a))
+			ci.draw_string(font, sk_tx_p, sb_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, sk_fs, Color(1.0, 0.98, 0.86, sb_a))
 	# 4. Zero redundant floating status text boxes in PvP/GvG (full-body status tint + 3D posture already show Slow/Stun/Vanish cleanly!)
 	if not is_local and not gvg_overhead:
 		_draw_unit_status_pill(ci, font, foot_sp.x, by - 18.0, u, t_now, false)
@@ -719,10 +757,11 @@ static func draw_all(ci: CanvasItem, g: Node3D) -> void:
 		ci.draw_string_outline(font, Vector2(cx_b - tw_s * 0.5, by + 39), sub_s, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, 3, Color.BLACK)
 		ci.draw_string(font, Vector2(cx_b - tw_s * 0.5, by + 39), sub_s, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1.0, 0.96, 0.68) if dist_h <= 3.3 else Color(0.84, 0.88, 0.96))
 
-	# 8. Mobile-Ready Plump & Rounded Damage Numbers (Balanced Crit 32px vs Pumping Yellow Total 24->30->36px!)
+	# 8. BIG High-Contrast Battlefield Damage & Heal Numbers (PvP/GvG Mode = 100% VIVID RED Damage + Emerald Green Heals!)
+	var is_pvp_red_mode: bool = ("_web_pvp_mode" in g and bool(g._web_pvp_mode)) or gvg_on_ov
 	var dmg_font: Font = _get_plump_dmg_font(font)
 	var dn_total: int = sim.damage_numbers.size()
-	var dn_start: int = maxi(0, dn_total - 16)
+	var dn_start: int = maxi(0, dn_total - 30)
 	for di in range(dn_start, dn_total):
 		var dn: Dictionary = sim.damage_numbers[di]
 		var life_f: float = float(dn.get("life", 0.5))
@@ -741,50 +780,46 @@ static func draw_all(ci: CanvasItem, g: Node3D) -> void:
 		var is_total_n: bool = (kind_s == "total")
 		var is_heal_n: bool = (kind_s == "heal")
 		var is_gold_n: bool = (kind_s == "gold")
-		var is_taken_n: bool = (kind_s == "taken")
+		var is_taken_n: bool = (kind_s == "taken" or kind_s == "enemy_hit")
 		var is_miss_n: bool = (kind_s == "miss")
-		var is_ally_n: bool = (kind_s == "ally") or bool(dn.get("small", false))
+		var is_ally_n: bool = (kind_s == "ally" or kind_s == "pvp_remote") or bool(dn.get("small", false))
 		var stack_i: int = maxi(1, int(dn.get("stack_idx", 1)))
 
-		# Pumping Yellow Total:
-		# - White sub-hits (`multi_sub`) pop cleanly below & fade super fast (0.38s) so they NEVER steal focus!
-		# - Single Bright Yellow Total (`total`) hovers above & PUMPS BIGGER on every hit (24 -> 30 -> 36px)!
 		var arc_side: float = float(dn.get("arc_side", 1.0 if (di % 2 == 0) else -1.0))
-		var arc_spread: float = float(dn.get("arc_spread", 36.0))
-		var arc_h: float = float(dn.get("arc_height", 62.0 if is_total_n else (28.0 if is_sub_n else (78.0 if is_brk_n else (58.0 if is_crit_n else (38.0 if (is_heal_n or is_gold_n or is_miss_n) else 42.0))))))
+		var arc_spread: float = float(dn.get("arc_spread", 38.0))
+		var arc_h: float = float(dn.get("arc_height", 66.0 if is_total_n else (30.0 if is_sub_n else (80.0 if is_brk_n else (62.0 if is_crit_n else (42.0 if (is_heal_n or is_gold_n or is_miss_n) else 46.0))))))
 		var off_x: float = 0.0
 		var off_y: float = 0.0
 		if is_sub_n:
-			off_x = arc_side * (14.0 + arc_spread * prog)
-			off_y = -12.0 - 24.0 * prog
+			off_x = arc_side * (16.0 + arc_spread * prog)
+			off_y = -14.0 - 26.0 * prog
 		elif is_total_n:
 			var rise_t: float = 1.0 - pow(1.0 - prog, 2.2)
-			var step_lift: float = float(mini(stack_i - 1, 3)) * 9.0
+			var step_lift: float = float(mini(stack_i - 1, 3)) * 10.0
 			off_x = 0.0
-			off_y = -(58.0 + step_lift) - 24.0 * rise_t
+			off_y = -(62.0 + step_lift) - 26.0 * rise_t
 		else:
-			off_x = (arc_spread * prog * 0.45) if (is_heal_n or is_gold_n) else (arc_side * (16.0 + arc_spread * prog))
+			off_x = (arc_spread * prog * 0.45) if (is_heal_n or is_gold_n) else (arc_side * (18.0 + arc_spread * prog))
 			off_y = -arc_h * (1.0 - pow(1.0 - prog, 2.2)) if (is_heal_n or is_gold_n or is_miss_n) else (-arc_h * sin(prog * PI * 0.86) + 18.0 * prog * prog)
 		var sp: Vector2 = base_sp + Vector2(off_x, off_y)
 
-		# Mobile-Readable Crit-Balanced Sizing:
-		# Sub=23px, Heal/Gold/Taken/Miss=24px, Normal=26px, Crit=32px (+6 pop), Yellow Total=24->30->36px (+6 pop -> 42px)!
+		# Enlarged Big-Text Damage & Heal Sizing (~35% larger across PC & Mobile!):
 		var pop_add: int = 0
 		if is_total_n:
 			var pt_f: float = float(dn.get("pump_t", 0.0))
 			var pm_f: float = maxf(0.01, float(dn.get("pump_max", 0.22)))
 			if pt_f > 0.0:
 				var p_u: float = clampf(pt_f / pm_f, 0.0, 1.0)
-				pop_add = int(round((4.5 + float(mini(stack_i, 3)) * 0.6) * sin(p_u * PI * 0.65)))
+				pop_add = int(round((5.5 + float(mini(stack_i, 3)) * 0.8) * sin(p_u * PI * 0.65)))
 		elif prog < 0.16:
 			var pop_t: float = 1.0 - (prog / 0.16)
-			pop_add = int(round((6.0 if is_crit_n else 3.0) * pop_t))
+			pop_add = int(round((7.0 if is_crit_n else 4.0) * pop_t))
 
-		var base_fs: int = (18 + mini(stack_i, 3) * 6) if is_total_n else (37 if is_exec_n else (35 if is_cnt_n else (28 if is_brk_n else (32 if is_crit_n else (23 if is_sub_n else (24 if (is_heal_n or is_gold_n or is_taken_n or is_miss_n) else (18 if is_ally_n else 26)))))))
+		var base_fs: int = (26 + mini(stack_i, 3) * 6) if is_total_n else (44 if is_exec_n else (42 if is_cnt_n else (36 if is_brk_n else (41 if is_crit_n else (28 if is_sub_n else (32 if (is_heal_n or is_gold_n or is_miss_n) else (34 if is_taken_n else (30 if is_ally_n else 34))))))))
 		var fs: int = base_fs + pop_add
 		var al: float = 1.0
 		if is_sub_n:
-			al = 0.92 if prog <= 0.35 else clampf((1.0 - (prog - 0.35) / 0.65) * 0.92, 0.0, 1.0)
+			al = 0.94 if prog <= 0.38 else clampf((1.0 - (prog - 0.38) / 0.62) * 0.94, 0.0, 1.0)
 		else:
 			al = 1.0 if prog <= 0.72 else clampf(1.0 - (prog - 0.72) / 0.28, 0.0, 1.0)
 		var txt: String = str(dn.get("text", dn.get("txt", "")))
@@ -792,15 +827,17 @@ static func draw_all(ci: CanvasItem, g: Node3D) -> void:
 		var draw_p := Vector2(sp.x - tsz.x * 0.5 + (9.0 if is_gold_n else 0.0), sp.y + tsz.y * 0.35)
 
 		if is_crit_n:
-			# Plump RO jagged red-orange starburst proportioned cleanly to Crit / Counter / Execute digits!
-			var burst_rx: float = maxf(tsz.x * 0.64 + (18.0 if is_exec_n else 14.0), 44.0 if is_exec_n else 40.0)
-			var burst_ry: float = maxf(float(fs) * 0.88, 30.0 if is_exec_n else 28.0)
-			_draw_ro_crit_starburst(ci, sp, burst_rx, burst_ry, al)
+			var burst_rx: float = maxf(tsz.x * 0.62 + (20.0 if is_exec_n else 16.0), 48.0 if is_exec_n else 44.0)
+			var burst_ry: float = maxf(float(fs) * 0.85, 34.0 if is_exec_n else 30.0)
+			if is_pvp_red_mode:
+				# High-contrast golden-amber starburst behind vivid Red PvP Crit numbers!
+				AnimeVfx.draw_anime_star4(ci, sp, burst_rx * 0.96, burst_ry * 0.78, Color(1.0, 0.88, 0.24), al * 0.90, prog * 0.5)
+			else:
+				_draw_ro_crit_starburst(ci, sp, burst_rx, burst_ry, al)
 			if is_exec_n or is_cnt_n:
 				var fl_col_c: Color = Color(1.0, 0.42, 0.16) if is_exec_n else Color(0.36, 0.96, 1.0)
 				AnimeVfx.draw_anime_star4(ci, sp, burst_rx * 0.92, burst_ry * 0.72, fl_col_c, al * 0.85, prog * 0.6)
 		elif is_gold_n:
-			# Crisp Gleaming Gold Coin emblem beside the golden currency gain (matches 24px Heal height!)
 			var coin_c := Vector2(draw_p.x - 13.0, sp.y - 1.0)
 			ci.draw_circle(coin_c + Vector2(0.0, 2.0), 8.2, Color(0.0, 0.0, 0.0, al * 0.45))
 			ci.draw_circle(coin_c, 8.2, Color(0.06, 0.04, 0.02, al * 0.96))
@@ -809,7 +846,10 @@ static func draw_all(ci: CanvasItem, g: Node3D) -> void:
 
 		var c: Color = dn.get("col", Color.WHITE) as Color
 		if is_heal_n:
-			c = Color(0.30, 0.98, 0.48)
+			c = Color(0.24, 1.00, 0.50)
+		elif is_pvp_red_mode and not is_miss_n and not is_gold_n:
+			# ALL damage numbers in PvP/GvG mode are VIVID RED!
+			c = Color(1.00, 0.24, 0.20) if (is_crit_n or is_total_n) else Color(1.00, 0.18, 0.16)
 		elif is_gold_n:
 			c = Color(1.0, 0.90, 0.22)
 		elif is_total_n:
@@ -825,15 +865,14 @@ static func draw_all(ci: CanvasItem, g: Node3D) -> void:
 		elif is_crit_n:
 			c = Color(1.0, 0.95, 0.36)
 		elif is_taken_n:
-			c = Color(1.0, 0.30, 0.26)
+			c = Color(1.0, 0.24, 0.20)
 		elif is_miss_n:
 			c = Color.WHITE
 		c.a = al
-		var out_w: int = 4 if OS.has_feature("web") else ((9 if stack_i >= 3 else 8) if is_total_n else (8 if is_crit_n else 7))
-		# Soft rounded drop shadow (Desktop) + bold thick black outline + crisp plump fill!
+		var out_w: int = 6 if OS.has_feature("web") else ((10 if stack_i >= 3 else 9) if is_total_n else (9 if is_crit_n else 8))
 		if not OS.has_feature("web"):
 			ci.draw_string_outline(dmg_font, draw_p + Vector2(0.0, 3.0), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, out_w, Color(0.0, 0.0, 0.0, al * 0.45))
-		ci.draw_string_outline(dmg_font, draw_p, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, out_w, Color(0.02, 0.03, 0.05, al * 0.98))
+		ci.draw_string_outline(dmg_font, draw_p, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, out_w, Color(0.02, 0.02, 0.04, al * 0.99))
 		ci.draw_string(dmg_font, draw_p, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, c)
 
 	# 10. Radiant Pure-White "LEVEL UP" Overhead Banner floating cleanly above Hero / Mech head!
@@ -897,7 +936,7 @@ static func draw_all(ci: CanvasItem, g: Node3D) -> void:
 			continue
 		var sh_sp: Vector2 = cam.unproject_position(sh_p3) + Vector2(0.0, (-2.0 if (su_is_hero and has_lu_banner) else -14.0))
 		var pop_s: int = int(roundf(clampf(1.0 - sh_p / 0.12, 0.0, 1.0) * 3.0))
-		var sh_fs: int = (18 if su_is_hero else 14) + pop_s
+		var sh_fs: int = (21 if su_is_hero else 16) + pop_s
 		var sh_sz: Vector2 = font.get_string_size(sh_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, sh_fs)
 		var sh_draw := Vector2(sh_sp.x - sh_sz.x * 0.5, sh_sp.y + sh_sz.y * 0.30)
 		var sh_col: Color = su.get("skill_shout_col", Color(1.0, 0.96, 0.80)) as Color
@@ -951,8 +990,8 @@ static func draw_all(ci: CanvasItem, g: Node3D) -> void:
 					var sl_c: Color = Color(1.0, 0.94, 0.58, sl_a) if (sli % 2 == 0) else Color(1.0, 0.48, 0.88, sl_a)
 					ci.draw_line(p_out, p_in, sl_c, 2.4, true)
 
-		# Keep 86px clear from the right viewport edge so the 7-Buff vertical strip NEVER overlaps Style Rank!
-		var rx_edge: float = vp_sz_h.x - 86.0
+		# Keep 96px clear from the right viewport edge so the Enlarged 54px Right-Edge Buff/Debuff strip NEVER overlaps Style Rank!
+		var rx_edge: float = vp_sz_h.x - 96.0
 		var ry_base: float = vp_sz_h.y * 0.36
 		var shiver_off := Vector2.ZERO
 		if r_tier >= 5:

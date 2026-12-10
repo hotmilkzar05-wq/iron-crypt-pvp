@@ -1425,20 +1425,28 @@ func _interrupt_unit_telegraphs(target: Dictionary) -> bool:
 	return cancelled
 
 
-func _apply_knockback(target: Dictionary, dir: Vector2, dist: float, attacker: Dictionary) -> void:
+func _apply_knockback(target: Dictionary, dir: Vector2, dist: float, attacker: Dictionary, pull_center: Vector2 = Vector2(-999.0, -999.0)) -> void:
 	if bool(target.get("is_net_proxy", false)):
-		# Hook / Pull skills (`dist < -0.5`) attach exact pull destination (`px, py`) so Server physically yanks Bots & Real Players right in front of us!
+		# Hook (`pull_center.x < -500`) yanks right in front of caster; Vortex (`pull_center.x > -500`) gathers cleanly into Vortex center `pull_center`!
 		if dist < -0.5 and not attacker.is_empty():
 			var pid_pull: int = int(target.get("net_peer_id", 0))
 			var apos_p: Vector2 = attacker["pos"] as Vector2
 			var pull_dir: Vector2 = dir.normalized() if dir.length_squared() > 0.001 else Vector2.RIGHT
 			var pull_dst: Vector2 = apos_p + pull_dir * 1.45
+			var is_vortex_pull: bool = (pull_center.x > -500.0)
+			if is_vortex_pull:
+				var t_cur_p: Vector2 = target.get("pos", pull_center) as Vector2
+				var dv_vx: Vector2 = t_cur_p - pull_center
+				var d_vx: float = dv_vx.length()
+				var n_vx: Vector2 = (dv_vx / d_vx) if d_vx > 0.05 else pull_dir
+				var stop_r: float = minf(d_vx, maxf(0.45, d_vx - absf(dist)))
+				pull_dst = pull_center + n_vx * stop_r
 			for hi in range(online_pvp_hits_out.size() - 1, -1, -1):
 				if int(online_pvp_hits_out[hi]["to"]) == pid_pull:
 					online_pvp_hits_out[hi]["px"] = snappedf(pull_dst.x, 0.05)
 					online_pvp_hits_out[hi]["py"] = snappedf(pull_dst.y, 0.05)
-					online_pvp_hits_out[hi]["cc"] = "stun"
-					online_pvp_hits_out[hi]["cs"] = maxf(float(online_pvp_hits_out[hi]["cs"]), 0.75)
+					online_pvp_hits_out[hi]["cc"] = "slow" if is_vortex_pull else "stun"
+					online_pvp_hits_out[hi]["cs"] = maxf(float(online_pvp_hits_out[hi]["cs"]), 0.55 if is_vortex_pull else 0.75)
 					break
 		return
 	if absf(dist) < 0.05:
@@ -1452,6 +1460,12 @@ func _apply_knockback(target: Dictionary, dir: Vector2, dist: float, attacker: D
 		return
 	# Anti-Frustration Rule: Normal & Elite PvE mobs NEVER knock Hero backwards! Bosses push gently <= 0.85 tiles!
 	var eff_dist: float = dist
+	if pull_center.x > -500.0 and eff_dist < 0.0:
+		# Clamp Vortex pull so targets gather at center (0.50m ring) and NEVER overshoot out the opposite side!
+		var d_center: float = (target.get("pos", pull_center) as Vector2).distance_to(pull_center)
+		eff_dist = -minf(absf(eff_dist), maxf(0.0, d_center - 0.50))
+		if absf(eff_dist) < 0.05:
+			return
 	if t_team == "hero" and get_unit_side(attacker) == "pve_mob":
 		if str(attacker.get("category", "")) != "boss":
 			return
@@ -1549,8 +1563,8 @@ func _apply_cc(target: Dictionary, cc_type: String, sec: float) -> void:
 
 
 func _spawn_dmg_num(pos: Vector2, txt: String, col: Color, is_crit: bool, small_ally: bool = false, kind: String = "", stack_idx: int = 0, stack_uid: int = -1) -> void:
-	# Ragnarok-style floating numbers: capped at max 16 on screen for crystal-clear 100v100 GvG readability!
-	const MAX_NUMS: int = 16
+	# Ragnarok-style floating numbers: capped at 30 on screen so 10v10 battlefield-wide damage & heals read clearly!
+	const MAX_NUMS: int = 30
 	var eff_kind: String = kind
 	if eff_kind.is_empty():
 		eff_kind = "crit" if is_crit else ("ally" if small_ally else "normal")
@@ -3577,9 +3591,10 @@ func _resolve_telegraph(tg: Dictionary) -> void:
 				_apply_cc(tgt, str(tg["cc"]), float(tg["cc_sec"]))
 				var kb_v: float = float(tg["kb"])
 				if absf(kb_v) > 0.1:
-					var kb_dir: Vector2 = (pt - (tgt_c if sh == "vortex" else org))
+					var is_vx_sh: bool = (sh == "vortex")
+					var kb_dir: Vector2 = (pt - (tgt_c if is_vx_sh else org))
 					if kb_dir.length_squared() < 0.01: kb_dir = tg["dir"]
-					_apply_knockback(tgt, kb_dir.normalized(), kb_v, owner_ref)
+					_apply_knockback(tgt, kb_dir.normalized(), kb_v, owner_ref, tgt_c if is_vx_sh else Vector2(-999.0, -999.0))
 
 
 func _tick_active_channels(dt: float) -> void:
@@ -4093,16 +4108,19 @@ func _tick_player_fighter_timers(u: Dictionary, dt: float) -> void:
 		if is_unit_player_controlled(u):
 			_trigger_cam_zoom_pulse(-0.36, 0.44)
 			if not gvg_sim.active:
-				for en_m in get_enemy_targets_in_radius(u, upos_sw, 5.4):
+				var sw_rad: float = 3.8 if _has_pvp_context() else 5.2
+				for en_m in get_enemy_targets_in_radius(u, upos_sw, sw_rad + 0.2):
 					if not bool(en_m.get("alive", false)) or bool(en_m.get("is_player_fighter", false)):
 						continue
 					var d_em: Vector2 = (en_m["pos"] as Vector2) - upos_sw
-					if d_em.length() <= 5.2:
+					if d_em.length() <= sw_rad:
 						_try_interrupt_unit(en_m, 2)
-						_apply_stagger_damage(en_m, 65.0, u, false)
-						_apply_damage(en_m, float(u.get("dmg", 80.0)) * 1.15, u, true, "counter")
-						_apply_cc(en_m, "stun", 1.1)
-						if d_em.length_squared() > 0.001:
+						var is_pvp_sw: bool = _has_pvp_context() or bool(en_m.get("is_net_proxy", false))
+						if not is_pvp_sw:
+							_apply_stagger_damage(en_m, 65.0, u, false)
+						_apply_damage(en_m, float(u.get("dmg", 80.0)) * (0.95 if is_pvp_sw else 1.15), u, not is_pvp_sw, "" if is_pvp_sw else "counter")
+						_apply_cc(en_m, "stun", 0.45 if is_pvp_sw else 1.1)
+						if not is_pvp_sw and d_em.length_squared() > 0.001:
 							_start_slide(en_m, d_em.normalized(), 1.5, 0.22, u, false)
 	if bool(u.get("was_mech_active", false)) and float(u.get("mech_active_t", 0.0)) <= 0.0:
 		u["was_mech_active"] = false

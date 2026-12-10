@@ -228,11 +228,22 @@ func _broadcast_sfx_ev(from_id: int, sfx_id: String, pos: Vector2) -> void:
 			_peer.put_packet(pkt)
 
 
+func _bot_role_skill_name(kind: String) -> String:
+	match kind:
+		"tank":     return "Cataclysm Quake"
+		"assassin": return "Bloodstorm Cyclone"
+		"hook":     return "Soul Chain Hook"
+		"marksman": return "Rune Grenade"
+		"healer":   return "Void Vortex"
+		_:          return "Rune Strike"
+
+
 func _broadcast_telegraph(from_id: int, tm: String, kind: String, pos: Vector2, rad: float, dur: float) -> void:
 	if _players.is_empty():
 		return
 	var pkt: PackedByteArray = var_to_bytes({
 		"t": "tele", "id": from_id, "tm": tm, "k": kind,
+		"sn": _bot_role_skill_name(kind),
 		"x": snappedf(pos.x, 0.05), "y": snappedf(pos.y, 0.05),
 		"r": snappedf(rad, 0.05), "dur": snappedf(dur, 0.05),
 	})
@@ -372,7 +383,7 @@ func _make_bot(bid: int, tm: String, slot_idx: int) -> Dictionary:
 	}
 
 
-func _relay_vfx_limited(from_id: int, vfx_kind: String, fp: Vector2, tp: Vector2, rad: float, col_hex: String, is_mech: bool) -> void:
+func _relay_vfx_limited(from_id: int, vfx_kind: String, fp: Vector2, tp: Vector2, rad: float, col_hex: String, is_mech: bool, sk_name: String = "") -> void:
 	if _players.is_empty():
 		return
 	var is_priority_vfx: bool = (from_id > 0) or (vfx_kind in ["heal_zone", "heal_pulse", "mech_burst"])
@@ -380,12 +391,15 @@ func _relay_vfx_limited(from_id: int, vfx_kind: String, fp: Vector2, tp: Vector2
 		return
 	_vfx_sent_window += 1
 	var mid_p: Vector2 = (fp + tp) * 0.5
-	var pkt: PackedByteArray = var_to_bytes({
+	var d_v: Dictionary = {
 		"t": "vfx", "from_id": from_id, "k": vfx_kind,
 		"fx": snappedf(fp.x, 0.05), "fy": snappedf(fp.y, 0.05),
 		"tx": snappedf(tp.x, 0.05), "ty": snappedf(tp.y, 0.05),
 		"r": snappedf(rad, 0.05), "c": col_hex, "m": is_mech,
-	})
+	}
+	if not sk_name.is_empty():
+		d_v["sn"] = sk_name
+	var pkt: PackedByteArray = var_to_bytes(d_v)
 	for pid in _players.keys():
 		var ipid_v: int = int(pid)
 		if ipid_v != from_id and _is_peer_in_event_aoi(ipid_v, mid_p):
@@ -739,7 +753,7 @@ func _tick_single_bot(b: Dictionary, all_units: Array[Dictionary], dt: float) ->
 	if hp_r < 0.40 and float(b["pot_cd"]) <= 0.0:
 		b["pot_cd"] = 20.0
 		b["hp"] = mini(int(b["mhp"]), int(b["hp"]) + int(round(float(b["mhp"]) * 0.24)))
-		_relay_vfx_limited(int(b["id"]), "heal_pulse", pos, pos, 1.6, "4cf088", in_mech)
+		_relay_vfx_limited(int(b["id"]), "heal_pulse", pos, pos, 1.6, "4cf088", in_mech, "Vitality Potion")
 
 	# Healer Role: Balanced AoE Emerald Heal (+8% Max HP, PvP CD 13.5s, Cap 5 allies!)
 	if role == "healer" and float(b["heal_cd"]) <= 0.0:
@@ -753,7 +767,7 @@ func _tick_single_bot(b: Dictionary, all_units: Array[Dictionary], dt: float) ->
 			b["sa"] = 0.46
 			if not in_mech:
 				b["mech_g"] = minf(100.0, float(b["mech_g"]) + MECH_GAIN_HEAL)
-			_relay_vfx_limited(int(b["id"]), "heal_zone", pos, pos, 4.4, "4cf088", in_mech)
+			_relay_vfx_limited(int(b["id"]), "heal_zone", pos, pos, 4.4, "4cf088", in_mech, "Sanctuary Circle")
 			_apply_ally_heal_at(tm, pos, 5.4, 0.08)
 
 	# Find best visible enemy target across the grand 88m x 56m 3-lane battlefield (skip vanished & base-safe!)
@@ -784,7 +798,7 @@ func _tick_single_bot(b: Dictionary, all_units: Array[Dictionary], dt: float) ->
 			b["mt"] = MECH_DUR_SEC
 			b["sh"] = minf(float(b["mhp"]) * 0.35, float(b["sh"]) + float(b["mhp"]) * MECH_SHIELD_PCT)
 			in_mech = true
-			_relay_vfx_limited(int(b["id"]), "mech_burst", pos, pos, 3.2, str(b["col"]), true)
+			_relay_vfx_limited(int(b["id"]), "mech_burst", pos, pos, 3.2, str(b["col"]), true, "MECH OVERDRIVE")
 			_broadcast_sfx_ev(int(b["id"]), "mech_transform", pos)
 		else:
 			b["mech_think_t"] = _rng.randf_range(0.6, 1.8)
@@ -811,7 +825,7 @@ func _tick_single_bot(b: Dictionary, all_units: Array[Dictionary], dt: float) ->
 			if role == "tank":
 				b["fortress_t"] = 3.2
 				b["sh"] = minf(float(b["mhp"]) * 0.35, float(b["sh"]) + float(b["mhp"]) * 0.12)
-				_relay_vfx_limited(int(b["id"]), "earth_shatter", pos, pos, c_rad, str(b["col"]), in_mech)
+				_relay_vfx_limited(int(b["id"]), "earth_shatter", pos, pos, c_rad, str(b["col"]), in_mech, "Cataclysm Quake")
 				for u2 in all_units:
 					if str(u2["tm"]) != tm and not bool(u2.get("safe", false)) and pos.distance_to(u2["pos"] as Vector2) <= c_rad + 0.35:
 						_apply_damage_to_unit(int(b["id"]), tm, int(u2["id"]), c_dmg * 1.25, false, "stun", 0.65)
@@ -819,7 +833,7 @@ func _tick_single_bot(b: Dictionary, all_units: Array[Dictionary], dt: float) ->
 						if hit_cnt_b >= 6: break
 			elif role == "assassin":
 				b["ww"] = 0.72
-				_relay_vfx_limited(int(b["id"]), "whirlwind", pos, pos, c_rad, str(b["col"]), in_mech)
+				_relay_vfx_limited(int(b["id"]), "whirlwind", pos, pos, c_rad, str(b["col"]), in_mech, "Bloodstorm Cyclone")
 				for u2 in all_units:
 					if str(u2["tm"]) != tm and not bool(u2.get("safe", false)) and pos.distance_to(u2["pos"] as Vector2) <= c_rad + 0.35:
 						var cr_a: bool = _rng.randf() < float(b["crit"])
@@ -827,14 +841,14 @@ func _tick_single_bot(b: Dictionary, all_units: Array[Dictionary], dt: float) ->
 						hit_cnt_b += 1
 						if hit_cnt_b >= 6: break
 			elif role == "hook":
-				_relay_vfx_limited(int(b["id"]), "chain_pull", pos, c_pos, 2.1, str(b["col"]), in_mech)
+				_relay_vfx_limited(int(b["id"]), "chain_pull", pos, c_pos, 2.1, str(b["col"]), in_mech, "Soul Chain Hook")
 				for u2 in all_units:
 					if str(u2["tm"]) != tm and not bool(u2.get("safe", false)) and c_pos.distance_to(u2["pos"] as Vector2) <= c_rad + 0.45:
 						var pull_dst_b: Vector2 = pos + ((u2["pos"] as Vector2) - pos).normalized() * 1.55
 						_apply_damage_to_unit(int(b["id"]), tm, int(u2["id"]), c_dmg * 1.18, false, "stun", 0.65, pull_dst_b)
 						break
 			elif role == "marksman":
-				_relay_vfx_limited(int(b["id"]), "rifle_rain", pos, c_pos, c_rad, str(b["col"]), in_mech)
+				_relay_vfx_limited(int(b["id"]), "rifle_rain", pos, c_pos, c_rad, str(b["col"]), in_mech, "Rune Grenade")
 				for u2 in all_units:
 					if str(u2["tm"]) != tm and not bool(u2.get("safe", false)) and c_pos.distance_to(u2["pos"] as Vector2) <= c_rad + 0.35:
 						var cr_m: bool = _rng.randf() < float(b["crit"])
@@ -842,7 +856,7 @@ func _tick_single_bot(b: Dictionary, all_units: Array[Dictionary], dt: float) ->
 						hit_cnt_b += 1
 						if hit_cnt_b >= 6: break
 			else:
-				_relay_vfx_limited(int(b["id"]), "vortex", pos, c_pos, c_rad, str(b["col"]), in_mech)
+				_relay_vfx_limited(int(b["id"]), "vortex", pos, c_pos, c_rad, str(b["col"]), in_mech, "Void Vortex")
 				for u2 in all_units:
 					if str(u2["tm"]) != tm and not bool(u2.get("safe", false)) and c_pos.distance_to(u2["pos"] as Vector2) <= c_rad + 0.35:
 						_apply_damage_to_unit(int(b["id"]), tm, int(u2["id"]), c_dmg * 1.12, false, "slow", 1.2)
