@@ -445,8 +445,8 @@ static func sync_gvg_scoreboard(refs: Dictionary, gvg_on: bool, st: Dictionary, 
 	var wn: String = str(st.get("wn", ""))
 	var rt: int = maxi(0, int(ceil(float(st.get("rt", 0.0)))))
 
-	var b_me: String = " ★" if my_team == "blue" else ""
-	var r_me: String = "★ " if my_team == "red" else ""
+	var b_me: String = " (เรา)" if my_team == "blue" else ""
+	var r_me: String = "(เรา) " if my_team == "red" else ""
 	(refs["lbl_blue"] as Label).text = "ฟ้า %d/%d%s" % [bs, ws, b_me]
 	(refs["lbl_red"] as Label).text = "%s%d/%d แดง" % [r_me, rs, ws]
 	(refs["lbl_mid"] as Label).text = "%02d:%02d" % [tl / 60, tl % 60]

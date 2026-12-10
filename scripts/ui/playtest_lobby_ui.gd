@@ -361,7 +361,7 @@ static func build_lobby(
 		cv.add_child(l_role)
 
 		var l_cta := Label.new()
-		l_cta.text = "เลือก ▶"
+		l_cta.text = "เลือก >"
 		l_cta.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		l_cta.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		l_cta.add_theme_font_size_override("font_size", 15 if is_mob else 17)
@@ -383,7 +383,7 @@ static func build_lobby(
 
 	# Page 1 Sticky Bottom Bar (PINNED outside ScrollContainer -> ALWAYS visible!)
 	var btn_quick := Button.new()
-	btn_quick.text = "▶ เริ่มเกม"
+	btn_quick.text = "เริ่มเกม >>"
 	btn_quick.focus_mode = Control.FOCUS_NONE
 	btn_quick.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	btn_quick.size_flags_stretch_ratio = 2.2
@@ -520,7 +520,7 @@ static func build_lobby(
 
 	# Page 2 PINNED Sticky Bottom Bar: Left Back Button + Giant Bright Emerald-Gold Start Game Button!
 	var btn_back := Button.new()
-	btn_back.text = "◀ อาวุธ"
+	btn_back.text = "< อาวุธ"
 	btn_back.focus_mode = Control.FOCUS_NONE
 	btn_back.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	btn_back.size_flags_stretch_ratio = 0.28
@@ -532,7 +532,7 @@ static func build_lobby(
 	p2_act.add_child(btn_back)
 
 	var btn_go := Button.new()
-	btn_go.text = "▶ เริ่มเกม"
+	btn_go.text = "เริ่มเกม >>"
 	btn_go.focus_mode = Control.FOCUS_NONE
 	btn_go.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	btn_go.size_flags_stretch_ratio = 0.72

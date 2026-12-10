@@ -88,7 +88,7 @@ static func build_modal(
 	hdr.add_child(ttl)
 
 	var b_cls := Button.new()
-	b_cls.text = "✕ ปิด"
+	b_cls.text = "X ปิด"
 	b_cls.focus_mode = Control.FOCUS_NONE
 	b_cls.custom_minimum_size = Vector2(92, 42)
 	b_cls.add_theme_font_size_override("font_size", 16)

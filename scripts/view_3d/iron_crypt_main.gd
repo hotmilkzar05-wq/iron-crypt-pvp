@@ -260,7 +260,7 @@ var slot_icons: Array[TextureRect] = []
 var slot_names: Array[Label] = []
 var slot_keys: Array[Label] = []
 
-var buff_strip_box: GridContainer
+var buff_strip_box: Control
 var _prev_mob_buff_mode: bool = false
 var _buff_strip_sig: String = ""
 var _buff_strip_data: Array[Dictionary] = []
@@ -2838,15 +2838,12 @@ func _build_clean_hud() -> void:
 	hint_lbl.add_theme_constant_override("outline_size", 3)
 	ui_layer.add_child(hint_lbl)
 
-	# Enlarged Zero-Overlap Right-Side Buff & Debuff Strip (PC = 54x54 vertical column; Mobile = 48x48 safe upper-right RTL grid ABOVE all RoV buttons!)
-	buff_strip_box = GridContainer.new()
-	buff_strip_box.layout_direction = Control.LAYOUT_DIRECTION_RTL
-	buff_strip_box.columns = 1
+	# Enlarged Zero-Overlap Right-Side Buff & Debuff Strip (Deterministic right-anchored coordinates -> NEVER flips left!)
+	buff_strip_box = Control.new()
 	buff_strip_box.anchor_left = 1.0; buff_strip_box.anchor_right = 1.0
-	buff_strip_box.offset_left = -68; buff_strip_box.offset_right = -12
-	buff_strip_box.offset_top = 60; buff_strip_box.offset_bottom = 520
-	buff_strip_box.add_theme_constant_override("h_separation", 6)
-	buff_strip_box.add_theme_constant_override("v_separation", 6)
+	buff_strip_box.anchor_top = 0.0; buff_strip_box.anchor_bottom = 0.0
+	buff_strip_box.offset_left = -12; buff_strip_box.offset_right = -12
+	buff_strip_box.offset_top = 60; buff_strip_box.offset_bottom = 60
 	buff_strip_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	ui_layer.add_child(buff_strip_box)
 
@@ -3100,20 +3097,11 @@ func _layout_responsive_hud() -> void:
 		if is_mob_bf != _prev_mob_buff_mode:
 			_prev_mob_buff_mode = is_mob_bf
 			_buff_strip_sig = ""
-		if is_mob_bf:
-			# Mobile Safe Strip: 5-column RTL grid at y = 56..164 (100% below top-right buttons AND 100% above RoV skill buttons!)
-			buff_strip_box.columns = 5
-			buff_strip_box.offset_right = -right_safe - 4.0
-			buff_strip_box.offset_left = -right_safe - 274.0
-			buff_strip_box.offset_top = 56.0
-			buff_strip_box.offset_bottom = 164.0
-		else:
-			# PC Right-Edge Column: 54x54 large icons clearly below top-right buttons (y = 60..540)!
-			buff_strip_box.columns = 1
-			buff_strip_box.offset_right = -right_safe - 4.0
-			buff_strip_box.offset_left = -right_safe - 62.0
-			buff_strip_box.offset_top = 60.0
-			buff_strip_box.offset_bottom = 540.0
+		var top_y_bf: float = 56.0 if is_mob_bf else 60.0
+		buff_strip_box.offset_left = -right_safe - 4.0
+		buff_strip_box.offset_right = -right_safe - 4.0
+		buff_strip_box.offset_top = top_y_bf
+		buff_strip_box.offset_bottom = top_y_bf
 	if btn_menu_toggle != null:
 		btn_menu_toggle.offset_right = -right_safe
 		btn_menu_toggle.offset_left = -right_safe - 134.0
@@ -6254,9 +6242,8 @@ func _sync_hud_state(in_mech: bool) -> void:
 
 		if hold_v > 0.02:
 			slot_cd_rects[i].size.y = 0.0
-			slot_cd_lbls[i].add_theme_color_override("font_color", Color(0.55, 1.0, 0.96))
-			slot_cd_lbls[i].text = "⚡"
-			slot_icons[i].modulate = Color(1.12, 1.15, 1.15, 1.0)
+			slot_cd_lbls[i].text = ""
+			slot_icons[i].modulate = Color(1.18, 1.20, 1.15, 1.0)
 		elif cd_v > 0.05 and c_idx != -1:
 			slot_cd_rects[i].size.y = cd_max_h * clampf(cd_v / max_v, 0.0, 1.0)
 			slot_cd_lbls[i].add_theme_color_override("font_color", Color(1.0, 1.0, 1.0) if cd_v < 2.0 else Color(1.0, 0.94, 0.48))
@@ -6473,12 +6460,20 @@ func _sync_buff_strip() -> void:
 		var t_sz: float = 48.0 if is_mob_tile else 54.0
 		var ic_sz: float = 34.0 if is_mob_tile else 38.0
 		var ic_pad: float = (t_sz - ic_sz) * 0.5
+		var b_idx_t: int = 0
 		for b in buffs:
 			var bc: Color = b.get("col", Color(1.0, 0.84, 0.30)) as Color
 			var is_deb: bool = bool(b.get("debuff", false))
 			var tile := Panel.new()
+			tile.size = Vector2(t_sz, t_sz)
 			tile.custom_minimum_size = Vector2(t_sz, t_sz)
-			tile.size_flags_horizontal = Control.SIZE_SHRINK_END
+			if is_mob_tile:
+				var col_m: int = b_idx_t % 5
+				var row_m: int = b_idx_t / 5
+				tile.position = Vector2(-t_sz - float(col_m) * (t_sz + 6.0), float(row_m) * (t_sz + 6.0))
+			else:
+				tile.position = Vector2(-t_sz, float(b_idx_t) * (t_sz + 6.0))
+			b_idx_t += 1
 			tile.clip_contents = true
 			tile.mouse_filter = Control.MOUSE_FILTER_PASS
 			var sb := StyleBoxFlat.new()
