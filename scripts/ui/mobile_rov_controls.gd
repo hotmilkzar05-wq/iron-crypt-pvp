@@ -52,8 +52,8 @@ static func detect_mobile_device() -> bool:
 	if OS.has_feature("web_android") or OS.has_feature("web_ios") or OS.has_feature("android") or OS.has_feature("ios"):
 		return true
 	if OS.has_feature("web"):
-		# Accurate PC vs Mobile detection (ignores Windows touchscreen laptops via User-Agent + coarse pointer!)
-		var is_mob_js: Variant = JavaScriptBridge.eval("(/Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent)) || (window.matchMedia && window.matchMedia('(pointer: coarse)').matches && navigator.maxTouchPoints > 1 && Math.min(screen.width, screen.height) < 900)", true)
+		# Unified PC vs Mobile/iPad detection (matches window.__icIsMob in index.html -> catches iPadOS 13-18 Pro 12.9"/13" & Android tablets while ignoring Windows desktops!)
+		var is_mob_js: Variant = JavaScriptBridge.eval("(typeof window.__icIsMob==='boolean') ? window.__icIsMob : ((/Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent)) || ((navigator.maxTouchPoints||0)>1 && /Macintosh/i.test(navigator.userAgent)) || !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches && (navigator.maxTouchPoints||0)>1 && Math.min(screen.width||999, screen.height||999)<1100))", true)
 		return bool(is_mob_js)
 	return false
 
@@ -61,7 +61,37 @@ static func detect_mobile_device() -> bool:
 static func is_ios_web() -> bool:
 	if not OS.has_feature("web"):
 		return false
-	return bool(JavaScriptBridge.eval("/iPhone|iPad|iPod/i.test(navigator.userAgent)", true))
+	return bool(JavaScriptBridge.eval("/iPhone|iPad|iPod/i.test(navigator.userAgent) || ((navigator.maxTouchPoints||0)>1 && /Macintosh/i.test(navigator.userAgent))", true))
+
+
+static func get_web_safe_insets(vp: Vector2, is_mob_mode: bool) -> Dictionary:
+	## Reads real CSS env(safe-area-inset-left/right/bottom) scaled to Godot viewport units + Notch/Dynamic Island floor on ultra-wide phones!
+	var aspect: float = vp.x / maxf(1.0, vp.y)
+	var def_x: float = (vp.x * 0.032) if (is_mob_mode and aspect > 1.85) else 10.0
+	var def_b: float = maxf(10.0, vp.y * 0.024) if is_mob_mode else 8.0
+	var sl: float = def_x
+	var sr: float = def_x
+	var sb: float = def_b
+	if OS.has_feature("web") and is_mob_mode:
+		var raw_s: Variant = JavaScriptBridge.eval("window.__icSafeInsets ? window.__icSafeInsets() : '0|0|0|960|540'", true)
+		var pts: PackedStringArray = str(raw_s).split("|")
+		if pts.size() >= 5:
+			var iw: float = maxf(1.0, float(pts[3]))
+			var ih: float = maxf(1.0, float(pts[4]))
+			var sx_u: float = vp.x / iw
+			var sy_u: float = vp.y / ih
+			var css_l: float = clampf(float(pts[0]) * sx_u, 0.0, 72.0)
+			var css_r: float = clampf(float(pts[1]) * sx_u, 0.0, 72.0)
+			var css_b: float = clampf(float(pts[2]) * sy_u, 0.0, 40.0)
+			sl = maxf(sl, css_l + 6.0 if css_l > 1.0 else sl)
+			sr = maxf(sr, css_r + 6.0 if css_r > 1.0 else sr)
+			sb = maxf(sb, css_b + 6.0 if css_b > 1.0 else sb)
+		# Notch / Dynamic Island guard on landscape iPhones (>=19.5:9) even if Safari reports 0px before orientation settles
+		if aspect > 1.92:
+			var floor_x: float = 34.0 if is_ios_web() else 20.0
+			sl = maxf(sl, floor_x)
+			sr = maxf(sr, floor_x)
+	return {"left": clampf(sl, 8.0, 72.0), "right": clampf(sr, 8.0, 72.0), "bottom": clampf(sb, 8.0, 42.0)}
 
 
 static func toggle_fullscreen() -> String:
@@ -162,10 +192,8 @@ func _ui_scale() -> float:
 
 func _safe_pad() -> Vector2:
 	var vp: Vector2 = get_viewport_rect().size
-	var aspect: float = vp.x / maxf(1.0, vp.y)
-	var sx: float = (vp.x * 0.032) if aspect > 1.85 else 12.0
-	var sy: float = maxf(12.0, vp.y * 0.024)
-	return Vector2(sx, sy)
+	var ins: Dictionary = get_web_safe_insets(vp, active_mobile_mode)
+	return Vector2(maxf(float(ins["left"]), float(ins["right"])), float(ins["bottom"]))
 
 
 func _joy_rad() -> float:

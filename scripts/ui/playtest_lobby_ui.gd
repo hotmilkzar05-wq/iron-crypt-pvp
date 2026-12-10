@@ -53,7 +53,7 @@ static func _sb(bg: Color, bd: Color, bw: int = 2, r: int = 12) -> StyleBoxFlat:
 static func _is_in_app_browser() -> bool:
 	if not OS.has_feature("web"):
 		return false
-	return bool(JavaScriptBridge.eval("/Line\\/|FBAN|FBAV|Instagram|MicroMessenger/i.test(navigator.userAgent)", true))
+	return bool(JavaScriptBridge.eval("/Line\\/|FBAN|FBAV|Instagram|MicroMessenger|TikTok|BytedanceWebview|Musical_ly|Zalo|Discord|Twitter/i.test(navigator.userAgent)", true))
 
 
 static func build_lobby(
@@ -181,6 +181,30 @@ static func build_lobby(
 	inp_name.add_theme_font_size_override("font_size", 16 if is_mob else 18)
 	top_bar.add_child(inp_name)
 
+	if is_mob and OS.has_feature("web"):
+		# Native mobile prompt avoids Godot Web virtual keyboard bugs & iOS Safari canvas viewport zoom/scroll lock!
+		inp_name.editable = false
+		var open_mob_prompt: Callable = func():
+			var cur_js: String = JSON.stringify(inp_name.text)
+			var ans: Variant = JavaScriptBridge.eval("window.prompt('ตั้งชื่อผู้เล่น (ไม่เกิน 16 ตัวอักษร):', %s)" % cur_js, true)
+			if ans != null and typeof(ans) == TYPE_STRING:
+				var cl: String = str(ans).strip_edges().substr(0, 16)
+				if not cl.is_empty():
+					inp_name.text = cl
+		inp_name.gui_input.connect(func(ev: InputEvent):
+			if (ev is InputEventScreenTouch and (ev as InputEventScreenTouch).pressed) or (ev is InputEventMouseButton and (ev as InputEventMouseButton).pressed and (ev as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT):
+				open_mob_prompt.call()
+		)
+		var btn_edit_nm := Button.new()
+		btn_edit_nm.text = "แก้ชื่อ"
+		btn_edit_nm.focus_mode = Control.FOCUS_NONE
+		btn_edit_nm.custom_minimum_size = Vector2(78, 38)
+		btn_edit_nm.add_theme_font_size_override("font_size", 15)
+		btn_edit_nm.add_theme_color_override("font_color", Color(1.0, 0.94, 0.62))
+		btn_edit_nm.add_theme_stylebox_override("normal", _sb(Color(0.16, 0.14, 0.24, 0.96), Color(1.0, 0.82, 0.34), 2, 10))
+		btn_edit_nm.pressed.connect(open_mob_prompt)
+		top_bar.add_child(btn_edit_nm)
+
 	var btn_cfg := Button.new()
 	btn_cfg.text = "ตั้งค่า"
 	btn_cfg.focus_mode = Control.FOCUS_NONE
@@ -288,10 +312,12 @@ static func build_lobby(
 	lbl_s1.add_theme_color_override("font_color", Color(1.0, 0.88, 0.44))
 	page_weapons.add_child(lbl_s1)
 
-	var w_row := HBoxContainer.new()
+	var w_row := GridContainer.new()
+	w_row.columns = 5
 	w_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	w_row.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	w_row.add_theme_constant_override("separation", 10)
+	w_row.add_theme_constant_override("h_separation", 8 if is_mob else 10)
+	w_row.add_theme_constant_override("v_separation", 8 if is_mob else 10)
 	page_weapons.add_child(w_row)
 
 	for wid in WEAPON_IDS:
@@ -449,6 +475,7 @@ static func build_lobby(
 		{"slot": "chest", "ttl": "เกราะ",   "ids": CHEST_IDS},
 		{"slot": "boots", "ttl": "รองเท้า", "ids": BOOTS_IDS},
 	]
+	var gear_grids: Array[GridContainer] = []
 	for gr in gear_rows:
 		var slot_k: String = str(gr["slot"])
 		var gl := Label.new()
@@ -457,10 +484,13 @@ static func build_lobby(
 		gl.add_theme_color_override("font_color", Color(0.82, 0.92, 1.0))
 		page_gear.add_child(gl)
 
-		var row_g := HBoxContainer.new()
+		var row_g := GridContainer.new()
+		row_g.columns = 5
 		row_g.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		row_g.add_theme_constant_override("separation", 6 if is_mob else 8)
+		row_g.add_theme_constant_override("h_separation", 6 if is_mob else 8)
+		row_g.add_theme_constant_override("v_separation", 6 if is_mob else 8)
 		page_gear.add_child(row_g)
+		gear_grids.append(row_g)
 		for iid in (gr["ids"] as Array):
 			var sid: String = str(iid)
 			var gd: Dictionary = EquipReg.get_item_def(slot_k, sid)
@@ -549,6 +579,14 @@ static func build_lobby(
 	# Attach PINNED Sticky Footer OUTSIDE ScrollContainer at the very bottom of card_vb!
 	card_vb.add_child(footer_panel)
 
+	var apply_viewport_layout: Callable = func(vp_w: float, left_pad: float, right_pad: float):
+		var narrow_cols: int = 2 if vp_w < 580.0 else 5
+		w_row.columns = narrow_cols
+		for gg in gear_grids:
+			gg.columns = narrow_cols
+		outer_mg.add_theme_constant_override("margin_left", maxi(8 if is_mob else 16, int(round(left_pad))))
+		outer_mg.add_theme_constant_override("margin_right", maxi(8 if is_mob else 16, int(round(right_pad))))
+
 	refresh_ui.call()
 	show_step.call(1)
 	return {
@@ -557,6 +595,7 @@ static func build_lobby(
 		"inp_name": inp_name,
 		"state": state,
 		"show_step": show_step,
+		"apply_viewport_layout": apply_viewport_layout,
 	}
 
 

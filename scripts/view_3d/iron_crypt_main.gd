@@ -179,7 +179,8 @@ var _east_respawn_t: float = 0.0
 var _box_respawn_t: float = 0.0
 var _auto_fps_acc: float = 0.0
 var _auto_fps_frames: int = 0
-var _auto_low_perf_lv: int = 0 # 0 = normal, 1 = lite culling/VFX, 2 = ultra-lite 30 FPS old-device lock
+var _auto_fps_low_streak: int = 0
+var _auto_low_perf_lv: int = 0 # 0 = normal, 1 = lite culling/VFX, 2 = ultra-lite mobile lock
 var _hero_revive_t: float = 0.0
 var _built_hero_key: String = ""
 var _built_mech_key: String = ""
@@ -3080,10 +3081,16 @@ func _layout_responsive_hud() -> void:
 	var vp: Vector2 = get_viewport().get_visible_rect().size
 	if vp.x < 100.0 or vp.y < 100.0:
 		return
+	var is_mob_hud: bool = mobile_rov != null and mobile_rov.active_mobile_mode
+	var safe_ins: Dictionary = MobileRovScript.get_web_safe_insets(vp, is_mob_hud)
+	var left_safe: float = float(safe_ins["left"])
+	var right_safe: float = float(safe_ins["right"])
 	if _web_pvp_mode and not _web_lobby_refs.is_empty():
 		var card_l: PanelContainer = _web_lobby_refs.get("card") as PanelContainer
 		if card_l != null:
-			card_l.custom_minimum_size.x = minf(680.0, maxf(340.0, vp.x - 24.0))
+			card_l.custom_minimum_size.x = minf(680.0, maxf(340.0, vp.x - left_safe - right_safe))
+		if _web_lobby_refs.has("apply_viewport_layout"):
+			(_web_lobby_refs["apply_viewport_layout"] as Callable).call(vp.x, left_safe, right_safe)
 	# Keep Top-Center GvG Scoreboard & 3 Top-Right Buttons cleanly separated on narrow mobile screens (ZERO overlap!)
 	var is_narrow_vp: bool = vp.x < 1020.0
 	if _gvg_hud_refs.has("root"):
@@ -3098,8 +3105,6 @@ func _layout_responsive_hud() -> void:
 			sb_p.pivot_offset = Vector2.ZERO
 			sb_p.offset_left = -255.0
 			sb_p.offset_right = 255.0
-	var aspect: float = vp.x / maxf(1.0, vp.y)
-	var right_safe: float = (vp.x * 0.015) if aspect > 1.85 else 8.0
 	if _web_top_bar != null:
 		var top_bar_w: float = 248.0 if is_narrow_vp else 296.0
 		_web_top_bar.offset_right = -right_safe
@@ -3111,6 +3116,7 @@ func _layout_responsive_hud() -> void:
 				tb.custom_minimum_size.x = float(b_widths[bi])
 				tb.add_theme_font_size_override("font_size", 13 if is_narrow_vp else 15)
 	if _ro_tl_panel != null:
+		_ro_tl_panel.offset_left = left_safe
 		_ro_tl_panel.custom_minimum_size.x = 242.0 if is_narrow_vp else 260.0
 	if buff_strip_box != null:
 		var is_mob_bf: bool = mobile_rov != null and mobile_rov.active_mobile_mode
@@ -4068,6 +4074,9 @@ func _on_web_lobby_enter(nick: String, ld: Dictionary, is_spec: bool) -> void:
 	_clear_all_held_inputs()
 	if audio_mgr != null:
 		audio_mgr.unlock_web_audio()
+	# Auto-enter Fullscreen + Landscape Lock on Android mobile browsers inside this direct user gesture (prevents accidental left-edge Back Swipe exit!)
+	if OS.has_feature("web") and mobile_rov != null and mobile_rov.active_mobile_mode and not MobileRovScript.is_ios_web() and not MobileRovScript.is_fullscreen_now():
+		MobileRovScript.toggle_fullscreen()
 	if _web_preload_done or DisplayServer.get_name() == "headless":
 		_finish_web_lobby_enter(nick, ld, is_spec)
 		return
@@ -5020,16 +5029,16 @@ func _unhandled_input(event: InputEvent) -> void:
 				elif aiming_slot >= 0:
 					_cancel_aiming()
 				return
-			elif kc0 == KEY_V:
+			elif kc0 == KEY_V and not _web_pvp_mode:
 				_on_toggle_ro_stats()
 				return
-			elif kc0 == KEY_F12:
+			elif kc0 == KEY_F12 and not _web_pvp_mode:
 				_on_toggle_gm()
 				return
-			elif kc0 == KEY_K:
+			elif kc0 == KEY_K and not _web_pvp_mode:
 				_on_cycle_time_mode()
 				return
-			elif kc0 >= KEY_F1 and kc0 <= KEY_F5:
+			elif kc0 >= KEY_F1 and kc0 <= KEY_F5 and not _web_pvp_mode:
 				_apply_graphics_tier(kc0 - KEY_F1, true)
 				return
 			elif kc0 == KEY_EQUAL or kc0 == KEY_KP_ADD:
@@ -5528,15 +5537,16 @@ func _process(dt: float) -> void:
 
 
 func _step_auto_fps_guard(dt: float) -> void:
-	## Fast Auto-FPS Adaptive Scaler for older phones (iPhone 8/X, budget Android) & old integrated-GPU laptops (Intel HD 5500)!
+	## Smart Auto-FPS Adaptive Scaler: ignores hidden tabs, never permanently locks PC to 30 FPS from a 2s hiccup, and keeps mobile phones cool!
 	if not OS.has_feature("web") or DisplayServer.get_name() == "headless":
 		return
 	if _web_pvp_mode and ((_web_lobby_refs.has("root") and (_web_lobby_refs["root"] as Control).visible) or _web_loading_active):
 		_auto_fps_acc = 0.0
 		_auto_fps_frames = 0
+		_auto_fps_low_streak = 0
 		return
-	if time_acc < 3.0:
-		return # Ignore initial 3s warmup!
+	if time_acc < 4.0:
+		return # Ignore initial 4s warmup!
 	_auto_fps_acc += dt
 	_auto_fps_frames += 1
 	if _auto_fps_acc < 2.0:
@@ -5544,19 +5554,30 @@ func _step_auto_fps_guard(dt: float) -> void:
 	var avg_fps: float = float(_auto_fps_frames) / maxf(0.1, _auto_fps_acc)
 	_auto_fps_acc = 0.0
 	_auto_fps_frames = 0
-	if avg_fps < 24.0 and _auto_low_perf_lv == 0:
+	if bool(JavaScriptBridge.eval("Boolean(document.hidden)", true)):
+		_auto_fps_low_streak = 0
+		return
+	var is_mob_g: bool = mobile_rov != null and mobile_rov.active_mobile_mode
+	if avg_fps < 22.0:
+		_auto_fps_low_streak += 1
+	else:
+		_auto_fps_low_streak = 0
+	if _auto_fps_low_streak >= 2 and _auto_low_perf_lv == 0:
 		_auto_low_perf_lv = 1
+		_auto_fps_low_streak = 0
 		AnimeSkillVfx3DScript.force_lite_vfx = true
 		AnimeSkillVfx3DScript.mobile_cool_vfx = true
 		if Gfx5Tier.current_tier > 0:
 			_apply_graphics_tier(0, false)
 		if get_viewport() != null:
 			get_viewport().scaling_3d_scale = 1.00
-		_set_web_target_fps(30)
+		if is_mob_g:
+			_set_web_target_fps(30)
 		_cull_acc = 9.0
-		_show_toast("ปรับโหมดประหยัดเครื่องอัตโนมัติ (30 FPS เครื่องเย็น!)", 3.2)
-	elif avg_fps < 19.0 and _auto_low_perf_lv == 1:
+		_show_toast("ปรับโหมดประหยัดเครื่องอัตโนมัติ (ลดเอฟเฟกต์เพื่อให้ลื่นขึ้น!)", 3.2)
+	elif is_mob_g and _auto_fps_low_streak >= 2 and _auto_low_perf_lv == 1:
 		_auto_low_perf_lv = 2
+		_auto_fps_low_streak = 0
 		AnimeSkillVfx3DScript.mobile_cool_vfx = true
 		if get_viewport() != null:
 			get_viewport().scaling_3d_scale = 1.00
