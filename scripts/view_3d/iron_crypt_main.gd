@@ -38,12 +38,12 @@ const CAM_ORTHO_DEFAULT: float = 7.40
 const CAM_ORTHO_MOBILE_DEFAULT: float = 6.80
 const CAM_ORTHO_MAX: float = 24.48
 const CAM_ORTHO_GM_MAX: float = 42.0
-# Web Playtest Locked 2.5D Zoom Range (tighter than full world -> crisp close combat & zero wide-map lag!)
-const WEB_CAM_ZOOM_MIN: float = 5.80
-const WEB_CAM_ZOOM_MAX: float = 10.60
-const WEB_CAM_ZOOM_PC_DEF: float = 8.00
-const WEB_CAM_ZOOM_MOB_DEF: float = 7.20
-const WEB_CAM_ZOOM_SPEC_MAX: float = 15.00
+# Web Playtest Locked 2.5D Zoom Range (tight & crisp -> characters read clearly & zero off-screen waste!)
+const WEB_CAM_ZOOM_MIN: float = 5.60
+const WEB_CAM_ZOOM_MAX: float = 8.20
+const WEB_CAM_ZOOM_PC_DEF: float = 7.00
+const WEB_CAM_ZOOM_MOB_DEF: float = 6.50
+const WEB_CAM_ZOOM_SPEC_MAX: float = 11.80
 const ENTITY_SCALE_3D: float = 0.45
 const CHARGE_MAX_SEC: float = 1.30
 const DASH_CHARGE_MAX_SEC: float = 0.65
@@ -299,9 +299,34 @@ var _ro_tl_name: Label
 var _hp_bar_max_w: float = 456.0
 var _mech_bar_max_w: float = 350.0
 var _is_low_end_gpu: bool = false
+var _is_ultra_low_ram_web: bool = false # iPhone 8 / <=2GB RAM Mobile Web -> Pure 2.5D Hero + Bots (0 .glb loaded, -110 MB RAM!)
+var _is_flagship_mobile: bool = false   # iPhone 12/13/14/15/16 Pro Max & High-DPR Flagship -> Auto 60 FPS + 1.0x Crisp Scale!
+var _local_hero_25d: Dictionary = {}    # Sprite25DFighter entry for local hero on iPhone 8 / Ultra-Low-RAM mode
 var _remote_sprites_25d: Dictionary = {} # peer_id -> Sprite25DFighter dict (used on Web Playtest!)
+var _remote_sprites_25d_pool: Array[Dictionary] = [] # Zero-alloc AOI reuse pool for remote 2.5D fighters!
 var btn_web_lobby: Button
 var btn_web_settings: Button
+
+
+static func _detect_web_device_tier(is_mob: bool) -> Dictionary:
+	## Auto-detects iPhone 8 / 2GB Low-RAM Mobile vs Flagship Mobile (iPhone 12+ Pro Max / 3x DPR) on HTML5 Web!
+	var ultra_low: bool = false
+	var flagship: bool = false
+	if OS.has_feature("web") and is_mob:
+		var js_res: Variant = JavaScriptBridge.eval("""
+			(function() {
+				var sw = Math.min(window.screen.width || 999, window.screen.height || 999);
+				var dpr = window.devicePixelRatio || 1.0;
+				var mem = navigator.deviceMemory || 0;
+				var low = (sw <= 380) || (mem > 0 && mem <= 2);
+				var hi = (!low) && (sw >= 412) && (dpr >= 2.75) && (mem === 0 || mem >= 4);
+				return (low ? 'low' : (hi ? 'flagship' : 'mid'));
+			})()
+		""", true)
+		var tier_s: String = str(js_res)
+		ultra_low = (tier_s == "low")
+		flagship = (tier_s == "flagship")
+	return {"ultra_low": ultra_low, "flagship": flagship}
 
 
 class OverlayCanvasControl extends Control:
@@ -398,14 +423,18 @@ func _ready() -> void:
 			sun_light.light_color = Color(1.0, 0.96, 0.90)
 			sun_light.shadow_enabled = false
 
-	_build_hero_and_pet_3d()
+	var is_web_env: bool = OS.has_feature("web")
+	var is_mob_env: bool = MobileRovScript.detect_mobile_device()
+	var web_dt: Dictionary = _detect_web_device_tier(is_mob_env)
+	_is_ultra_low_ram_web = bool(web_dt["ultra_low"]) or OS.get_cmdline_user_args().has("--iphone8")
+	_is_flagship_mobile = bool(web_dt["flagship"])
+
+	# Defer heavy 3D .glb parsing while in Web Playtest Lobby (and skip .glb 100% on iPhone 8 2GB RAM!)
+	_build_hero_and_pet_3d(_web_pvp_mode)
 	if not _web_pvp_mode:
 		_spawn_hub_practice_targets()
 		_spawn_hub_buff_box()
 	_build_clean_hud()
-
-	var is_web_env: bool = OS.has_feature("web")
-	var is_mob_env: bool = MobileRovScript.detect_mobile_device()
 
 	online_ws = OnlineWsScript.new()
 	online_ws.name = "OnlineWsSession"
@@ -426,11 +455,6 @@ func _ready() -> void:
 	online_ws.auto_connect_if_web()
 	_gvg_arena_pack = GvgArenaBuilderScript.build_gvg_arena(world_root)
 	_gvg_flag_refs = GvgClassHudScript.build_3d_central_flag(world_root)
-	_hero_team_ring_3d = GvgClassHudScript.create_team_ring_3d("self")
-	_hero_team_ring_3d.visible = false
-	hero_anchor.add_child(_hero_team_ring_3d)
-	# Zero-cost Fake Blob Shadow Disc under local Hero (grounds 3D model crisply without GPU shadow pass!)
-	hero_anchor.add_child(_make_blob_shadow_disc())
 
 	if _web_pvp_mode:
 		if _gvg_arena_pack.has("root"):
@@ -438,12 +462,16 @@ func _ready() -> void:
 		if _gvg_flag_refs.has("root"):
 			(_gvg_flag_refs["root"] as Node3D).visible = true
 		sim.external_obstacles = _gvg_arena_pack.get("obstacles", []) as Array[Dictionary]
+		_cullable_world_nodes.clear()
+		if _gvg_arena_pack.has("chunk_nodes"):
+			for ch_ar in (_gvg_arena_pack["chunk_nodes"] as Array):
+				if ch_ar is Dictionary:
+					_cullable_world_nodes.append(ch_ar as Dictionary)
 		_apply_equalized_pvp_stats(true)
-		SpriteFighterScript.prewarm_all_sheets()
 		_setup_web_playtest_overlays(is_mob_env)
 
 	var gpu_nm: String = RenderingServer.get_video_adapter_name().to_lower()
-	_is_low_end_gpu = is_mob_env or gpu_nm.contains("intel") or gpu_nm.contains("hd graphics") or gpu_nm.contains("uhd") or gpu_nm.contains("r5 ") or gpu_nm.contains("swiftshader") or gpu_nm.contains("apple") or gpu_nm.contains("llvmpipe")
+	_is_low_end_gpu = (is_mob_env and not _is_flagship_mobile) or gpu_nm.contains("intel") or gpu_nm.contains("hd graphics") or gpu_nm.contains("uhd") or gpu_nm.contains("r5 ") or gpu_nm.contains("swiftshader") or gpu_nm.contains("llvmpipe")
 
 	if _web_pvp_mode:
 		target_ortho_size = WEB_CAM_ZOOM_MOB_DEF if is_mob_env else WEB_CAM_ZOOM_PC_DEF
@@ -460,13 +488,22 @@ func _ready() -> void:
 			cam.size = target_ortho_size
 		if cam_pivot != null:
 			cam_pivot.rotation_degrees = Vector3(cam_pitch_deg, cam_yaw_deg, 0.0)
-	var saved_tier: int = (0 if (_is_low_end_gpu or is_mob_env) else 1) if is_web_env else Gfx5Tier.load_saved_tier()
+	var saved_tier: int = (1 if _is_flagship_mobile else (0 if (_is_low_end_gpu or is_mob_env) else 1)) if is_web_env else Gfx5Tier.load_saved_tier()
 	_apply_graphics_tier(saved_tier, false)
-	if _web_pvp_mode and not bool(_web_settings_state.get("gfx_hq", false)):
-		if _is_low_end_gpu or is_mob_env:
-			Engine.max_fps = 45 # Cool-Device Eco Cap for Intel HD 5500 / Radeon R5 / iPhone 8!
+	if _web_pvp_mode:
+		# Razor-Sharp 1.00x Character Clarity on PC & Flagship Mobile (0.90x on iPhone 8 2GB RAM; never blurry 0.72x!)
+		if _is_flagship_mobile:
+			Engine.max_fps = 60
 			if get_viewport() != null:
-				get_viewport().scaling_3d_scale = 0.72
+				get_viewport().scaling_3d_scale = 1.00
+		elif _is_ultra_low_ram_web:
+			Engine.max_fps = 40
+			if get_viewport() != null:
+				get_viewport().scaling_3d_scale = 0.90
+		else:
+			Engine.max_fps = 48 if (_is_low_end_gpu or is_mob_env) else 60
+			if get_viewport() != null:
+				get_viewport().scaling_3d_scale = 1.00
 	if is_web_env:
 		if skill_vfx_3d != null:
 			skill_vfx_3d.prewarm_web_shaders(cam)
@@ -679,11 +716,20 @@ func _setup_environment_and_camera() -> void:
 	cam_pivot.add_child(cam)
 
 
-func _build_hero_and_pet_3d() -> void:
+func _build_hero_and_pet_3d(defer_glb_load: bool = false) -> void:
 	if hero_anchor == null:
 		hero_anchor = Node3D.new()
 		hero_anchor.scale = Vector3(ENTITY_SCALE_3D, ENTITY_SCALE_3D, ENTITY_SCALE_3D)
 		entities_root.add_child(hero_anchor)
+		# Radiant Gold Self Ring & Contact Shadow inside hero_anchor (y=0.24 * 0.45 = 0.108m -> ALWAYS above 0.078m Flag & Base plazas!)
+		_hero_team_ring_3d = GvgClassHudScript.create_team_ring_3d("self")
+		_hero_team_ring_3d.position.y = 0.24
+		_hero_team_ring_3d.scale = Vector3(2.35, 0.42, 2.35)
+		_hero_team_ring_3d.visible = false
+		hero_anchor.add_child(_hero_team_ring_3d)
+		var hero_sh_disc: MeshInstance3D = _make_blob_shadow_disc()
+		hero_sh_disc.position.y = 0.19
+		hero_anchor.add_child(hero_sh_disc)
 		# Soft Personal Lantern Light attached to Hero ONLY at Dusk/Night (keeps hero & nearby mobs crisp in dark alleys!)
 		_hero_night_light = OmniLight3D.new()
 		_hero_night_light.light_color = Color(1.00, 0.86, 0.60)
@@ -1553,6 +1599,16 @@ void fragment() {
 				"node": orb_mi, "orb_mat": sm_orb,
 				"tail_node": tail_mi, "tail_mat": sm_tail,
 			})
+
+	# Defer heavy .glb parsing while player is still in Web Playtest Lobby (instant <0.5s boot!)
+	if defer_glb_load:
+		return
+
+	# iPhone 8 / <=2GB RAM Rescue Mode: Render Local Hero via Crisp 2.5D Sprite + Gold Self Ring (0 .glb loaded -> saves ~110 MB RAM!)
+	if _is_ultra_low_ram_web:
+		if _local_hero_25d.is_empty() and entities_root != null:
+			_local_hero_25d = SpriteFighterScript.create_fighter_node(entities_root, "self", true)
+		return
 
 	var wid: String = str(sim.hero.get("weapon_id", "cutlass"))
 	var hid: String = str(sim.hero.get("head_id", "ghost_hood"))
@@ -2911,9 +2967,13 @@ func _layout_responsive_hud() -> void:
 	if _gvg_hud_refs.has("root"):
 		var sb_p: PanelContainer = _gvg_hud_refs["root"] as PanelContainer
 		if is_narrow_vp:
-			sb_p.offset_left = -206.0
-			sb_p.offset_right = 154.0
+			sb_p.scale = Vector2(0.80, 0.80)
+			sb_p.pivot_offset = Vector2(210.0, 0.0)
+			sb_p.offset_left = -238.0
+			sb_p.offset_right = 182.0
 		else:
+			sb_p.scale = Vector2.ONE
+			sb_p.pivot_offset = Vector2.ZERO
 			sb_p.offset_left = -255.0
 			sb_p.offset_right = 255.0
 	var aspect: float = vp.x / maxf(1.0, vp.y)
@@ -3602,9 +3662,14 @@ func _on_remote_peer_left(peer_id: int) -> void:
 			nd.queue_free()
 		_remote_player_nodes.erase(peer_id)
 	if _remote_sprites_25d.has(peer_id):
-		var sr: Node3D = _remote_sprites_25d[peer_id].get("root") as Node3D
+		var ent_sp: Dictionary = _remote_sprites_25d[peer_id] as Dictionary
+		var sr: Node3D = ent_sp.get("root") as Node3D
 		if sr != null and is_instance_valid(sr):
-			sr.queue_free()
+			sr.visible = false
+			if _remote_sprites_25d_pool.size() < 24:
+				_remote_sprites_25d_pool.append(ent_sp)
+			else:
+				sr.queue_free()
 		_remote_sprites_25d.erase(peer_id)
 
 
@@ -3613,7 +3678,11 @@ func _on_remote_sfx_received(_from_id: int, sfx_id: String, pos: Vector2) -> voi
 		return
 	if _web_lobby_refs.has("root") and (_web_lobby_refs["root"] as Control).visible:
 		return
-	audio_mgr.play_sfx_spatial(sfx_id, pos.distance_to(sim.hero["pos"] as Vector2), 22.0)
+	var max_sfx_r: float = (cam.size * 1.45 + 3.0) if (cam != null and _web_pvp_mode) else 22.0
+	var d_sfx: float = pos.distance_to(sim.hero["pos"] as Vector2)
+	if not (online_ws != null and online_ws.my_spectator) and d_sfx > max_sfx_r:
+		return
+	audio_mgr.play_sfx_spatial(sfx_id, d_sfx, max_sfx_r)
 
 
 func _setup_web_playtest_overlays(is_mob_env: bool) -> void:
@@ -3762,13 +3831,22 @@ func _apply_web_settings(st: Dictionary) -> void:
 	if mobile_rov != null:
 		mobile_rov.set_user_scales(float(st.get("btn_scale", 1.0)), float(st.get("joy_scale", 1.0)))
 	var hq: bool = bool(st.get("gfx_hq", false))
-	_apply_graphics_tier(1 if hq else 0, false)
-	# Cool-Device Thermal/Battery Eco Cap: 45 FPS & 0.72x 3D scale on Integrated GPUs (Intel HD 5500 / R5) & Mobile Eco!
+	_apply_graphics_tier(1 if (hq or _is_flagship_mobile) else 0, false)
+	# Razor-Sharp 1.00x Character Clarity (0.90x on iPhone 8 2GB RAM) + Cool-Device FPS Cap!
 	if _web_pvp_mode:
-		var use_eco: bool = (not hq) and (_is_low_end_gpu or (mobile_rov != null and mobile_rov.active_mobile_mode))
-		Engine.max_fps = 45 if use_eco else 60
-		if get_viewport() != null:
-			get_viewport().scaling_3d_scale = 0.72 if use_eco else (0.95 if hq else 0.82)
+		if _is_ultra_low_ram_web:
+			Engine.max_fps = 40
+			if get_viewport() != null:
+				get_viewport().scaling_3d_scale = 0.92 if hq else 0.90
+		elif _is_flagship_mobile or hq:
+			Engine.max_fps = 60
+			if get_viewport() != null:
+				get_viewport().scaling_3d_scale = 1.00
+		else:
+			var use_eco: bool = _is_low_end_gpu or (mobile_rov != null and mobile_rov.active_mobile_mode)
+			Engine.max_fps = 48 if use_eco else 60
+			if get_viewport() != null:
+				get_viewport().scaling_3d_scale = 1.00
 
 
 var _shared_blob_shadow_mesh: CylinderMesh = null
@@ -3804,6 +3882,8 @@ func _open_web_playtest_lobby() -> void:
 		(_web_lobby_refs["root"] as Control).visible = true
 	if hero_anchor != null:
 		hero_anchor.visible = false
+	if not _local_hero_25d.is_empty() and _local_hero_25d.has("root"):
+		(_local_hero_25d["root"] as Node3D).visible = false
 	if pet_node_3d != null:
 		pet_node_3d.visible = false
 	if _bot_root != null:
@@ -3870,7 +3950,8 @@ func _on_remote_vfx_received(_peer_id: int, vd: Dictionary) -> void:
 	var tp := Vector2(float(vd.get("tx", 52.0)), float(vd.get("ty", 52.0)))
 	var dist_sq: float = (sim.hero["pos"] as Vector2).distance_squared_to(tp)
 	var is_spec_v: bool = online_ws != null and online_ws.my_spectator
-	var max_d2: float = 1600.0 if is_spec_v else 900.0 # 40m spectator / 30m fighter VFX sight & audio range!
+	var cam_vfx_r: float = clampf((cam.size * 1.25 + 3.0) if cam != null else 14.5, 11.0, 18.0)
+	var max_d2: float = 900.0 if is_spec_v else (cam_vfx_r * cam_vfx_r) # Strict Camera-View AOI Cull for Remote VFX!
 	if dist_sq > max_d2:
 		return
 	var raw_kind: String = str(vd.get("k", "slash_arc"))
@@ -3960,10 +4041,10 @@ func _on_kill_event_received(ev: Dictionary) -> void:
 	var kid: int = int(ev.get("kid", 0))
 	if kid == online_ws.my_peer_id and online_ws.my_peer_id > 0 and sim != null and bool(sim.hero.get("alive", true)):
 		var mhp_k: int = maxi(1, int(sim.hero.get("max_hp", 1000)))
-		var heal_k: int = maxi(1, int(round(float(mhp_k) * 0.12)))
+		var heal_k: int = maxi(1, int(round(float(mhp_k) * 0.10)))
 		sim.hero["hp"] = mini(mhp_k, int(sim.hero["hp"]) + heal_k)
 		if float(sim.hero.get("mech_active_t", 0.0)) <= 0.0:
-			sim.add_mech_gauge(sim.hero, 12.0)
+			sim.add_mech_gauge(sim.hero, 16.6)
 		sim._spawn_dmg_num(sim.hero["pos"] as Vector2, "+%d" % heal_k, Color(0.36, 1.0, 0.56), false, false, "heal")
 		sim._trigger_cam_zoom_pulse(-0.14, 0.30)
 		if audio_mgr != null:
@@ -4001,12 +4082,13 @@ func _on_pvp_hit_received(attacker_id: int, dmg: float, is_crit: bool, cc_type: 
 				audio_mgr.play_sfx("perfect_dodge")
 		return
 	_last_pvp_attacker_id = attacker_id
-	# Physical Scythe/Harpoon Hook Pull on Human Victims! Yanks player right in front of the enemy hooker!
-	if pull_pos.x > -500.0:
+	# Physical Scythe/Harpoon Hook Pull on Human Victims! Yanks player right in front of the enemy hooker (2.5s Anti-Chain-Hook Immunity)!
+	if pull_pos.x > -500.0 and float(sim.hero.get("cc_immune_t", 0.0)) <= 0.0:
 		var prev_p: Vector2 = sim.hero["pos"] as Vector2
 		var clamped_p: Vector2 = pull_pos.clamp(GvgArenaBuilderScript.ARENA_MIN, GvgArenaBuilderScript.ARENA_MAX) if (online_ws != null and online_ws.gvg_active) else pull_pos
 		sim.hero["pos"] = clamped_p
 		sim.hero["move_target"] = Vector2(-1.0, -1.0)
+		sim.hero["cc_immune_t"] = maxf(float(sim.hero.get("cc_immune_t", 0.0)), 2.5)
 		sim._push_skill_vfx({
 			"kind": "chain_pull", "from": prev_p, "to": clamped_p,
 			"radius": 1.6, "col": Color(0.84, 0.46, 1.0),
@@ -4019,7 +4101,7 @@ func _on_pvp_hit_received(attacker_id: int, dmg: float, is_crit: bool, cc_type: 
 	if float(sim.hero.get("buff_dr_t", 0.0)) > 0.0:
 		eff_dmg *= 0.55 # Fortress Plate -45%
 	elif float(sim.hero.get("buff_bastion_t", 0.0)) > 0.0:
-		eff_dmg *= 0.62 # Bastion Cuirass -38%
+		eff_dmg *= 0.64 # Bastion Cuirass -36%
 	# Anti-Focus-Fire Burst Protection: 3rd+ hit within 1.5s reduced by 40%
 	var now_t: float = time_acc
 	for fi in range(_pvp_focus_hits.size() - 1, -1, -1):
@@ -4036,17 +4118,20 @@ func _on_pvp_hit_received(attacker_id: int, dmg: float, is_crit: bool, cc_type: 
 		rem_dmg -= abs_sh
 	if rem_dmg > 0.0:
 		sim.hero["hp"] = maxi(0, int(sim.hero["hp"]) - int(round(rem_dmg)))
-	# Equal Human Mech [R] gauge on taking PvP damage (+2.2%, zero passive tick!)
+	# Equal Human Mech [R] gauge on taking PvP damage (+0.75%, matching server MECH_GAIN_TAKEN!)
 	if float(sim.hero.get("mech_active_t", 0.0)) <= 0.0:
-		sim.hero["mech_gauge"] = minf(100.0, float(sim.hero.get("mech_gauge", 0.0)) + 2.2)
+		sim.hero["mech_gauge"] = minf(100.0, float(sim.hero.get("mech_gauge", 0.0)) + 0.75)
 	sim.hero["hurt_flash"] = 0.20
 	sim.hero["hit_flash_t"] = 0.14
+	if not _local_hero_25d.is_empty():
+		SpriteFighterScript.trigger_hit_reaction(_local_hero_25d, Vector2.RIGHT)
 	var hat_id: String = str(sim.hero.get("head_id", "ghost_hood"))
 	var hat_cd: float = float(sim.hero.get("hat_passive_cd", 0.0))
 	if cc_type == "stun" and cc_sec > 0.05 and float(sim.hero.get("cc_immune_t", 0.0)) <= 0.0:
 		if hat_id == "captain_hat" and hat_cd <= 0.0:
-			sim.hero["hat_passive_cd"] = 18.0
-			sim.hero["shield"] = float(sim.hero.get("shield", 0.0)) + float(sim.hero.get("max_hp", 1200)) * 0.20
+			sim.hero["hat_passive_cd"] = 20.0
+			var max_sh_h: float = float(sim.hero.get("max_hp", 1200)) * 0.35
+			sim.hero["shield"] = minf(max_sh_h, float(sim.hero.get("shield", 0.0)) + float(sim.hero.get("max_hp", 1200)) * 0.16)
 			sim.hero["cc_immune_t"] = 2.5
 		else:
 			sim.hero["stun_t"] = maxf(float(sim.hero.get("stun_t", 0.0)), minf(1.1, cc_sec))
@@ -4274,14 +4359,26 @@ func set_locked_target(uid: int, is_auto: bool = false) -> void:
 
 func cycle_locked_target() -> void:
 	var hpos: Vector2 = sim.hero["pos"] as Vector2
+	var eff_r: float = maxf(1.75, float(sim.get_unit_eff_atk_range(sim.hero)))
+	var max_cycle_r: float = clampf(eff_r + 3.2, 5.5, 9.8)
 	var cands: Array[Dictionary] = []
-	for m in sim.monsters:
-		if bool(m.get("alive", false)):
-			var d: float = hpos.distance_to(m["pos"] as Vector2)
-			if d <= 15.0:
-				cands.append({"uid": int(m["uid"]), "d": d, "name": str(m.get("name_th", "เป้าหมาย"))})
+	var in_gvg_c: bool = online_ws != null and online_ws.gvg_active
+	if not in_gvg_c:
+		for m in sim.monsters:
+			if bool(m.get("alive", false)):
+				var d: float = hpos.distance_to(m["pos"] as Vector2)
+				if d <= max_cycle_r:
+					cands.append({"uid": int(m["uid"]), "d": d})
+	if online_ws != null and (online_ws.pvp_enabled or in_gvg_c):
+		for rp_v in online_ws.remote_players.values():
+			var rp: Dictionary = rp_v as Dictionary
+			if bool(rp.get("alive", true)) and float(rp.get("buff_vanish_t", 0.0)) <= 0.0 and online_ws.is_remote_enemy(rp):
+				var dr: float = hpos.distance_to(rp["pos"] as Vector2)
+				if dr <= max_cycle_r:
+					cands.append({"uid": int(rp.get("uid", -1)), "d": dr})
 	if cands.is_empty():
 		locked_target_uid = -1
+		_lock_was_auto = false
 		return
 	cands.sort_custom(func(a, b): return float(a["d"]) < float(b["d"]))
 	var cur_i: int = -1
@@ -4295,23 +4392,33 @@ func cycle_locked_target() -> void:
 
 
 func _update_auto_target_lock() -> void:
+	## Weapon-Range-Aware Target Lock:
+	## - Immediately releases lock when target leaves attack range + short chase step (~4.5m melee / ~8.6m ranged) or vanishes!
+	## - Seamlessly switches auto-lock to a closer in-range enemy if current target steps out of reach!
 	var hpos: Vector2 = sim.hero["pos"] as Vector2
+	var eff_atk_r: float = maxf(1.75, float(sim.get_unit_eff_atk_range(sim.hero)))
+	var acquire_r: float = clampf(eff_atk_r + 1.85, 3.8, 8.0)
+	var release_r: float = acquire_r + 0.75
 	var cur: Dictionary = get_locked_target_unit()
+	var cur_d: float = 999.0
 	if not cur.is_empty():
-		if hpos.distance_to(cur["pos"] as Vector2) > 14.5:
+		cur_d = hpos.distance_to(cur["pos"] as Vector2)
+		if cur_d > release_r or float(cur.get("buff_vanish_t", 0.0)) > 0.0:
 			locked_target_uid = -1
 			_lock_was_auto = false
 			cur = {}
 	else:
 		locked_target_uid = -1
 		_lock_was_auto = false
-	if cur.is_empty() and auto_lock_enabled:
+
+	var need_reacquire: bool = cur.is_empty() or (_lock_was_auto and cur_d > eff_atk_r + 0.65)
+	if need_reacquire and auto_lock_enabled:
 		var best_uid: int = -1
-		var best_d: float = 11.5
+		var best_d: float = acquire_r if cur.is_empty() else (eff_atk_r + 0.65)
 		var in_gvg_al: bool = online_ws != null and online_ws.gvg_active
 		if not in_gvg_al:
 			for m in sim.monsters:
-				if bool(m.get("alive", false)):
+				if bool(m.get("alive", false)) and float(m.get("buff_vanish_t", 0.0)) <= 0.0:
 					var d: float = hpos.distance_to(m["pos"] as Vector2)
 					if d < best_d:
 						best_d = d
@@ -4319,12 +4426,12 @@ func _update_auto_target_lock() -> void:
 		if online_ws != null and (online_ws.pvp_enabled or in_gvg_al):
 			for rp_v in online_ws.remote_players.values():
 				var rp: Dictionary = rp_v as Dictionary
-				if bool(rp.get("alive", true)) and online_ws.is_remote_enemy(rp):
+				if bool(rp.get("alive", true)) and float(rp.get("buff_vanish_t", 0.0)) <= 0.0 and online_ws.is_remote_enemy(rp):
 					var dr: float = hpos.distance_to(rp["pos"] as Vector2)
 					if dr < best_d:
 						best_d = dr
 						best_uid = int(rp.get("uid", -1))
-		if best_uid >= 0:
+		if best_uid >= 0 and best_uid != locked_target_uid:
 			set_locked_target(best_uid, true)
 
 
@@ -5094,21 +5201,21 @@ func _step_auto_fps_guard(dt: float) -> void:
 	var avg_fps: float = float(_auto_fps_frames) / maxf(0.1, _auto_fps_acc)
 	_auto_fps_acc = 0.0
 	_auto_fps_frames = 0
-	if avg_fps < 28.0 and _auto_low_perf_lv == 0:
+	if avg_fps < 25.0 and _auto_low_perf_lv == 0:
 		_auto_low_perf_lv = 1
 		AnimeSkillVfx3DScript.force_lite_vfx = true
 		if Gfx5Tier.current_tier > 0:
 			_apply_graphics_tier(0, false)
 		if get_viewport() != null:
-			get_viewport().scaling_3d_scale = 0.68
+			get_viewport().scaling_3d_scale = 0.85
 		Engine.max_fps = 40
 		_cull_acc = 9.0
-		_show_toast("ปรับโหมดประหยัดเครื่องอัตโนมัติ (ช่วยให้ลื่นขึ้นสำหรับรุ่นนี้!)", 3.2)
-	elif avg_fps < 22.0 and _auto_low_perf_lv == 1:
+		_show_toast("ปรับโหมดประหยัดเครื่องอัตโนมัติ (รักษาภาพคมชัดและลื่นขึ้น!)", 3.2)
+	elif avg_fps < 20.0 and _auto_low_perf_lv == 1:
 		_auto_low_perf_lv = 2
 		if get_viewport() != null:
-			get_viewport().scaling_3d_scale = 0.62
-		Engine.max_fps = 30
+			get_viewport().scaling_3d_scale = 0.78
+		Engine.max_fps = 32
 		_cull_acc = 9.0
 
 
@@ -5138,22 +5245,38 @@ func _sync_3d_entities_and_lights(dt: float, in_mech: bool) -> void:
 		sim.hero["move_spd"] = 10.5
 		sim.hero["alive"] = true
 		sim.hero["hp"] = int(sim.hero["max_hp"])
+	var in_web_lob: bool = _web_pvp_mode and _web_lobby_refs.has("root") and (_web_lobby_refs["root"] as Control).visible
 	var h_elev: float = float(sim.hero.get("elev_y", 0.0))
 	var hpos3: Vector3 = OverlayDraw.sim_to_3d(sim.hero["pos"] as Vector2, h_elev)
 	hero_anchor.position = hpos3
-	hero_anchor.visible = not is_gvg_spec
-	if _hero_team_ring_3d != null:
-		var show_self_ring: bool = (online_ws != null and online_ws.gvg_active and not is_gvg_spec and bool(sim.hero.get("alive", true)))
+	hero_anchor.visible = (not is_gvg_spec) and (not in_web_lob)
+	var tr_t: float = float(sim.hero.get("mech_transform_t", 0.0))
+	var show_mech_now: bool = in_mech and (tr_t <= MechReg.MECH_TRANSFORM_SWAP_AT)
+	if _is_ultra_low_ram_web and not _local_hero_25d.is_empty():
+		# iPhone 8 Pure-2.5D Local Hero (includes its own Gold Self Ring & Charge Glint!)
+		if _hero_team_ring_3d != null:
+			_hero_team_ring_3d.visible = false
+		var h25_root: Node3D = _local_hero_25d.get("root") as Node3D
+		if h25_root != null:
+			if is_gvg_spec or in_web_lob:
+				h25_root.visible = false
+			else:
+				var ch_r_loc: float = float(sim.hero.get("charge_ratio", 0.0))
+				var st_25: Dictionary = sim.hero.duplicate()
+				st_25["ring_kind"] = "self"
+				st_25["charge_stage"] = 2 if ch_r_loc >= 0.96 else (1 if ch_r_loc >= 0.48 else 0)
+				SpriteFighterScript.update_fighter_node(_local_hero_25d, st_25, dt, time_acc)
+	elif _hero_team_ring_3d != null:
+		var show_self_ring: bool = (_web_pvp_mode or (online_ws != null and online_ws.gvg_active)) and (not is_gvg_spec) and (not in_web_lob) and bool(sim.hero.get("alive", true))
 		_hero_team_ring_3d.visible = show_self_ring
 		if show_self_ring:
-			var r_p: float = 1.55 + 0.08 * sin(time_acc * 5.2)
-			_hero_team_ring_3d.scale = Vector3(r_p, 0.36, r_p)
+			var r_p: float = (3.15 if show_mech_now else 2.62) + 0.09 * sin(time_acc * 5.2)
+			_hero_team_ring_3d.position.y = 0.28
+			_hero_team_ring_3d.scale = Vector3(r_p, 0.46, r_p)
 	_sync_hero_form_visibility()
 	var vface: float = float(sim.hero.get("visual_facing", sim.hero.get("facing", 0.0)))
 	hero_anchor.rotation.y = -vface + PI * 0.5
 
-	var tr_t: float = float(sim.hero.get("mech_transform_t", 0.0))
-	var show_mech_now: bool = in_mech and (tr_t <= MechReg.MECH_TRANSFORM_SWAP_AT)
 	var active_pack: Dictionary = hero_mech_pack if show_mech_now else hero_human_pack
 	var hero_wep_thrown: bool = false
 	for pr_chk in sim.projectiles:
@@ -5394,9 +5517,10 @@ func _relay_local_vfx_and_pvp(dt: float) -> void:
 	# Keep fighter inside the 88m x 56m Grand Battlefield walls + Base Safe Sanctuary healing (r=6.0m, +12% HP/s)!
 	if in_gvg_now:
 		sim.hero["pos"] = (sim.hero["pos"] as Vector2).clamp(GvgArenaBuilderScript.ARENA_MIN, GvgArenaBuilderScript.ARENA_MAX)
-		if float(sim.hero.get("mech_active_t", 0.0)) > 10.0:
-			sim.hero["mech_active_t"] = 10.0
-			sim.hero["mech_max_t"] = 10.0
+		var max_pvp_mt: float = MechReg.MECH_PVP_DURATION_SEC + MechReg.MECH_TRANSFORM_SEC
+		if float(sim.hero.get("mech_active_t", 0.0)) > max_pvp_mt:
+			sim.hero["mech_active_t"] = max_pvp_mt
+			sim.hero["mech_max_t"] = MechReg.MECH_PVP_DURATION_SEC
 		if bool(sim.hero.get("alive", true)):
 			var my_base_pos: Vector2 = online_ws.get_my_gvg_base()
 			if (sim.hero["pos"] as Vector2).distance_to(my_base_pos) <= GvgArenaBuilderScript.BASE_SAFE_R:
@@ -5484,8 +5608,9 @@ func _sync_remote_players_3d() -> void:
 		var dt_sp: float = minf(get_process_delta_time(), 0.05)
 		var seen_sp: Dictionary = {}
 		var is_spec_now: bool = online_ws.my_spectator
-		var cam_vr_sp: float = (cam.size * 1.35 + 5.0) if (cam != null and cam.projection == Camera3D.PROJECTION_ORTHOGONAL) else 24.0
-		var cull_sp_sq: float = (cam_vr_sp + (12.0 if is_spec_now else 4.0))
+		# Strict Camera-Frustum AOI Radius: hide & skip updating any sprite outside the visible locked camera!
+		var cam_vr_sp: float = (cam.size * 1.18 + 2.6) if (cam != null and cam.projection == Camera3D.PROJECTION_ORTHOGONAL) else 15.0
+		var cull_sp_sq: float = (cam_vr_sp + (14.0 if is_spec_now else 0.0))
 		cull_sp_sq *= cull_sp_sq
 		for pid_v in online_ws.remote_players.keys():
 			var pid: int = int(pid_v)
@@ -5507,7 +5632,13 @@ func _sync_remote_players_3d() -> void:
 			# Relative Team Ring: Enemy = ALWAYS Red, Ally = ALWAYS Blue (Spectator shows team side!)
 			var ring_k: String = str(rp.get("gvg_team", "red")) if is_spec_now else ("red" if online_ws.is_remote_enemy(rp) else "blue")
 			if not _remote_sprites_25d.has(pid):
-				_remote_sprites_25d[pid] = SpriteFighterScript.create_fighter_node(entities_root, ring_k, false)
+				if not _remote_sprites_25d_pool.is_empty():
+					var pooled_e: Dictionary = _remote_sprites_25d_pool.pop_back()
+					GvgClassHudScript.set_team_ring_kind(pooled_e["ring"] as MeshInstance3D, ring_k)
+					pooled_e["ring_kind"] = ring_k
+					_remote_sprites_25d[pid] = pooled_e
+				else:
+					_remote_sprites_25d[pid] = SpriteFighterScript.create_fighter_node(entities_root, ring_k, false)
 			var sp_ent: Dictionary = _remote_sprites_25d[pid] as Dictionary
 			if not alive_r or d2 > cull_sp_sq:
 				(sp_ent["root"] as Node3D).visible = false

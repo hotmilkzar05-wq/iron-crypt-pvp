@@ -57,7 +57,7 @@ static func _ensure_loaded() -> void:
 			"id": "cutlass", "slot": "weapon", "name_th": "ดาบทมิฬอัศวินรัตติกาล", "family": "Runeblade",
 			"role_id": "assassin", "role_tag_th": "นักฆ่าเงา", "short_stat_th": "ฟันไว·พายุดาบทมิฬ",
 			"desc_th": "ดาบอัศวินดำคล่องตัว ก้าวพุ่งผ่าเสี้ยวเงา + พายุดาบล้างสโลว์ ไล่สับเร่งเกจหุ่นรูนไว!",
-			"base_dmg": 87, "atk_cd": 0.86, "atk_range": 1.75, "is_ranged": false, "stand_time": 0.11,
+			"base_dmg": 91, "atk_cd": 0.86, "atk_range": 1.75, "is_ranged": false, "stand_time": 0.11,
 			"bonus_hp": 240, "bonus_armor": 20, "move_bonus": 0.35,
 			"color": Color(0.88, 0.26, 0.38), "accent": Color(1.0, 0.44, 0.56),
 			"passive_th": "คอมโบฮิตที่ 3 วิ่งไว +18% และชาร์จเกจหุ่นรูน [R] เพิ่มพิเศษ!",
@@ -89,15 +89,15 @@ static func _ensure_loaded() -> void:
 			"id": "steam_rifle", "slot": "weapon", "name_th": "ปืนเงินล่าแวมไพร์", "family": "Demon Rifle",
 			"role_id": "pierce", "role_tag_th": "ล่าปีศาจ", "short_stat_th": "ยิงไกล·กระสุนเงินระเบิด",
 			"desc_th": "ปืนยาวนักล่าปีศาจ สาดกระสุนเงินมุมกว้างสโลว์ + ยิงหัวรบรูนระเบิดวงกว้าง!",
-			"base_dmg": 73, "atk_cd": 1.04, "atk_range": 6.40, "is_ranged": true, "stand_time": 0.11,
-			"bonus_hp": 162, "bonus_armor": 12, "move_bonus": 0.22,
+			"base_dmg": 82, "atk_cd": 0.96, "atk_range": 6.40, "is_ranged": true, "stand_time": 0.11,
+			"bonus_hp": 185, "bonus_armor": 14, "move_bonus": 0.24,
 			"color": Color(0.76, 0.84, 0.96), "accent": Color(0.38, 0.92, 1.00),
 			"passive_th": "นัดที่ 3 ยิงคริติคอล +35% และเติมเกจหุ่นรูน [R] จากระยะไกล!",
 			"craft_mats": {"steam_crystal": 4, "emerald_wood": 3, "moon_talisman": 2},
 			"specialty_city": "east",
 			"model_path": "res://assets/models/weapons/Marksman_Rifle.gltf",
 			"skills": [
-				{"key": "Q", "id": "rifle_w", "name_th": "Silver Scatter", "delivery": "instant_wave", "cd": 4.4, "range": 5.0, "dmg_mult": 2.00, "shape": "cone", "radius": 5.0, "arc_deg": 92.0, "windup": 0.16, "cc": "slow", "cc_sec": 1.7, "kb": 0.0, "self_backstep": 0.45, "desc_th": "สาดกระสุนเงิน 92° สโลว์ -38% พร้อมดีดตัวถอยหลัง 0.45 ช่อง!"},
+				{"key": "Q", "id": "rifle_w", "name_th": "Silver Scatter", "delivery": "instant_wave", "cd": 4.4, "range": 5.0, "dmg_mult": 2.18, "shape": "cone", "radius": 5.0, "arc_deg": 92.0, "windup": 0.16, "cc": "slow", "cc_sec": 1.7, "kb": 0.0, "self_backstep": 0.45, "desc_th": "สาดกระสุนเงิน 92° สโลว์ -38% พร้อมดีดตัวถอยหลัง 0.45 ช่อง!"},
 				{"key": "E", "id": "rifle_e", "name_th": "Rune Grenade", "delivery": "grenade_lob", "flight_dur": 0.34, "zone_dur": 3.20, "cd": 10.4, "range": 7.0, "dmg_mult": 3.20, "shape": "circle", "radius": 2.90, "windup": 0.16, "cc": "stun", "cc_sec": 0.45, "kb": 0.0, "desc_th": "โยนระเบิดรูนลอยโค้ง ระเบิดวงกว้าง 2.9 ชะงักศัตรู + ทิ้งวงหน่วงเวลา 3.2 วิ สโลว์ -45%!"},
 			],
 		},
@@ -138,19 +138,19 @@ static func _ensure_loaded() -> void:
 	_heads = {
 		"captain_hat": {
 			"id": "captain_hat", "slot": "head", "name_th": "มงกุฎอัศวิน·ล้างสตั๊น",
-			"role_id": "bruiser", "role_tag_th": "ยมทูตศึก", "short_stat_th": "ล้างสตั๊น+โล่20%",
-			"desc_th": "Passive ออโต้: ทุก 18 วิ ล้างสตั๊นทันที + กางโล่ศักดิ์สิทธิ์ 20% HP!",
-			"bonus_hp": 115, "bonus_armor": 14, "color": Color(0.18, 0.44, 0.96), "trim": Color(0.42, 0.76, 1.00), "dye_col": Color(0.18, 0.44, 0.96),
+			"role_id": "bruiser", "role_tag_th": "ยมทูตศึก", "short_stat_th": "ล้างสตั๊น+โล่16%",
+			"desc_th": "Passive ออโต้: ทุก 20 วิ ล้างสตั๊นทันที + กางโล่ศักดิ์สิทธิ์ 16% HP!",
+			"bonus_hp": 110, "bonus_armor": 13, "color": Color(0.18, 0.44, 0.96), "trim": Color(0.42, 0.76, 1.00), "dye_col": Color(0.18, 0.44, 0.96),
 			"craft_mats": {"emerald_wood": 3, "gold_scale": 2}, "specialty_city": "north",
-			"skill": {"key": "Passive", "id": "head_shield", "name_th": "Knight Aegis", "cd": 18.0, "dur": 3.0, "effect": "passive_cleanse_shield", "desc_th": "ทุก 18 วิ เมื่อโดนสตั๊นจะล้างสตั๊นอัตโนมัติ + กางโล่ 20% HP"},
+			"skill": {"key": "Passive", "id": "head_shield", "name_th": "Knight Aegis", "cd": 20.0, "dur": 3.0, "effect": "passive_cleanse_shield", "desc_th": "ทุก 20 วิ เมื่อโดนสตั๊นจะล้างสตั๊นอัตโนมัติ + กางโล่ 16% HP"},
 		},
 		"steam_goggles": {
 			"id": "steam_goggles", "slot": "head", "name_th": "หน้ากากรูน·คริ+ลดCD",
-			"role_id": "pierce", "role_tag_th": "ล่าปีศาจ", "short_stat_th": "คริ+10% ลดCD-12%",
-			"desc_th": "Passive ออโต้: คริ +10% + ลด CD สกิล Q/E -12% + ชาร์จสกิลไว +12%!",
-			"bonus_hp": 90, "bonus_armor": 10, "color": Color(1.00, 0.82, 0.20), "trim": Color(1.00, 0.92, 0.48), "dye_col": Color(1.00, 0.82, 0.20),
+			"role_id": "pierce", "role_tag_th": "ล่าปีศาจ", "short_stat_th": "คริ+14% ลดCD-14%",
+			"desc_th": "Passive ออโต้: คริ +14% + ลด CD สกิล Q/E -14% + ชาร์จสกิลไว +12%!",
+			"bonus_hp": 108, "bonus_armor": 12, "color": Color(1.00, 0.82, 0.20), "trim": Color(1.00, 0.92, 0.48), "dye_col": Color(1.00, 0.82, 0.20),
 			"craft_mats": {"steam_crystal": 3, "emerald_wood": 2}, "specialty_city": "east",
-			"skill": {"key": "Passive", "id": "head_focus", "name_th": "Rune Optics", "cd": 0.0, "dur": 0.0, "effect": "passive_crit_cdr", "desc_th": "ติดตัวตลอด: คริ +10% + ลด CD สกิล -12% + ชาร์จไว +12%"},
+			"skill": {"key": "Passive", "id": "head_focus", "name_th": "Rune Optics", "cd": 0.0, "dur": 0.0, "effect": "passive_crit_cdr", "desc_th": "ติดตัวตลอด: คริ +14% + ลด CD สกิล -14% + ชาร์จไว +12%"},
 		},
 		"ghost_hood": {
 			"id": "ghost_hood", "slot": "head", "name_th": "ฮู้ดเงาแวมไพร์·พรางตัว",
@@ -158,66 +158,66 @@ static func _ensure_loaded() -> void:
 			"desc_th": "Passive ออโต้: เลือด <30% พรางตัวในเงามืด 2 วิ + โล่ 14% + วิ่งไว +40%!",
 			"bonus_hp": 100, "bonus_armor": 11, "color": Color(0.94, 0.20, 0.26), "trim": Color(1.00, 0.48, 0.42), "dye_col": Color(0.94, 0.20, 0.26),
 			"craft_mats": {"moon_talisman": 3, "emerald_wood": 2}, "specialty_city": "west",
-			"skill": {"key": "Passive", "id": "head_vanish", "name_th": "Shadow Veil", "cd": 18.0, "dur": 2.0, "effect": "passive_lowhp_vanish", "desc_th": "ทุก 18 วิ เมื่อเลือด <30% พรางตัว+โล่หมอก 14% + วิ่งไว +40% + ฮิตหน้าแรง +25%"},
+			"skill": {"key": "Passive", "id": "head_vanish", "name_th": "Shadow Veil", "cd": 22.0, "dur": 2.0, "effect": "passive_lowhp_vanish", "desc_th": "ทุก 22 วิ เมื่อเลือด <30% พรางตัว+โล่หมอก 14% + วิ่งไว +40% + ฮิตหน้าแรง +25%"},
 		},
 		"medic_tricorne": {
 			"id": "medic_tricorne", "slot": "head", "name_th": "หมวกนักบวช·ฮีลออโต้",
 			"role_id": "healer", "role_tag_th": "จอมเวทรูน", "short_stat_th": "ฮีล+15% ฮีลออโต้",
-			"desc_th": "Passive ออโต้: พลังฮีล +15% + ทุก 18 วิ ฮีลตัวเอง/เพื่อนเลือด <55% ทันที 10% HP!",
+			"desc_th": "Passive ออโต้: พลังฮีล +15% + ทุก 20 วิ ฮีลตัวเอง/เพื่อนเลือด <55% ทันที 9% HP!",
 			"bonus_hp": 115, "bonus_armor": 12, "heal_bonus": 0.15, "color": Color(0.18, 0.88, 0.48), "trim": Color(0.46, 0.98, 0.70), "dye_col": Color(0.18, 0.88, 0.48),
 			"craft_mats": {"emerald_wood": 3, "moon_talisman": 2}, "specialty_city": "north",
-			"skill": {"key": "Passive", "id": "head_medic", "name_th": "Sacred Blessing", "cd": 18.0, "dur": 0.0, "effect": "passive_medic_pulse", "desc_th": "พลังฮีล +15% + ทุก 18 วิ ฮีลตัวเองหรือเพื่อนใกล้ตัวที่เลือด <55% ทันที 10% HP"},
+			"skill": {"key": "Passive", "id": "head_medic", "name_th": "Sacred Blessing", "cd": 20.0, "dur": 0.0, "effect": "passive_medic_pulse", "desc_th": "พลังฮีล +15% + ทุก 20 วิ ฮีลตัวเองหรือเพื่อนใกล้ตัวที่เลือด <55% ทันที 9% HP"},
 		},
 		"ironclad_helm": {
 			"id": "ironclad_helm", "slot": "head", "name_th": "หมวกเกราะปราสาทเหล็ก",
-			"role_id": "tank", "role_tag_th": "พาลาดินเกราะ", "short_stat_th": "เกราะ+24 โล่16%",
-			"desc_th": "Passive ออโต้: เกราะ +24 + ทุก 16 วิ โดนตีหนัก >12% กางโล่เหล็ก 16% HP!",
-			"bonus_hp": 130, "bonus_armor": 24, "color": Color(0.58, 0.62, 0.68), "trim": Color(0.80, 0.84, 0.90), "dye_col": Color(0.58, 0.62, 0.68),
+			"role_id": "tank", "role_tag_th": "พาลาดินเกราะ", "short_stat_th": "เกราะ+22 โล่14%",
+			"desc_th": "Passive ออโต้: เกราะ +22 + ทุก 18 วิ โดนตีหนัก >12% กางโล่เหล็ก 14% HP!",
+			"bonus_hp": 125, "bonus_armor": 22, "color": Color(0.58, 0.62, 0.68), "trim": Color(0.80, 0.84, 0.90), "dye_col": Color(0.58, 0.62, 0.68),
 			"craft_mats": {"steam_crystal": 3, "gold_scale": 2}, "specialty_city": "east",
-			"skill": {"key": "Passive", "id": "head_ironclad", "name_th": "Iron Fortress", "cd": 16.0, "dur": 4.0, "effect": "passive_heavy_shield", "desc_th": "ทุก 16 วิ เมื่อโดนตีหนัก >12% HP จะกางโล่เหล็ก 16% HP อัตโนมัติ"},
+			"skill": {"key": "Passive", "id": "head_ironclad", "name_th": "Iron Fortress", "cd": 18.0, "dur": 4.0, "effect": "passive_heavy_shield", "desc_th": "ทุก 18 วิ เมื่อโดนตีหนัก >12% HP จะกางโล่เหล็ก 14% HP อัตโนมัติ"},
 		},
 	}
 
 	_chests = {
 		"pirate_coat": {
 			"id": "pirate_coat", "slot": "chest", "name_th": "เสื้อคลุมแวมไพร์·ดูดเลือด",
-			"role_id": "assassin", "role_tag_th": "นักฆ่าเงา", "short_stat_th": "DMG+8% โล่6%·ดูดเลือด",
-			"desc_th": "สายล้วง (+8% DMG): โล่โลหิต 6% + สโลว์ + ดูดเลือด 26% + ตัดฮีลศัตรู -50%!",
-			"bonus_hp": 238, "bonus_armor": 19, "dmg_mult_mod": 1.07, "color": Color(0.94, 0.20, 0.26), "trim": Color(0.96, 0.78, 0.28), "dye_col": Color(0.94, 0.20, 0.26),
+			"role_id": "assassin", "role_tag_th": "นักฆ่าเงา", "short_stat_th": "DMG+7% ดูดเลือด·ตัดฮีล",
+			"desc_th": "สายล้วง (+7% DMG): สโลว์ + ตีดูดเลือด 22% + ตัดฮีลศัตรู -50%!",
+			"bonus_hp": 220, "bonus_armor": 17, "dmg_mult_mod": 1.07, "color": Color(0.94, 0.20, 0.26), "trim": Color(0.96, 0.78, 0.28), "dye_col": Color(0.94, 0.20, 0.26),
 			"craft_mats": {"gold_scale": 4, "emerald_wood": 3}, "specialty_city": "south",
-			"skill": {"key": "5", "id": "chest_lifesteal", "name_th": "Blood Curse", "cd": 18.5, "dur": 5.0, "effect": "lifesteal_push", "desc_th": "กางโล่โลหิต 6% + สโลว์+ตัดฮีลศัตรูรอบตัว -50% + ตีดูดเลือด 26% (5 วิ)"},
+			"skill": {"key": "5", "id": "chest_lifesteal", "name_th": "Blood Curse", "cd": 18.5, "dur": 5.0, "effect": "lifesteal_push", "desc_th": "สโลว์+ตัดฮีลศัตรูรอบตัว -50% + ตีดูดเลือด 22% (5 วิ)"},
 		},
 		"brass_plate": {
 			"id": "brass_plate", "slot": "chest", "name_th": "เกราะพาลาดิน·สะท้อนหนาม",
 			"role_id": "bruiser", "role_tag_th": "ยมทูตศึก", "short_stat_th": "ลดDMG29% สะท้อน",
 			"desc_th": "กึ่งแทงค์: ลดดาเมจที่ได้รับ 29% + สะท้อนดาเมจระยะประชิด 15%!",
-			"bonus_hp": 295, "bonus_armor": 27, "dmg_mult_mod": 0.93, "color": Color(0.18, 0.44, 0.96), "trim": Color(0.46, 0.78, 1.00), "dye_col": Color(0.18, 0.44, 0.96),
+			"bonus_hp": 285, "bonus_armor": 26, "dmg_mult_mod": 0.93, "color": Color(0.18, 0.44, 0.96), "trim": Color(0.46, 0.78, 1.00), "dye_col": Color(0.18, 0.44, 0.96),
 			"craft_mats": {"emerald_wood": 4, "gold_scale": 4}, "specialty_city": "north",
 			"skill": {"key": "5", "id": "chest_fortress", "name_th": "Thorn Aegis", "cd": 22.0, "dur": 4.0, "effect": "damage_reduce", "desc_th": "ลดดาเมจที่โดน 29% + สะท้อนระยะประชิด 15% (4 วิ)"},
 		},
 		"talisman_robe": {
 			"id": "talisman_robe", "slot": "chest", "name_th": "อาภรณ์รูนมืด·คลั่งเจาะเกราะ",
 			"role_id": "pierce", "role_tag_th": "ล่าปีศาจ", "short_stat_th": "ตีไว35% เจาะ28%",
-			"desc_th": "สายทำลายล้าง (+9% DMG): เร่งตีไว +35% + เจาะเกราะ +28%!",
-			"bonus_hp": 185, "bonus_armor": 14, "dmg_mult_mod": 1.09, "color": Color(1.00, 0.82, 0.20), "trim": Color(1.00, 0.94, 0.56), "dye_col": Color(1.00, 0.82, 0.20),
+			"desc_th": "สายทำลายล้าง (+10% DMG): เร่งตีไว +35% + เจาะเกราะ +28%!",
+			"bonus_hp": 195, "bonus_armor": 15, "dmg_mult_mod": 1.10, "color": Color(1.00, 0.82, 0.20), "trim": Color(1.00, 0.94, 0.56), "dye_col": Color(1.00, 0.82, 0.20),
 			"craft_mats": {"moon_talisman": 4, "steam_crystal": 3}, "specialty_city": "west",
 			"skill": {"key": "5", "id": "chest_frenzy", "name_th": "Rune Frenzy", "cd": 19.0, "dur": 5.0, "effect": "atk_frenzy", "desc_th": "ตีไว +35% + ดาเมจ +18% + เจาะเกราะ 28% (5 วิ)"},
 		},
 		"herbal_coat": {
 			"id": "herbal_coat", "slot": "chest", "name_th": "เสื้อนักบวช·วงเวทฟื้นฟู",
-			"role_id": "healer", "role_tag_th": "จอมเวทรูน", "short_stat_th": "วงฮีลหมู่ 32%HP",
-			"desc_th": "สายซัพพอร์ต: กางวงเวทมรกต 4 วิ ฮีลทั้งปาร์ตี้ 32% HP + ล้างสโลว์!",
-			"bonus_hp": 245, "bonus_armor": 17, "dmg_mult_mod": 1.00, "heal_bonus": 0.10, "color": Color(0.18, 0.88, 0.48), "trim": Color(0.46, 1.00, 0.68), "dye_col": Color(0.18, 0.88, 0.48),
+			"role_id": "healer", "role_tag_th": "จอมเวทรูน", "short_stat_th": "วงฮีลหมู่ 26%HP",
+			"desc_th": "สายซัพพอร์ต: กางวงเวทมรกต 4 วิ ฮีลทั้งปาร์ตี้ 26% HP + ล้างสโลว์!",
+			"bonus_hp": 238, "bonus_armor": 17, "dmg_mult_mod": 1.00, "heal_bonus": 0.10, "color": Color(0.18, 0.88, 0.48), "trim": Color(0.46, 1.00, 0.68), "dye_col": Color(0.18, 0.88, 0.48),
 			"craft_mats": {"emerald_wood": 4, "moon_talisman": 3}, "specialty_city": "north",
-			"skill": {"key": "5", "id": "chest_heal_zone", "name_th": "Sanctuary Circle", "cd": 21.0, "dur": 4.0, "effect": "heal_zone", "desc_th": "กางวงเวทฮีล 4 วิ ฟื้นเลือดตัวเองและเพื่อนสูงสุด 5 คน (32% HP)"},
+			"skill": {"key": "5", "id": "chest_heal_zone", "name_th": "Sanctuary Circle", "cd": 21.0, "dur": 4.0, "effect": "heal_zone", "desc_th": "กางวงเวทฮีล 4 วิ ฟื้นเลือดตัวเองและเพื่อนสูงสุด 5 คน (26% HP)"},
 		},
 		"bastion_cuirass": {
 			"id": "bastion_cuirass", "slot": "chest", "name_th": "เกราะป้อมปราสาท·โล่หมู่",
-			"role_id": "tank", "role_tag_th": "พาลาดินเกราะ", "short_stat_th": "เกราะ+36 โล่หมู่",
-			"desc_th": "แทงค์ปราสาท (+36 เกราะ): โล่ 22% + ลดดาเมจ 38% + แจกโล่เพื่อน + ยั่วยุมอน!",
-			"bonus_hp": 330, "bonus_armor": 36, "dmg_mult_mod": 0.88, "color": Color(0.58, 0.62, 0.68), "trim": Color(0.82, 0.86, 0.92), "dye_col": Color(0.58, 0.62, 0.68),
+			"role_id": "tank", "role_tag_th": "พาลาดินเกราะ", "short_stat_th": "เกราะ+34 โล่หมู่",
+			"desc_th": "แทงค์ปราสาท (+34 เกราะ): โล่ 18% + ลดดาเมจ 36% + แจกโล่เพื่อน + ยั่วยุ!",
+			"bonus_hp": 315, "bonus_armor": 34, "dmg_mult_mod": 0.88, "color": Color(0.58, 0.62, 0.68), "trim": Color(0.82, 0.86, 0.92), "dye_col": Color(0.58, 0.62, 0.68),
 			"craft_mats": {"steam_crystal": 4, "gold_scale": 4}, "specialty_city": "east",
-			"skill": {"key": "5", "id": "chest_bastion", "name_th": "Bastion Taunt", "cd": 22.0, "dur": 4.0, "effect": "bastion_taunt", "desc_th": "โล่ 22% + ลดดาเมจ 38% + แจกโล่เพื่อนรอบตัว 12% + ยั่วยุศัตรู (4 วิ)"},
+			"skill": {"key": "5", "id": "chest_bastion", "name_th": "Bastion Taunt", "cd": 22.0, "dur": 4.0, "effect": "bastion_taunt", "desc_th": "โล่ 18% + ลดดาเมจ 36% + แจกโล่เพื่อนรอบตัว 10% + ยั่วยุศัตรู (4 วิ)"},
 		},
 	}
 
@@ -240,19 +240,19 @@ static func _ensure_loaded() -> void:
 		},
 		"wave_boots": {
 			"id": "wave_boots", "slot": "boots", "name_th": "บูทเลือดศักดิ์สิทธิ์·พุ่งฮีล",
-			"role_id": "bruiser", "role_tag_th": "ยมทูตศึก", "short_stat_th": "พุ่ง+เด้งเลือด9%",
-			"desc_th": "พุ่งหลบอมตะ + ฟื้นฟูเลือด 9% HP ทันที!",
+			"role_id": "bruiser", "role_tag_th": "ยมทูตศึก", "short_stat_th": "พุ่ง+เด้งเลือด7%",
+			"desc_th": "พุ่งหลบอมตะ + ฟื้นฟูเลือด 7% HP ทันที!",
 			"bonus_hp": 90, "bonus_armor": 9, "move_bonus": 0.48, "is_dash": true, "color": Color(0.18, 0.44, 0.96), "dye_col": Color(0.18, 0.44, 0.96),
 			"craft_mats": {"gold_scale": 3, "moon_talisman": 2}, "specialty_city": "south",
-			"skill": {"key": "Space", "id": "boot_heal", "name_th": "Blood Surge", "cd": 7.5, "dist": 3.0, "iframe": 0.34, "effect": "dash_heal", "desc_th": "พุ่งหลบอมตะ + ฟื้นเลือด 9% ทันที"},
+			"skill": {"key": "Space", "id": "boot_heal", "name_th": "Blood Surge", "cd": 7.5, "dist": 3.0, "iframe": 0.34, "effect": "dash_heal", "desc_th": "พุ่งหลบอมตะ + ฟื้นเลือด 7% ทันที"},
 		},
 		"medic_stride_boots": {
 			"id": "medic_stride_boots", "slot": "boots", "name_th": "บูทนักบุญ·วิ่งฮีลหมู่",
-			"role_id": "healer", "role_tag_th": "จอมเวทรูน", "short_stat_th": "วิ่ง45%+ฮีล14%",
-			"desc_th": "ไม่พุ่ง! ล้างสโลว์ + วิ่งไว +45% (3.2 วิ) + ฮีลเพื่อนรอบตัว 14% HP!",
+			"role_id": "healer", "role_tag_th": "จอมเวทรูน", "short_stat_th": "วิ่ง45%+ฮีล11%",
+			"desc_th": "ไม่พุ่ง! ล้างสโลว์ + วิ่งไว +45% (3.2 วิ) + ฮีลเพื่อนรอบตัว 11% HP!",
 			"bonus_hp": 95, "bonus_armor": 10, "move_bonus": 0.50, "is_dash": false, "color": Color(0.18, 0.88, 0.48), "dye_col": Color(0.18, 0.88, 0.48),
 			"craft_mats": {"emerald_wood": 2, "moon_talisman": 2}, "specialty_city": "north",
-			"skill": {"key": "Space", "id": "boot_medic_stride", "name_th": "Saint Stride", "cd": 9.5, "dist": 0.0, "iframe": 0.0, "effect": "medic_stride", "desc_th": "ล้างสโลว์ + วิ่งไว +45% นาน 3.2 วิ + ฮีลตัวเองและเพื่อนรอบตัว 14% HP"},
+			"skill": {"key": "Space", "id": "boot_medic_stride", "name_th": "Saint Stride", "cd": 9.5, "dist": 0.0, "iframe": 0.0, "effect": "medic_stride", "desc_th": "ล้างสโลว์ + วิ่งไว +45% นาน 3.2 วิ + ฮีลตัวเองและเพื่อนรอบตัว 11% HP"},
 		},
 		"iron_anchor_boots": {
 			"id": "iron_anchor_boots", "slot": "boots", "name_th": "บูทปราการเหล็ก·กันสตั๊น",
@@ -437,7 +437,14 @@ static func compute_loadout_stats(
 		+ float(c_def.get("bonus_hp", 180)) * m
 		+ float(b_def.get("bonus_hp", 65)) * m
 	))
-	var dmg: float = float(w_def.get("base_dmg", 34)) * m * float(c_def.get("dmg_mult_mod", 1.0))
+	# Anti-Ranged-Tank Exploit: Ranged weapons wearing heavy Paladin/Bastion plate trade -8%..-14% weapon damage for survivability!
+	var ranged_tank_pen: float = 1.0
+	if bool(w_def.get("is_ranged", false)):
+		if chest_id == "bastion_cuirass":
+			ranged_tank_pen = 0.86
+		elif chest_id == "brass_plate":
+			ranged_tank_pen = 0.92
+	var dmg: float = float(w_def.get("base_dmg", 34)) * m * float(c_def.get("dmg_mult_mod", 1.0)) * ranged_tank_pen
 	var armor: float = (
 		float(w_def.get("bonus_armor", 10)) * am
 		+ float(h_def.get("bonus_armor", 10)) * am

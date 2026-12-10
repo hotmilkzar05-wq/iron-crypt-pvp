@@ -970,7 +970,7 @@ func _get_small_pvp_dampening_mult() -> float:
 
 func _grant_shield(target: Dictionary, raw_shield: float) -> void:
 	var damp: float = _get_small_pvp_dampening_mult()
-	var max_sh: float = float(target.get("max_hp", 1000)) * 0.40 # Guardrail #2: Shield Cap 40% Max HP!
+	var max_sh: float = float(target.get("max_hp", 1000)) * 0.35 # 200v200 Guardrail: Shield Cap 35% Max HP!
 	var eff_sh: float = minf(max_sh, raw_shield * damp)
 	target["shield"] = minf(max_sh, maxf(float(target.get("shield", 0.0)), eff_sh))
 
@@ -995,12 +995,12 @@ func _apply_heal(healer: Dictionary, target: Dictionary, raw_heal: float, is_aoe
 		# Safeguard #1: PvP Self-Heal Penalty (70% self / 100% ally) -> prevents 1v1 immortal healer stall!
 		if not healer.is_empty() and int(healer.get("uid", -1)) == int(target.get("uid", -2)):
 			eff *= 0.70
-		# Safeguard #2: PvP/GvG AoE Heal Stacking DR (100% -> 55% -> 25% across healers in 4s -> stops 4-Healer Bunker!)
+		# Safeguard #2 (200v200 Healing Sickness DR): 100% -> 60% -> 30% -> 15% across healers in 3.5s -> stops Multi-Healer Deathball!
 		if is_aoe_heal and not healer.is_empty():
 			var hrec: Dictionary = target.get("recent_healers", {})
 			var huid: int = int(healer.get("uid", -1))
 			for hk in hrec.keys():
-				if sim_time - float(hrec[hk]) > 4.0:
+				if sim_time - float(hrec[hk]) > 3.5:
 					hrec.erase(hk)
 			var other_cnt: int = 0
 			for hk in hrec.keys():
@@ -1009,9 +1009,11 @@ func _apply_heal(healer: Dictionary, target: Dictionary, raw_heal: float, is_aoe
 			hrec[huid] = sim_time
 			target["recent_healers"] = hrec
 			if other_cnt == 1:
-				eff *= 0.55
-			elif other_cnt >= 2:
-				eff *= 0.25
+				eff *= 0.60
+			elif other_cnt == 2:
+				eff *= 0.30
+			elif other_cnt >= 3:
+				eff *= 0.15
 		# Safeguard #3 (ZvZ Anti-Deathball): Max Heal Cap 7.5% Max HP / sec in PvP/GvG (PvE stays 100% uncapped!)
 		var cap_per_sec: float = float(target["max_hp"]) * 0.075
 		var hwin_t: float = float(target.get("pvp_heal_win_t", -99.0))
@@ -1082,7 +1084,7 @@ func get_unit_gear_defs(u: Dictionary) -> Dictionary:
 
 func get_unit_crit_chance(u: Dictionary) -> float:
 	var st: Dictionary = get_unit_gear_defs(u)
-	var hat_crit: float = 0.10 if str(u.get("head_id", "")) == "steam_goggles" else 0.0
+	var hat_crit: float = 0.14 if str(u.get("head_id", "")) == "steam_goggles" else 0.0
 	var roul_c: float = roulette.get_crit_bonus(gvg_sim.active) if int(u.get("uid", -1)) == 0 else 0.0
 	var ro_crit: float = float(get_hero_ro_bonuses()["crit_chance_add"]) if int(u.get("uid", -1)) == 0 else 0.0
 	var style_c: float = float(get_style_rank_info().get("crit_add", 0.0)) if (int(u.get("uid", -1)) == 0 and not _has_pvp_context()) else 0.0
@@ -1480,12 +1482,12 @@ func _apply_cc(target: Dictionary, cc_type: String, sec: float) -> void:
 		return
 	if float(target.get("whirlwind_t", 0.0)) > 0.0 and cc_type in ["slow", "heavy_slow"]:
 		return
-	# Captain Hat Automatic Passive: ALL real-player fighters (Hero, Blue & Red!) auto-cleanse stun + 20% shield / 18s!
+	# Captain Hat Automatic Passive: ALL real-player fighters (Hero, Blue & Red!) auto-cleanse stun + 16% shield / 20s!
 	if is_pf_tgt and cc_type in ["stun", "armor_stun"]:
 		var head_id_cc: String = str(craft_sim.equipped["head"].get("item_id", "")) if int(target.get("uid", -1)) == 0 else str(target.get("head_id", ""))
 		if head_id_cc == "captain_hat" and float(target.get("hat_passive_cd", 0.0)) <= 0.0:
-			target["hat_passive_cd"] = 18.0
-			target["shield"] = maxf(float(target.get("shield", 0.0)), float(target["max_hp"]) * 0.20)
+			target["hat_passive_cd"] = 20.0
+			_grant_shield(target, float(target["max_hp"]) * 0.16)
 			if show_cc_txt:
 				_push_sfx("dodge")
 			_set_skill_shout(target, "ตราอัศวินคุ้มภัย!", Color(0.56, 0.94, 1.00), 1.25)
@@ -1532,6 +1534,12 @@ func _apply_cc(target: Dictionary, cc_type: String, sec: float) -> void:
 				if str(skill_vfx[vi].get("kind", "")) == "whirlwind" and int(skill_vfx[vi].get("owner_uid", -998)) == st_uid:
 					skill_vfx.remove_at(vi)
 		# Diegetic Stun: shown purely via 3D dizzy stagger & head wobble (ZERO floating status text!)
+	elif cc_type == "pull":
+		# 200v200 Anti-Chain-Hook Guardrail: being Hook-Pulled grants 2.5s Hard CC/Pull Immunity so 10 Scythes never ping-pong 1 player!
+		target["cc_dr_stack"] = dr_stack + 1
+		target["cc_dr_t"] = 8.0
+		if _has_pvp_context():
+			target["cc_immune_t"] = maxf(float(target.get("cc_immune_t", 0.0)), 2.5)
 	elif cc_type == "heavy_slow":
 		target["heavy_slow_t"] = maxf(float(target.get("heavy_slow_t", 0.0)), eff_s)
 		target["slow_t"] = maxf(float(target["slow_t"]), eff_s)
@@ -1691,7 +1699,7 @@ func _apply_damage(target: Dictionary, raw_dmg: float, attacker: Dictionary, is_
 			attacker["last_hitstop_t"] = sim_time
 			attacker["hitstop_t"] = maxf(float(attacker.get("hitstop_t", 0.0)), 0.044 if prefix == "คอมโบ3!" else 0.030)
 		if float(attacker.get("buff_lifesteal_t", 0.0)) > 0.0:
-			var ls_h: int = maxi(4, int(round(float(disp_d) * 0.25)))
+			var ls_h: int = maxi(4, int(round(float(disp_d) * 0.22)))
 			attacker["hp"] = mini(int(attacker["max_hp"]), int(attacker["hp"]) + ls_h)
 			buff_orbs.append({
 				"kind": "lifesteal_heal", "start": tpos_n, "col": Color(0.30, 0.98, 0.50),
@@ -1699,7 +1707,7 @@ func _apply_damage(target: Dictionary, raw_dmg: float, attacker: Dictionary, is_
 				"is_lv2": false, "heal_amt": ls_h,
 			})
 		if float(attacker.get("mech_active_t", 0.0)) <= 0.0:
-			attacker["mech_gauge"] = minf(100.0, float(attacker.get("mech_gauge", 0.0)) + 4.2)
+			add_mech_gauge(attacker, 4.2)
 		var atk_dir_n: Vector2 = (tpos_n - (attacker["pos"] as Vector2)).normalized() if tpos_n.distance_squared_to(attacker["pos"] as Vector2) > 0.001 else Vector2.RIGHT
 		if prefix == "คอมโบ3!":
 			_push_sfx("finisher_hit")
@@ -1928,8 +1936,8 @@ func _apply_damage(target: Dictionary, raw_dmg: float, attacker: Dictionary, is_
 			_push_skill_vfx({"kind": "hat_vanish", "from": target["pos"] as Vector2, "to": target["pos"] as Vector2, "radius": 2.1, "col": Color(0.86, 0.24, 0.44), "owner_uid": int(target["uid"]), "life": 0.68, "max_life": 0.68})
 			_spawn_hit_sparks(target["pos"] as Vector2, Vector2.UP, Color(0.80, 0.52, 1.0), 10 if is_player_tgt else 5, is_player_tgt)
 		elif head_id_p == "ironclad_helm" and float(dmg_i) >= float(target["max_hp"]) * 0.12 and float(target.get("hat_passive_cd", 0.0)) <= 0.0:
-			target["hat_passive_cd"] = 16.0
-			_grant_shield(target, float(target["max_hp"]) * 0.16)
+			target["hat_passive_cd"] = 18.0
+			_grant_shield(target, float(target["max_hp"]) * 0.14)
 			if is_player_tgt or (not gvg_sim.active):
 				_push_sfx("shield_hit")
 			_set_skill_shout(target, "ปราการเหล็กกอธิก!", Color(0.84, 0.92, 1.00), 1.25)
@@ -2245,6 +2253,9 @@ func add_mech_gauge(u: Dictionary, amount: float) -> void:
 	if u.is_empty() or float(u.get("mech_active_t", 0.0)) > 0.0:
 		return
 	var eff_amt: float = amount
+	# Rare & Epic PvP/GvG Mech [R]: ~3x slower gauge buildup in PvP so transforming feels like a true clutch ultimate!
+	if _has_pvp_context() and eff_amt > 0.0:
+		eff_amt *= 0.36
 	if int(u.get("uid", -1)) == 0 and roulette != null and eff_amt > 0.0:
 		eff_amt *= roulette.get_mech_gauge_mult(gvg_sim.active)
 	var prev_g: float = float(u.get("mech_gauge", 0.0))
@@ -2288,7 +2299,8 @@ func trigger_fighter_mech_transform(u: Dictionary) -> bool:
 	u["mech_gauge"] = 0.0
 	u["overdrive"] = 0.0
 	u["mech_ready_announced"] = false
-	var eff_mech_dur: float = MechReg.MECH_DURATION_SEC + (float(get_hero_ro_bonuses().get("mech_dur_add", 0.0)) if int(u.get("uid", -1)) == 0 else 0.0)
+	var base_mech_dur: float = MechReg.MECH_PVP_DURATION_SEC if _has_pvp_context() else MechReg.MECH_DURATION_SEC
+	var eff_mech_dur: float = base_mech_dur + (float(get_hero_ro_bonuses().get("mech_dur_add", 0.0)) if int(u.get("uid", -1)) == 0 else 0.0)
 	u["mech_transform_t"] = MechReg.MECH_TRANSFORM_SEC
 	u["mech_transform_swapped"] = false
 	u["mech_active_t"] = eff_mech_dur + MechReg.MECH_TRANSFORM_SEC
@@ -2648,12 +2660,13 @@ func execute_fighter_skill(u: Dictionary, slot_idx: int, aim_pos: Vector2, charg
 		var delivery: String = str(sk.get("delivery", "ground_zone"))
 		var head_id_u: String = str(craft_sim.equipped["head"].get("item_id", "")) if is_orig_hero else str(u.get("head_id", ""))
 		var pet_id_u: String = str(craft_sim.equipped["pet"].get("item_id", "")) if is_orig_hero else str(u.get("pet_id", ""))
-		var hat_cdr: float = 0.12 if head_id_u == "steam_goggles" else 0.0
+		var hat_cdr: float = 0.14 if head_id_u == "steam_goggles" else 0.0
 		var pet_cdr: float = 0.05 if pet_id_u == "clockwork_parrot" else 0.0
 		var roul_cdr: float = roulette.get_cdr_bonus(gvg_sim.active) if is_orig_hero else 0.0
 		var ro_int_cdr: float = float(get_hero_ro_bonuses()["skill_cdr_add"]) if is_orig_hero else 0.0
 		var cdr_mult: float = maxf(0.60, 1.0 - hat_cdr - pet_cdr - roul_cdr - ro_int_cdr)
-		var eff_cd_v: float = 0.0 if free_now else float(sk["cd"]) * cdr_mult
+		var pvp_cd_m: float = 1.55 if _has_pvp_context() else 1.0
+		var eff_cd_v: float = 0.0 if free_now else float(sk["cd"]) * cdr_mult * pvp_cd_m
 		cds[slot_idx] = eff_cd_v
 		var mcds: Array = u.get("skill_max_cds", [4.4, 10.4, 1.0, 1.0, 18.5, 6.5, 14.0])
 		if slot_idx < mcds.size():
@@ -2945,7 +2958,8 @@ func execute_fighter_skill(u: Dictionary, slot_idx: int, aim_pos: Vector2, charg
 	# Chest Skill [4] (Pirate Coat Lifesteal / Brass Plate Fortress DR / Talisman Robe Frenzy)
 	if slot_idx == 4:
 		var csk: Dictionary = st["chest_def"]["skill"]
-		var c_cd_v: float = 0.0 if free_now else float(csk["cd"])
+		var pvp_chest_m: float = 1.45 if _has_pvp_context() else 1.0
+		var c_cd_v: float = 0.0 if free_now else float(csk["cd"]) * pvp_chest_m
 		cds[4] = c_cd_v
 		var mcds4: Array = u.get("skill_max_cds", [4.4, 10.4, 1.0, 1.0, 18.5, 6.5, 14.0])
 		if mcds4.size() > 4: mcds4[4] = maxf(0.1, c_cd_v); u["skill_max_cds"] = mcds4
@@ -2964,15 +2978,13 @@ func execute_fighter_skill(u: Dictionary, slot_idx: int, aim_pos: Vector2, charg
 				"bastion_taunt":  _push_sfx("chest_bastion")
 				_:                _push_sfx("chest_paladin")
 		if eff == "lifesteal_push":
-			# Pirate Coat Counter Wheel: 6% Blood-Barrier Shield + Lifesteal 26% + Slow + Anti-Heal (-50% for 5s)!
+			# Pirate Coat Counter Wheel: Lifesteal 22% + Slow + Anti-Heal (-50% for 5s, zero free tank shield)!
 			u["buff_lifesteal_t"] = float(csk["dur"])
-			_grant_shield(u, float(u["max_hp"]) * 0.06)
 			_push_skill_vfx({"kind": "chest_pulse", "style": "blood_curse", "from": hpos, "to": hpos, "radius": 4.2, "col": Color(0.96, 0.24, 0.34), "owner_uid": u_uid, "life": 0.62, "max_life": 0.62})
 			for en in get_enemy_targets_in_radius(u, hpos, 4.4):
 				if (en["pos"] as Vector2).distance_to(hpos) <= 4.2:
 					_apply_cc(en, "slow", 2.0)
 					en["anti_heal_t"] = maxf(float(en.get("anti_heal_t", 0.0)), 5.0)
-					# Diegetic Poison/Anti-Heal: shown purely via 3D hunched toxic shiver & purple-green tint!
 		elif eff == "damage_reduce":
 			u["buff_dr_t"] = float(csk["dur"])
 			_push_skill_vfx({"kind": "chest_pulse", "style": "thorns_aegis", "from": hpos, "to": hpos, "radius": 2.4, "col": Color(1.00, 0.82, 0.28), "owner_uid": u_uid, "life": 0.68, "max_life": 0.68})
@@ -2980,22 +2992,26 @@ func execute_fighter_skill(u: Dictionary, slot_idx: int, aim_pos: Vector2, charg
 			u["buff_frenzy_t"] = float(csk["dur"])
 			_push_skill_vfx({"kind": "chest_pulse", "style": "frenzy_burst", "from": hpos, "to": hpos, "radius": 2.6, "col": Color(0.76, 0.42, 1.00), "owner_uid": u_uid, "life": 0.64, "max_life": 0.64})
 		elif eff == "heal_zone":
-			# Sea-Doctor Emerald Healing Sanctuary (4.0s, 4 ticks = 32% HP total + slow cleanse, Cap 6 in PvP/GvG!)
+			# Sea-Doctor Emerald Healing Sanctuary (4.0s, 4 ticks = 26% HP total + slow cleanse, Cap 5 in PvP/GvG!)
 			u["slow_t"] = 0.0; u["heavy_slow_t"] = 0.0
 			heal_zones.append({
 				"owner_ref": u, "owner_side": get_unit_side(u), "pos": hpos, "radius": 3.8,
 				"life": float(csk["dur"]), "max_life": float(csk["dur"]), "next_tick": 0.05,
-				"heal_pct_per_tick": 0.08, "col": Color(0.28, 0.96, 0.56),
+				"heal_pct_per_tick": 0.065, "col": Color(0.28, 0.96, 0.56),
 			})
 		elif eff == "bastion_taunt":
-			# Bastion Cuirass (Anti-Ignore-The-Tank): 22% Shield + 38% DR + 12% Ally Guard Shield + Slow/Taunt!
+			# Bastion Cuirass (Anti-Ignore-The-Tank): 18% Shield + 36% DR + 10% Ally Guard Shield + Slow/Taunt!
 			u["buff_bastion_t"] = float(csk["dur"])
-			_grant_shield(u, float(u["max_hp"]) * 0.22)
+			_grant_shield(u, float(u["max_hp"]) * 0.18)
 			_push_skill_vfx({"kind": "chest_pulse", "style": "bastion_taunt", "from": hpos, "to": hpos, "radius": 4.6, "col": Color(0.84, 0.90, 1.00), "owner_uid": u_uid, "life": 0.68, "max_life": 0.68})
+			var sh_cnt: int = 0
 			for al_g in get_ally_targets_in_radius(u, hpos, 4.6):
 				if int(al_g["uid"]) != int(u["uid"]) and (al_g["pos"] as Vector2).distance_to(hpos) <= 4.5:
-					_grant_shield(al_g, float(al_g["max_hp"]) * 0.12)
+					_grant_shield(al_g, float(al_g["max_hp"]) * 0.10)
 					_push_skill_vfx({"kind": "heal_pulse", "from": al_g["pos"] as Vector2, "to": al_g["pos"] as Vector2, "radius": 1.65, "col": Color(0.88, 0.92, 1.00), "owner_uid": int(al_g["uid"]), "life": 0.52, "max_life": 0.52})
+					sh_cnt += 1
+					if _has_pvp_context() and sh_cnt >= 5:
+						break
 			for en in get_enemy_targets_in_radius(u, hpos, 4.8):
 				if (en["pos"] as Vector2).distance_to(hpos) <= 4.6:
 					if get_unit_side(en) == "pve_mob":
@@ -3014,7 +3030,8 @@ func execute_fighter_skill(u: Dictionary, slot_idx: int, aim_pos: Vector2, charg
 		var bdef: Dictionary = st["boots_def"]
 		var bsk: Dictionary = bdef["skill"]
 		var dash_cdr_m: float = (1.0 - float(get_hero_ro_bonuses()["dash_cdr_add"])) if is_orig_hero else 1.0
-		var b_cd_v: float = 0.0 if free_now else float(bsk["cd"]) * dash_cdr_m
+		var pvp_boot_m: float = 1.55 if _has_pvp_context() else 1.0
+		var b_cd_v: float = 0.0 if free_now else float(bsk["cd"]) * dash_cdr_m * pvp_boot_m
 		cds[5] = b_cd_v
 		var mcds5: Array = u.get("skill_max_cds", [4.4, 10.4, 1.0, 1.0, 18.5, 6.5, 14.0])
 		if mcds5.size() > 5: mcds5[5] = maxf(0.1, b_cd_v); u["skill_max_cds"] = mcds5
@@ -3026,7 +3043,7 @@ func execute_fighter_skill(u: Dictionary, slot_idx: int, aim_pos: Vector2, charg
 		_set_skill_shout(u, "%s!" % b_nm_clean, shout_c_bt, 1.25)
 		var boost_ch: float = lerpf(1.00, 1.20, ch_r)
 		if eff == "medic_stride":
-			# NON-DASH HEALER BOOTS: +45% Sprint (3.2s) + AoE 14% Heal to self & nearby allies! (NO roll pose!)
+			# NON-DASH HEALER BOOTS: +45% Sprint (3.2s) + AoE 11% Heal to self & nearby allies! (NO roll pose!)
 			u["boot_anim_t"] = 0.34
 			u["boot_anim_kind"] = "medic_stride"
 			_set_skill_cd_hold(u, 5, 0.0 if free_now else 0.34)
@@ -3037,7 +3054,7 @@ func execute_fighter_skill(u: Dictionary, slot_idx: int, aim_pos: Vector2, charg
 			var ms_cnt: int = 0
 			for al_h in get_ally_targets_in_radius(u, hpos, 4.4):
 				if (al_h["pos"] as Vector2).distance_to(hpos) <= 4.2:
-					_apply_heal(u, al_h, float(al_h["max_hp"]) * 0.14 * boost_ch, true, "")
+					_apply_heal(u, al_h, float(al_h["max_hp"]) * 0.11 * boost_ch, true, "")
 					ms_cnt += 1
 					if _has_pvp_context() and ms_cnt >= 5:
 						break
@@ -3085,15 +3102,16 @@ func execute_fighter_skill(u: Dictionary, slot_idx: int, aim_pos: Vector2, charg
 				if (en["pos"] as Vector2).distance_to(p_start) <= 3.2:
 					_apply_cc(en, "slow", 2.2)
 		elif eff == "dash_heal":
-			_apply_heal(u, u, float(u["max_hp"]) * 0.09, false, "")
+			_apply_heal(u, u, float(u["max_hp"]) * 0.07, false, "")
 			if is_player_u:
 				_push_sfx("heal")
 			_push_skill_vfx({"kind": "heal_pulse", "from": hpos, "to": hpos, "radius": 2.1, "col": Color(0.32, 0.96, 0.72), "owner_uid": u_uid, "life": 0.56, "max_life": 0.56})
 		return true
 
-	# Potion Slot [6] — Emergency Heal (+35% HP * VIT bonus + 18% Shield, 14s CD; respects PvP Anti-Heal & 1v1 Dampening!)
+	# Potion Slot [6] — Emergency Heal (+35% HP * VIT bonus + 14% Shield; 20s CD in PvP / 14s in PvE!)
 	if slot_idx == 6:
-		var p_cd_v: float = 0.0 if free_now else 14.0
+		var base_pot_cd: float = 20.0 if _has_pvp_context() else 14.0
+		var p_cd_v: float = 0.0 if free_now else base_pot_cd
 		cds[6] = p_cd_v
 		var mcds6: Array = u.get("skill_max_cds", [4.4, 10.4, 1.0, 1.0, 18.5, 6.5, 14.0])
 		if mcds6.size() > 6: mcds6[6] = maxf(0.1, p_cd_v); u["skill_max_cds"] = mcds6
@@ -3103,7 +3121,7 @@ func execute_fighter_skill(u: Dictionary, slot_idx: int, aim_pos: Vector2, charg
 		var pot_mult: float = (0.60 if float(u.get("anti_heal_t", 0.0)) > 0.0 else 1.0) * _get_small_pvp_dampening_mult() * vit_pot_m
 		var heal_amt: int = int(round(float(u["max_hp"]) * 0.35 * pot_mult))
 		u["hp"] = mini(int(u["max_hp"]), int(u["hp"]) + heal_amt)
-		_grant_shield(u, float(u["max_hp"]) * 0.18)
+		_grant_shield(u, float(u["max_hp"]) * 0.14)
 		if is_player_u:
 			_push_sfx("potion_heal")
 			_spawn_dmg_num(hpos, "+%d" % heal_amt, Color(0.30, 0.98, 0.48), false, false, "heal")

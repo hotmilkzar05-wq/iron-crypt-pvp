@@ -133,7 +133,7 @@ static func _draw_player_foot_hud(ci: CanvasItem, cam: Camera3D, font: Font, u: 
 	if cam.is_position_behind(foot_p3):
 		return
 	var foot_sp: Vector2 = cam.unproject_position(foot_p3)
-	var head_y_off: float = 1.78 if in_mech else 1.28
+	var head_y_off: float = 1.48 if in_mech else 1.24
 	var head_p3: Vector3 = sim_to_3d(u["pos"] as Vector2, elev_u + head_y_off)
 	var head_sp: Vector2 = cam.unproject_position(head_p3) if not cam.is_position_behind(head_p3) else (foot_sp + Vector2(0.0, -56.0))
 
@@ -177,13 +177,7 @@ static func _draw_player_foot_hud(ci: CanvasItem, cam: Camera3D, font: Font, u: 
 
 	# 3. BIG Crisp Overhead Nameplate (15px!) + Real Glowing 5-Pointed Vector Gold Star ONLY on Real Human Players!
 	var is_human: bool = is_local or (not bool(u.get("is_bot", true)))
-	var base_nm: String = ""
-	if in_mech:
-		var mnm: String = str(MechReg.get_mech(str(u.get("mech_id", "blade_bot"))).get("name_th", "หุ่นรูน"))
-		base_nm = "[MECH] %s" % mnm.substr(0, 14)
-	else:
-		base_nm = str(u.get("name_th", "อัศวินของคุณ" if is_local else "พันธมิตร"))
-	var nm: String = base_nm
+	var nm: String = str(u.get("name_th", "อัศวินของคุณ" if is_local else "พันธมิตร"))
 	var name_fs: int = 15 if gvg_overhead else 13
 	var nw: float = font.get_string_size(nm, HORIZONTAL_ALIGNMENT_LEFT, -1, name_fs).x
 	var ny: float = (head_sp.y - 6.0) if gvg_overhead else (my + 16.0)
@@ -203,10 +197,9 @@ static func _draw_player_foot_hud(ci: CanvasItem, cam: Camera3D, font: Font, u: 
 			pts.append(sc_st + Vector2(cos(sa) * sr, sin(sa) * sr))
 		ci.draw_colored_polygon(pts, Color(1.0, 0.90, 0.24, 1.0))
 	ci.draw_string(font, Vector2(pill_x + 7.0 + star_pad, ny), nm, HORIZONTAL_ALIGNMENT_LEFT, -1, name_fs, nc)
-	# 4. Enemy-only Status Pill above Overhead Name (zero noisy incoming CC text shouts on local player!)
-	if not is_local:
-		var pill_y: float = (ny - float(name_fs) - 14.0) if gvg_overhead else (by - 18.0)
-		_draw_unit_status_pill(ci, font, head_sp.x if gvg_overhead else foot_sp.x, pill_y, u, t_now, false)
+	# 4. Zero redundant floating status text boxes in PvP/GvG (full-body status tint + 3D posture already show Slow/Stun/Vanish cleanly!)
+	if not is_local and not gvg_overhead:
+		_draw_unit_status_pill(ci, font, foot_sp.x, by - 18.0, u, t_now, false)
 
 
 static func _draw_unit_status_pill(ci: CanvasItem, font: Font, cx: float, top_y: float, u: Dictionary, t_now: float, is_local: bool = false) -> void:
@@ -363,7 +356,9 @@ static func _draw_target_lock(ci: CanvasItem, cam: Camera3D, font: Font, g: Node
 		ci.draw_colored_polygon(arrow_pts, Color(1.0, 1.0, 1.0, 0.99))
 		ci.draw_polyline(outline_pts, Color(0.04, 0.05, 0.08, 0.98), 2.4, true)
 
-	# 2. Compact Top-Center Target Info Pill (Name + Lv + RoV HP/Shield Bar!)
+	# 2. Compact Top-Center Target Info Pill (PvE Monsters/Bosses ONLY — in PvP/GvG every enemy already has an under-feet Red HP bar, keeping upper screen 100% open!)
+	if ("_web_pvp_mode" in g and bool(g._web_pvp_mode)) or ("online_ws" in g and g.online_ws != null and bool(g.online_ws.gvg_active)):
+		return
 	var vp_w: float = ci.get_viewport_rect().size.x
 	var fw: float = 252.0
 	var fh: float = 42.0
@@ -428,8 +423,11 @@ static func draw_all(ci: CanvasItem, g: Node3D) -> void:
 	# 2. Skill Charge Feedback is now 100% Diegetic 3D (Weapon Glow + 4-Point Anime Star Flash + Crisp Metallic PING! — ZERO 2D charge bar!)
 
 	# 3. 2D Bold-Line Sakuga Impact Accents (3D Skill VFX handled cleanly by AnimeSkillVfx3D with real depth!)
-	var crowd_heavy: bool = (sim.party_allies.size() + sim.monsters.size()) > 15
+	#    Skip 2D CanvasLayer overlays for `remote_mirror` bots so 19 bots fighting NEVER paint 2D flashes on top of characters!
+	var crowd_heavy: bool = (sim.party_allies.size() + sim.monsters.size()) > 15 or ("online_ws" in g and g.online_ws != null and g.online_ws.remote_players.size() > 10)
 	for sv in sim.skill_vfx:
+		if bool(sv.get("remote_mirror", false)):
+			continue
 		var r_v: float = clampf(float(sv["life"]) / maxf(0.01, float(sv["max_life"])), 0.0, 1.0)
 		var vk: String = str(sv.get("kind", ""))
 		var is_m_vfx: bool = bool(sv.get("is_mech", false))
@@ -506,13 +504,17 @@ static func draw_all(ci: CanvasItem, g: Node3D) -> void:
 		AnimeVfx.draw_anime_projectile(ci, cam, pr, t_now)
 
 	for fx in sim.slash_fx:
+		if bool(fx.get("remote_mirror", false)):
+			continue
 		AnimeVfx.draw_anime_slash(ci, cam, fx)
 
 	# 3B. Crisp Directional Anime Speed-Line Sparks & Diamonds (auto-reduced in >15 crowd GvG!)
-	var sp_max: int = 12 if crowd_heavy else 30
+	var sp_max: int = 10 if crowd_heavy else 26
 	var sp_start: int = maxi(0, sim.hit_sparks.size() - sp_max)
 	for spi in range(sp_start, sim.hit_sparks.size()):
 		var hs: Dictionary = sim.hit_sparks[spi]
+		if bool(hs.get("remote_mirror", false)):
+			continue
 		var hs_r: float = clampf(float(hs.get("life", 0.0)) / maxf(0.01, float(hs.get("max_life", 0.22))), 0.0, 1.0)
 		var hs_p2: Vector2 = hs["pos"] as Vector2
 		var hs_p3 := sim_to_3d(hs_p2, Landmarks.sample_surface_y_sim(hs_p2, hero_ey) + 0.64)
@@ -624,12 +626,23 @@ static func draw_all(ci: CanvasItem, g: Node3D) -> void:
 	if "online_ws" in g and g.online_ws != null:
 		var is_crowd: bool = g.online_ws.remote_players.size() > 14
 		var hpos_ov: Vector2 = sim.hero["pos"] as Vector2
+		# Tight Camera-Frustum AOI Cull: skip 2D foot bars & statuses for any remote fighter outside the visible camera view!
+		var cam_aoi_r: float = clampf(cam.size * 1.18 + 2.4, 9.5, 22.0)
+		var cam_aoi_r2: float = cam_aoi_r * cam_aoi_r
+		var vp_ov: Vector2 = ci.get_viewport_rect().size
+		var scr_box := Rect2(-72.0, -72.0, vp_ov.x + 144.0, vp_ov.y + 144.0)
 		for rp_v in g.online_ws.remote_players.values():
 			if rp_v is Dictionary:
 				var rp_d: Dictionary = rp_v as Dictionary
-				var is_en_r: bool = g.online_ws.is_remote_enemy(rp_d)
-				if is_crowd and hpos_ov.distance_squared_to(rp_d["pos"] as Vector2) > 784.0:
+				if not bool(rp_d.get("alive", true)):
 					continue
+				var rp_p2: Vector2 = rp_d["pos"] as Vector2
+				if not my_spec_ov and hpos_ov.distance_squared_to(rp_p2) > cam_aoi_r2:
+					continue
+				var rp_w3: Vector3 = sim_to_3d(rp_p2, float(rp_d.get("elev_y", 0.0)))
+				if cam.is_position_behind(rp_w3) or not scr_box.has_point(cam.unproject_position(rp_w3)):
+					continue
+				var is_en_r: bool = g.online_ws.is_remote_enemy(rp_d)
 				AnimeVfx.draw_unit_anime_statuses(ci, cam, rp_d, t_now, is_crowd)
 				_draw_player_foot_hud(ci, cam, font, rp_d, false, is_en_r, t_now, gvg_on_ov, str(rp_d.get("gvg_team", "")) if gvg_on_ov else "", my_spec_ov)
 

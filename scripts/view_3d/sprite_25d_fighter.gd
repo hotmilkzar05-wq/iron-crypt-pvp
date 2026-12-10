@@ -13,6 +13,22 @@ const MechReg := preload("res://scripts/data/mech_registry.gd")
 const SHEET_COLS: float = 8.0
 const SHEET_ROWS: float = 8.0
 const SPRITE_DIR := "res://assets/sprites_25d/"
+const ATLAS_TEXEL: float = 1.0 / 1152.0
+
+## Exact measured opaque-pixel height normalizer so ALL 5 Heroes match Local 3D Hero 1:1
+## and ALL 5 Mechs stand at a uniform heroic ~1.24x scale (zero oversize/undersize disparity!).
+const SHEET_SCALE_NORM: Dictionary = {
+	"hero_cutlass": 1.00,
+	"hero_brass_hammer": 1.00,
+	"hero_harpoon": 0.97,
+	"hero_steam_rifle": 1.08,
+	"hero_tide_staff": 0.93,
+	"mech_blade_bot": 1.26,
+	"mech_plasma_trooper": 1.30,
+	"mech_shotgun_bot": 1.20,
+	"mech_arcane_orb": 1.16,
+	"mech_clanker": 0.98,
+}
 
 static var _tex_cache: Dictionary = {}
 static var _sprite_shader: Shader = null
@@ -38,7 +54,7 @@ uniform float hit_flash = 0.0;
 uniform float alpha_mult = 1.0;
 
 void vertex() {
-	// Camera-facing billboard anchored at feet (matches exact locked 2.5D Isometric angle!)
+	// Camera-facing billboard anchored at feet + subtle view-forward bias so floor VFX/rings never slice into legs!
 	mat4 m = mat4(
 		INV_VIEW_MATRIX[0],
 		INV_VIEW_MATRIX[1],
@@ -49,54 +65,76 @@ void vertex() {
 	float sy = length(MODEL_MATRIX[1].xyz);
 	m[0] *= sx;
 	m[1] *= sy;
-	MODELVIEW_MATRIX = VIEW_MATRIX * m;
+	mat4 mv = VIEW_MATRIX * m;
+	mv[3].z += 0.18;
+	MODELVIEW_MATRIX = mv;
 }
 
 void fragment() {
-	vec2 uv_c = vec2(cell_uv.x + UV.x * cell_uv.z, cell_uv.y + UV.y * cell_uv.w);
+	vec2 uv_min = cell_uv.xy + vec2(0.0009);
+	vec2 uv_max = cell_uv.xy + cell_uv.zw - vec2(0.0009);
+	vec2 uv_c = clamp(vec2(cell_uv.x + UV.x * cell_uv.z, cell_uv.y + UV.y * cell_uv.w), uv_min, uv_max);
 	vec4 tex = texture(atlas_tex, uv_c);
-	if (tex.a < 0.18) {
-		discard;
+
+	// 4-neighbor texel dark ink silhouette outline for razor-sharp readability against all backgrounds!
+	float step_t = 0.00098;
+	float na1 = texture(atlas_tex, clamp(uv_c + vec2(step_t, 0.0), uv_min, uv_max)).a;
+	float na2 = texture(atlas_tex, clamp(uv_c - vec2(step_t, 0.0), uv_min, uv_max)).a;
+	float na3 = texture(atlas_tex, clamp(uv_c + vec2(0.0, step_t), uv_min, uv_max)).a;
+	float na4 = texture(atlas_tex, clamp(uv_c - vec2(0.0, step_t), uv_min, uv_max)).a;
+	float max_na = max(max(na1, na2), max(na3, na4));
+
+	if (tex.a < 0.30) {
+		if (max_na > 0.42) {
+			ALBEDO = vec3(0.03, 0.04, 0.08);
+			ALPHA = clamp((max_na - 0.36) * 1.55, 0.0, 0.94) * alpha_mult;
+		} else {
+			discard;
+		}
+	} else {
+		// Subtle micro-contrast boost so armor/weapon silhouettes stay crisp at 720p & mobile sizes
+		vec3 rgb = clamp((tex.rgb - vec3(0.40)) * 1.09 + vec3(0.42), vec3(0.0), vec3(1.0));
+		// Full-body Status Color Tint (Slow=Ice Blue, Stun=Gold Pulse, ArmorBreak=Red-Orange!)
+		if (status_amt > 0.001) {
+			float luma = dot(rgb, vec3(0.299, 0.587, 0.114));
+			vec3 tinted = mix(rgb * status_col.rgb * 1.45, status_col.rgb * (0.55 + luma * 0.72), 0.55);
+			rgb = mix(rgb, tinted, clamp(status_amt, 0.0, 0.85));
+		}
+		// Instant White-Red Hit-Flash on EVERY fighter taking damage!
+		if (hit_flash > 0.001) {
+			vec3 flash_c = mix(vec3(1.0, 0.28, 0.22), vec3(1.0, 0.96, 0.92), clamp(hit_flash * 1.35, 0.0, 1.0));
+			rgb = mix(rgb, flash_c, clamp(hit_flash * 0.86, 0.0, 0.90));
+		}
+		ALBEDO = rgb;
+		ALPHA = clamp(tex.a * 1.15, 0.0, 1.0) * alpha_mult;
 	}
-	vec3 rgb = tex.rgb;
-	// Full-body Status Color Tint (Slow=Ice Blue, Stun=Gold Pulse, ArmorBreak=Red-Orange!)
-	if (status_amt > 0.001) {
-		float luma = dot(rgb, vec3(0.299, 0.587, 0.114));
-		vec3 tinted = mix(rgb * status_col.rgb * 1.45, status_col.rgb * (0.55 + luma * 0.72), 0.55);
-		rgb = mix(rgb, tinted, clamp(status_amt, 0.0, 0.85));
-	}
-	// Instant White-Red Hit-Flash on EVERY fighter taking damage!
-	if (hit_flash > 0.001) {
-		vec3 flash_c = mix(vec3(1.0, 0.28, 0.22), vec3(1.0, 0.96, 0.92), clamp(hit_flash * 1.35, 0.0, 1.0));
-		rgb = mix(rgb, flash_c, clamp(hit_flash * 0.86, 0.0, 0.90));
-	}
-	ALBEDO = rgb;
-	ALPHA = tex.a * alpha_mult;
 }
 """
 	if _shared_quad_mesh == null:
 		_shared_quad_mesh = QuadMesh.new()
-		_shared_quad_mesh.size = Vector2(2.10, 2.10)
-		_shared_quad_mesh.center_offset = Vector3(0.0, 0.66, 0.0)
+		_shared_quad_mesh.size = Vector2(1.66, 1.66)
+		_shared_quad_mesh.center_offset = Vector3(0.0, 0.54, 0.0)
 	if _shared_shadow_mesh == null:
 		_shared_shadow_mesh = CylinderMesh.new()
-		_shared_shadow_mesh.top_radius = 0.58
-		_shared_shadow_mesh.bottom_radius = 0.58
+		_shared_shadow_mesh.top_radius = 0.48
+		_shared_shadow_mesh.bottom_radius = 0.48
 		_shared_shadow_mesh.height = 0.02
 		_shared_shadow_mesh.radial_segments = 12
 	if _shared_shadow_mat == null:
 		_shared_shadow_mat = StandardMaterial3D.new()
 		_shared_shadow_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		_shared_shadow_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		_shared_shadow_mat.albedo_color = Color(0.02, 0.03, 0.06, 0.42)
+		_shared_shadow_mat.render_priority = -2
+		_shared_shadow_mat.albedo_color = Color(0.02, 0.03, 0.06, 0.38)
 	if _shared_glint_mesh == null:
 		_shared_glint_mesh = QuadMesh.new()
-		_shared_glint_mesh.size = Vector2(0.72, 0.72)
+		_shared_glint_mesh.size = Vector2(0.64, 0.64)
 	if _shared_glint_mat == null:
 		_shared_glint_mat = StandardMaterial3D.new()
 		_shared_glint_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		_shared_glint_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		_shared_glint_mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+		_shared_glint_mat.render_priority = 4
 		_shared_glint_mat.albedo_color = Color(1.0, 0.92, 0.32, 0.92)
 
 
@@ -105,15 +143,22 @@ static func get_sheet_texture(key: String) -> Texture2D:
 		return _tex_cache[key] as Texture2D
 	var res_p: String = SPRITE_DIR + key + ".png"
 	var tex: Texture2D = null
-	if ResourceLoader.exists(res_p):
+	# Load directly as crisp non-mipmapped RGBA8 texture (works inside Web .pck AND Desktop,
+	# eliminates oblique mipmap blur AND saves -33% GPU VRAM on iPhone 8 2GB RAM!)
+	if FileAccess.file_exists(res_p):
+		var buf: PackedByteArray = FileAccess.get_file_as_bytes(res_p)
+		if not buf.is_empty():
+			var img := Image.new()
+			if img.load_png_from_buffer(buf) == OK:
+				tex = ImageTexture.create_from_image(img)
+	if tex == null and ResourceLoader.exists(res_p):
 		tex = load(res_p) as Texture2D
 	if tex == null:
 		var abs_p: String = ProjectSettings.globalize_path(res_p)
 		if FileAccess.file_exists(abs_p):
-			var img := Image.new()
-			if img.load(abs_p) == OK:
-				img.generate_mipmaps()
-				tex = ImageTexture.create_from_image(img)
+			var img2 := Image.new()
+			if img2.load(abs_p) == OK:
+				tex = ImageTexture.create_from_image(img2)
 	if tex != null:
 		_tex_cache[key] = tex
 	return tex
@@ -121,12 +166,8 @@ static func get_sheet_texture(key: String) -> Texture2D:
 
 static func prewarm_all_sheets() -> void:
 	_ensure_shared()
-	# Prewarm ONLY the 5 Hero sheets at boot (~26 MB total -> ultra-safe for iPhone 8 2 GB RAM!);
-	# Mech sheets lazy-load instantly on first [R] transform!
-	for k in [
-		"hero_cutlass", "hero_brass_hammer", "hero_harpoon", "hero_steam_rifle", "hero_tide_staff",
-	]:
-		get_sheet_texture(k)
+	# Lazy on-demand sheet loading keeps Frame-1 boot instant and saves ~35 MB RAM on iPhone 8!
+	get_sheet_texture("hero_cutlass")
 
 
 static func create_fighter_node(parent: Node3D, ring_kind: String = "blue", is_local_self: bool = false) -> Dictionary:
@@ -135,25 +176,26 @@ static func create_fighter_node(parent: Node3D, ring_kind: String = "blue", is_l
 	root.name = "Fighter25D"
 	parent.add_child(root)
 
-	# Ground Contact Shadow Disc
+	# Ground Contact Shadow Disc (y=0.082 sits cleanly above 0.078m Flag & Citadel stone plazas!)
 	var sh := MeshInstance3D.new()
 	sh.mesh = _shared_shadow_mesh
 	sh.material_override = _shared_shadow_mat
-	sh.position.y = 0.03
+	sh.position.y = 0.082
 	sh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	root.add_child(sh)
 
-	# Team Ground Ring (Blue / Red / Gold for Self!)
-	var ring: MeshInstance3D = GvgHud.create_team_ring_3d(ring_kind)
-	ring.scale = Vector3(0.95, 0.35, 0.95)
-	ring.position.y = 0.05
+	# Team Ground Ring (Gold for Self stands out clearly; Blue / Red for others is sleek & subtle!)
+	var eff_rk: String = "self" if is_local_self else ring_kind
+	var ring: MeshInstance3D = GvgHud.create_team_ring_3d(eff_rk)
+	var r_sc: float = 1.04 if is_local_self else 0.76
+	ring.scale = Vector3(r_sc, 0.32, r_sc)
+	ring.position.y = 0.102 if is_local_self else 0.092
 	root.add_child(ring)
 
-	# 2.5D Crisp Billboard Sprite Quad
+	# 2.5D Crisp Billboard Sprite Quad (always renders cleanly ABOVE ground VFX & floor rings!)
 	var sm := ShaderMaterial.new()
 	sm.shader = _sprite_shader
-	if is_local_self:
-		sm.render_priority = 2
+	sm.render_priority = 3 if is_local_self else 2
 	var quad := MeshInstance3D.new()
 	quad.name = "SpriteQuad"
 	quad.mesh = _shared_quad_mesh
@@ -196,8 +238,9 @@ static func update_fighter_node(entry: Dictionary, state: Dictionary, dt: float,
 	if not alive:
 		return
 
-	# Update Team Ground Ring
-	var want_rk: String = str(state.get("ring_kind", entry["ring_kind"]))
+	# Update Team Ground Ring (Local Self ALWAYS keeps radiant Gold "self" ring!)
+	var is_self_e: bool = bool(entry.get("is_self", false))
+	var want_rk: String = "self" if is_self_e else str(state.get("ring_kind", entry["ring_kind"]))
 	if want_rk != str(entry["ring_kind"]):
 		GvgHud.set_team_ring_kind(ring, want_rk)
 		entry["ring_kind"] = want_rk
@@ -288,21 +331,24 @@ static func update_fighter_node(entry: Dictionary, state: Dictionary, dt: float,
 	sm.set_shader_parameter("status_amt", s_amt)
 	sm.set_shader_parameter("alpha_mult", 0.28 if van_t > 0.0 else 1.0)
 
-	# Heroic 1.35x Mech Scale + Crisp Squash-Pop on Attack/Hit!
-	var base_sc: float = 1.36 if in_mech else 1.00
+	# Exact 1:1 Normalized Scale across ALL 5 Weapons & Uniform 1.24x Heroic Mech Scale!
+	var base_sc: float = float(SHEET_SCALE_NORM.get(skey, 1.24 if in_mech else 1.00))
 	var sq_x: float = base_sc * (1.0 + rec_k * 0.16 + (0.08 if atk_t > 0.12 else 0.0))
 	var sq_y: float = base_sc * (1.0 - rec_k * 0.12)
 	quad.scale = Vector3(sq_x, sq_y, base_sc)
-	quad.position = Vector3(rec_dir.x * rec_k * 0.22 + stun_shake_x, bob_y, rec_dir.y * rec_k * 0.22)
-	ring.scale = Vector3(1.22, 0.38, 1.22) if in_mech else Vector3(0.95, 0.35, 0.95)
+	quad.position = Vector3(rec_dir.x * rec_k * 0.20 + stun_shake_x, bob_y, rec_dir.y * rec_k * 0.20)
+	if is_self_e:
+		ring.scale = Vector3(1.24, 0.36, 1.24) if in_mech else Vector3(1.02, 0.34, 1.02)
+	else:
+		ring.scale = Vector3(0.94, 0.32, 0.94) if in_mech else Vector3(0.76, 0.30, 0.76)
 
 	# Golden Charge Glint above head when charging Q/E
 	var ch_st: int = int(state.get("charge_stage", 0))
 	glint.visible = ch_st >= 1
 	if glint.visible:
-		var g_sc: float = (0.72 if ch_st == 1 else 1.12) * (0.9 + 0.18 * sin(time_acc * 16.0))
+		var g_sc: float = (0.68 if ch_st == 1 else 1.04) * (0.9 + 0.18 * sin(time_acc * 16.0))
 		glint.scale = Vector3(g_sc, g_sc, g_sc)
-		glint.position.y = 2.45 if in_mech else 1.95
+		glint.position.y = 2.05 if in_mech else 1.62
 
 	# World position
 	var sim_p: Vector2 = state.get("pos", Vector2(52.0, 52.0)) as Vector2

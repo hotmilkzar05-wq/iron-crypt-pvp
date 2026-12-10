@@ -191,8 +191,6 @@ async def handle_client(reader: asyncio.StreamReader, writer: asyncio.StreamWrit
                 f"ETag: {etag}\r\n"
                 "Cache-Control: no-cache\r\n"
                 "Vary: Accept-Encoding\r\n"
-                "Cross-Origin-Opener-Policy: same-origin\r\n"
-                "Cross-Origin-Embedder-Policy: credentialless\r\n"
                 "Cross-Origin-Resource-Policy: cross-origin\r\n"
                 "Connection: close\r\n\r\n"
             )
@@ -210,8 +208,6 @@ async def handle_client(reader: asyncio.StreamReader, writer: asyncio.StreamWrit
             f"ETag: {etag}\r\n"
             "Cache-Control: no-cache\r\n"
             "Vary: Accept-Encoding\r\n"
-            "Cross-Origin-Opener-Policy: same-origin\r\n"
-            "Cross-Origin-Embedder-Policy: credentialless\r\n"
             "Cross-Origin-Resource-Policy: cross-origin\r\n"
             "Connection: close\r\n\r\n"
         )

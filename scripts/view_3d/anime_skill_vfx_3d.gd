@@ -221,6 +221,7 @@ render_mode blend_mix, depth_draw_never, cull_back, unshaded;
 uniform vec4 col_glow : source_color = vec4(1.00, 0.68, 0.34, 1.0);
 uniform vec4 col_core : source_color = vec4(1.00, 0.96, 0.86, 1.0);
 uniform float prog = 0.0;
+uniform float intensity = 1.0;
 
 void fragment() {
 	// Sheet 2 Top-Right: Smooth airy luminous energy orb with warm bright core & silky translucent Fresnel rim!
@@ -229,7 +230,7 @@ void fragment() {
 	float rim_glow = pow(1.0 - ndv, 2.2) * 0.72;
 	float soft_body = 0.24;
 	float fade = clamp((1.0 - prog) * 2.5, 0.0, 1.0);
-	float a = clamp(soft_body + core_hot * 0.65 + rim_glow, 0.0, 1.0) * fade * 0.86;
+	float a = clamp(soft_body + core_hot * 0.65 + rim_glow, 0.0, 1.0) * fade * 0.86 * intensity;
 	if (a <= 0.005) {
 		discard;
 	}
@@ -249,6 +250,7 @@ uniform vec4 col_main : source_color = vec4(0.40, 0.94, 1.00, 1.0);
 uniform vec4 col_acc  : source_color = vec4(0.66, 0.44, 1.00, 1.0);
 uniform float prog = 0.0;
 uniform float pattern_type = 0.0; // 0=Single Clean Ring, 1=Hammer Double Ring + Hairline Cracks, 2=Slender 6-Pt Hexagram, 3=Faint Wind Sheen, 4=Minimal Double Concentric Magic Circle
+uniform float intensity = 1.0;
 
 float sd_tri(vec2 p, float r) {
 	const float k = 1.7320508;
@@ -380,7 +382,7 @@ void fragment() {
 	}
 
 	float fade = clamp((1.0 - prog) * 2.5, 0.0, 1.0);
-	float al = clamp(glow * 0.75 + core * 0.55, 0.0, 1.0) * fade;
+	float al = clamp(glow * 0.75 + core * 0.55, 0.0, 1.0) * fade * intensity;
 	if (al <= 0.005) {
 		discard;
 	}
@@ -399,6 +401,7 @@ uniform vec4 col_outer : source_color = vec4(0.56, 0.34, 1.00, 1.0);
 uniform vec4 col_inner : source_color = vec4(0.42, 0.96, 1.00, 1.0);
 uniform float prog = 0.0;
 uniform float seed_f = 0.0;
+uniform float intensity = 1.0;
 
 void fragment() {
 	// Sheet 1 Bottom-Right: Slender airy translucent soul flame wisps (ZERO black border!)
@@ -413,7 +416,7 @@ void fragment() {
 	float halo = smoothstep(max_w * 1.15, 0.0, x) * smoothstep(grow_h, 0.0, h * 0.85);
 	float core = smoothstep(max_w * 0.45, 0.0, x) * smoothstep(0.70, 0.0, h);
 	float fade = clamp((1.0 - prog) * 2.6, 0.0, 1.0);
-	float al = clamp(halo * 0.68 + core * 0.55, 0.0, 1.0) * fade;
+	float al = clamp(halo * 0.68 + core * 0.55, 0.0, 1.0) * fade * intensity;
 	if (al <= 0.005) {
 		discard;
 	}
@@ -433,6 +436,7 @@ render_mode blend_add, depth_draw_never, cull_disabled, unshaded;
 uniform vec4 col_outer : source_color = vec4(0.58, 0.36, 1.00, 1.0);
 uniform vec4 col_mid   : source_color = vec4(0.38, 0.94, 1.00, 1.0);
 uniform float prog = 0.0;
+uniform float intensity = 1.0;
 
 void fragment() {
 	// Sheet 2 Bottom-Left: Airy translucent swirling violet-cyan light-ribbon funnel!
@@ -444,7 +448,7 @@ void fragment() {
 	float rib2 = smoothstep(0.18, 0.0, abs(sp2 - 0.5)) * 0.55;
 	float env = smoothstep(0.0, 0.14, v) * smoothstep(1.0, 0.80, v);
 	float fade = clamp((1.0 - prog) * 2.5, 0.0, 1.0);
-	float al = clamp((rib1 * 0.55 + rib2 * 0.35) * env, 0.0, 1.0) * fade;
+	float al = clamp((rib1 * 0.55 + rib2 * 0.35) * env, 0.0, 1.0) * fade * intensity;
 	if (al <= 0.006) {
 		discard;
 	}
@@ -465,6 +469,7 @@ uniform vec4 col_outer : source_color = vec4(0.34, 0.94, 1.00, 1.0);
 uniform vec4 col_core  : source_color = vec4(1.00, 1.00, 1.00, 1.0);
 uniform float prog = 0.0;
 uniform float jag_amp = 0.18;
+uniform float intensity = 1.0;
 
 void fragment() {
 	// Sheet 2 Top-Left & Bottom-Right: Razor-clean luminous beam / slender branching lightning bolt!
@@ -475,7 +480,7 @@ void fragment() {
 	float core = smoothstep(0.20 * w_sc, 0.0, dx);
 	float end_taper = smoothstep(0.0, 0.06, UV.y) * smoothstep(1.0, 0.94, UV.y);
 	float fade = clamp((1.0 - prog) * 2.8, 0.0, 1.0);
-	float al = clamp(halo + core * 0.75, 0.0, 1.0) * end_taper * fade;
+	float al = clamp(halo + core * 0.75, 0.0, 1.0) * end_taper * fade * intensity;
 	if (al <= 0.005) {
 		discard;
 	}
@@ -571,6 +576,8 @@ static func _build_tornado_funnel_mesh(segs_r: int = 18, segs_h: int = 12) -> Ar
 
 
 static func _make_ground_quad(sz: float, mat: ShaderMaterial, y_pos: float = 0.08) -> MeshInstance3D:
+	if mat != null:
+		mat.render_priority = -2
 	var mi := MeshInstance3D.new()
 	mi.mesh = _mesh_unit_plane
 	mi.scale = Vector3(sz, 1.0, sz)
@@ -629,6 +636,34 @@ static func _make_beam_cross(width: float, length: float, col_outer: Color, col_
 	return {"node": holder, "mat": sm}
 
 
+static func _dim_remote_vfx_entry(entry: Dictionary, mult: float = 0.40) -> void:
+	## Softens remote bots' 3D VFX opacity & pushes render_priority behind characters so 19 bots fighting NEVER obscure character silhouettes!
+	var root: Node3D = entry.get("root") as Node3D
+	if root == null or not is_instance_valid(root):
+		return
+	var stack: Array[Node] = [root]
+	while not stack.is_empty():
+		var cur: Node = stack.pop_back()
+		for ch in cur.get_children():
+			stack.append(ch)
+		if cur is MeshInstance3D:
+			var mi: MeshInstance3D = cur as MeshInstance3D
+			var mat: Material = mi.material_override
+			if mat is ShaderMaterial:
+				var sm: ShaderMaterial = mat as ShaderMaterial
+				var cur_i = sm.get_shader_parameter("intensity")
+				var base_i: float = float(cur_i) if (cur_i is float or cur_i is int) else 0.85
+				if base_i <= 0.001:
+					base_i = 0.85
+				sm.set_shader_parameter("intensity", base_i * mult)
+				sm.render_priority = mini(sm.render_priority, -1)
+			elif mat is StandardMaterial3D:
+				var st_m: StandardMaterial3D = (mat as StandardMaterial3D).duplicate() as StandardMaterial3D
+				st_m.albedo_color.a *= mult
+				st_m.render_priority = mini(st_m.render_priority, -1)
+				mi.material_override = st_m
+
+
 func sync_from_sim(sim, remote_units: Array = []) -> void:
 	_ensure_shared_assets()
 	_last_hero_elev_y = float(sim.hero.get("elev_y", 0.0)) if not sim.hero.is_empty() else 0.0
@@ -648,6 +683,8 @@ func sync_from_sim(sim, remote_units: Array = []) -> void:
 				continue
 			var entry: Dictionary = _spawn_skill_vfx_3d(sv)
 			if not entry.is_empty():
+				if bool(sv.get("remote_mirror", false)):
+					_dim_remote_vfx_entry(entry, 0.38)
 				_active[vid] = entry
 		if _active.has(vid):
 			_update_vfx_3d(_active[vid], sv, sim)
@@ -664,6 +701,8 @@ func sync_from_sim(sim, remote_units: Array = []) -> void:
 				continue
 			var entry_s: Dictionary = _spawn_crescent_slash_3d(fx)
 			if not entry_s.is_empty():
+				if bool(fx.get("remote_mirror", false)):
+					_dim_remote_vfx_entry(entry_s, 0.38)
 				_active[vid] = entry_s
 		if _active.has(vid):
 			_update_vfx_3d(_active[vid], fx, sim)
@@ -754,6 +793,7 @@ func _sync_telegraphs_3d(sim) -> void:
 		mi.mesh = _mesh_unit_plane
 		var sm := ShaderMaterial.new()
 		sm.shader = sh_tg
+		sm.render_priority = -2
 		mi.material_override = sm
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		mi.visible = false

@@ -32,16 +32,18 @@ const PVP_LV_ATK: float = float(PVP_LEVEL - 1) * 1.2 # +22.8 DMG
 const GVG_HP_MULT: float = 1.20
 const PVP_DMG_SCALE: float = 0.68
 
-# Fair Equal Human Mech [R] Rules (0% start, ZERO free passive tick, earned purely by fighting/healing!)
-const MECH_DUR_SEC: float = 10.0
-const MECH_SHIELD_PCT: float = 0.12
+# Fair Equal Human Mech [R] Rules (0% start, ZERO free passive tick, ~3x rarer & more epic 12s clutch ultimate!)
+const MECH_DUR_SEC: float = 12.0
+const MECH_SHIELD_PCT: float = 0.16
 const MECH_DMG_MULT: float = 1.15
 const MECH_SPD_MULT: float = 1.10
-const MECH_GAIN_NA: float = 4.2
-const MECH_GAIN_SKILL: float = 7.0
-const MECH_GAIN_HEAL: float = 6.0
-const MECH_GAIN_TAKEN: float = 2.2
-const MAX_BOT_MECHS_PER_TEAM: int = 5
+const MECH_GAIN_NA: float = 1.45
+const MECH_GAIN_SKILL: float = 2.4
+const MECH_GAIN_HEAL: float = 2.1
+const MECH_GAIN_TAKEN: float = 0.75
+const MAX_BOT_MECHS_PER_TEAM: int = 2
+const SERVER_AOI_UNIT_R2: float = 19.5 * 19.5
+const SERVER_AOI_EVENT_R2: float = 17.0 * 17.0
 
 const WIN_SCORE: float = 150.0
 const MATCH_DURATION: float = 180.0
@@ -186,6 +188,16 @@ func _get_unit_name(uid: int) -> String:
 	return "นักรบ"
 
 
+func _is_peer_in_event_aoi(pid: int, ev_pos: Vector2) -> bool:
+	if bool(_player_lobby.get(pid, false)):
+		return false
+	if bool(_player_spec.get(pid, false)):
+		return true
+	var pd: Dictionary = _players.get(pid, {}) as Dictionary
+	var pp := Vector2(float(pd.get("x", 52.0)), float(pd.get("y", 52.0)))
+	return pp.distance_squared_to(ev_pos) <= SERVER_AOI_EVENT_R2
+
+
 func _broadcast_sfx_ev(from_id: int, sfx_id: String, pos: Vector2) -> void:
 	if _players.is_empty():
 		return
@@ -198,7 +210,7 @@ func _broadcast_sfx_ev(from_id: int, sfx_id: String, pos: Vector2) -> void:
 	})
 	for pid in _players.keys():
 		var ipid_v: int = int(pid)
-		if ipid_v != from_id and not bool(_player_lobby.get(ipid_v, false)):
+		if ipid_v != from_id and _is_peer_in_event_aoi(ipid_v, pos):
 			_peer.set_target_peer(ipid_v)
 			_peer.put_packet(pkt)
 
@@ -213,7 +225,7 @@ func _broadcast_telegraph(from_id: int, tm: String, kind: String, pos: Vector2, 
 	})
 	for pid in _players.keys():
 		var ipid_t: int = int(pid)
-		if not bool(_player_lobby.get(ipid_t, false)):
+		if _is_peer_in_event_aoi(ipid_t, pos):
 			_peer.set_target_peer(ipid_t)
 			_peer.put_packet(pkt)
 	# Also emit crisp Charge-Ping warning SFX so nearby players hear the bot winding up!
@@ -311,8 +323,8 @@ func _make_bot(bid: int, tm: String, slot_idx: int) -> Dictionary:
 	var eq_spd: float = float(st["move_spd"])
 	var eq_atk_cd: float = maxf(0.65, float(st["atk_cd"]))
 	var eq_rng: float = maxf(1.85, float(st["atk_range"]))
-	var eq_crit: float = 0.20 + (0.10 if hid == "steam_goggles" else 0.0)
-	var cd_mult: float = 0.88 if hid == "steam_goggles" else 1.0
+	var eq_crit: float = 0.20 + (0.14 if hid == "steam_goggles" else 0.0)
+	var cd_mult: float = 0.86 if hid == "steam_goggles" else 1.0
 
 	var base: Vector2 = _get_team_base(tm)
 	var row: int = slot_idx / 4
@@ -353,6 +365,7 @@ func _relay_vfx_limited(from_id: int, vfx_kind: String, fp: Vector2, tp: Vector2
 	if from_id < 0 and _vfx_sent_window >= 10:
 		return
 	_vfx_sent_window += 1
+	var mid_p: Vector2 = (fp + tp) * 0.5
 	var pkt: PackedByteArray = var_to_bytes({
 		"t": "vfx", "from_id": from_id, "k": vfx_kind,
 		"fx": snappedf(fp.x, 0.05), "fy": snappedf(fp.y, 0.05),
@@ -361,7 +374,7 @@ func _relay_vfx_limited(from_id: int, vfx_kind: String, fp: Vector2, tp: Vector2
 	})
 	for pid in _players.keys():
 		var ipid_v: int = int(pid)
-		if ipid_v != from_id and not bool(_player_lobby.get(ipid_v, false)):
+		if ipid_v != from_id and _is_peer_in_event_aoi(ipid_v, mid_p):
 			_peer.set_target_peer(ipid_v)
 			_peer.put_packet(pkt)
 
@@ -394,17 +407,18 @@ func _apply_damage_to_unit(attacker_id: int, attacker_tm: String, target_id: int
 		# Fair Human Mech Gauge gain on taking damage (+2.2%, only when not already in Mech)
 		if float(b["mt"]) <= 0.0:
 			b["mech_g"] = minf(100.0, float(b["mech_g"]) + MECH_GAIN_TAKEN)
-		# Physical Hook Pull on Server Bots! Yanks enemy bot right in front of the Scythe + Interrupts pending cast!
-		if has_pull:
+		# Physical Hook Pull on Server Bots! Yanks enemy bot right in front of the Scythe + Interrupts pending cast (2.5s Anti-Chain-Hook Immunity)!
+		if has_pull and float(b.get("pull_imm_t", 0.0)) <= 0.0:
 			b["pos"] = _clamp_outside_enemy_base(pull_pos, str(b["tm"]))
 			b["cast_t"] = 0.0
 			b["st"] = maxf(float(b["st"]), 0.75)
+			b["pull_imm_t"] = 2.5
 		# Automatic Hat Passives (Captain Hat Cleanse+Shield / Ghost Hood Vanish <30% HP!)
 		var hid: String = str(b.get("hd", ""))
 		if (cc_type == "stun" or cc_type == "slow") and cc_sec > 0.05:
 			if hid == "captain_hat" and float(b.get("hat_cd", 0.0)) <= 0.0 and not has_pull:
-				b["hat_cd"] = 18.0
-				b["sh"] = float(b["sh"]) + float(b["mhp"]) * 0.18
+				b["hat_cd"] = 20.0
+				b["sh"] = minf(float(b["mhp"]) * 0.35, float(b["sh"]) + float(b["mhp"]) * 0.16)
 			elif cc_type == "stun":
 				b["st"] = maxf(float(b["st"]), minf(1.0, cc_sec))
 				b["cast_t"] = 0.0 # Stun INTERRUPTS bot's red telegraph windup!
@@ -449,16 +463,16 @@ func _record_kill(killer_id: int, killer_tm: String, victim_id: int, victim_name
 	var streak: int = int(_kill_streaks.get(killer_id, 0)) + 1
 	_kill_streaks[killer_id] = streak
 	_award_kill(killer_tm)
-	# Kill Recovery for Bot killers (+12% HP & +12% Mech Gauge — real humans get the exact same bonus on kill_ev!)
+	# Kill Recovery for Bot killers (+10% HP & +6% Mech Gauge — rare & rewarding!)
 	if killer_id < 0 and _bots.has(killer_id):
 		var kb: Dictionary = _bots[killer_id] as Dictionary
 		if bool(kb["al"]):
-			kb["hp"] = mini(int(kb["mhp"]), int(kb["hp"]) + int(round(float(kb["mhp"]) * 0.12)))
+			kb["hp"] = mini(int(kb["mhp"]), int(kb["hp"]) + int(round(float(kb["mhp"]) * 0.10)))
 			if float(kb["mt"]) <= 0.0:
-				kb["mech_g"] = minf(100.0, float(kb["mech_g"]) + 12.0)
+				kb["mech_g"] = minf(100.0, float(kb["mech_g"]) + 6.0)
 	if not _players.is_empty():
 		var pkt_k: PackedByteArray = var_to_bytes({
-			"t": "kill_ev", "kid": killer_id, "knm": _get_unit_name(killer_id),
+			"t": "kill_ev", "kid": killer_id, "vid": victim_id, "knm": _get_unit_name(killer_id),
 			"vnm": victim_name, "ktm": killer_tm, "str": streak,
 		})
 		for pid in _players.keys():
@@ -485,7 +499,11 @@ func _clamp_outside_enemy_base(pos: Vector2, tm: String) -> Vector2:
 	if dv.length_squared() < min_d * min_d:
 		var nrm: Vector2 = dv.normalized() if dv.length_squared() > 0.001 else Vector2(-1.0 if tm == "blue" else 1.0, 0.0)
 		p = (en_base + nrm * min_d).clamp(ARENA_MIN, ARENA_MAX)
-	# Smooth circle-push around the 4 symmetric Mid Cover Pillars!
+	# Smooth circle-push around Central Flagpole & the 4 symmetric Mid Cover Pillars!
+	var fp_dv: Vector2 = p - FLAG_POS
+	if fp_dv.length_squared() < 0.72 * 0.72:
+		var fp_n: Vector2 = fp_dv.normalized() if fp_dv.length_squared() > 0.001 else Vector2.RIGHT
+		p = (FLAG_POS + fp_n * 0.72).clamp(ARENA_MIN, ARENA_MAX)
 	for pil in COVER_PILLARS:
 		var pdv: Vector2 = p - pil
 		if pdv.length_squared() < COVER_PILLAR_R * COVER_PILLAR_R:
@@ -638,6 +656,7 @@ func _tick_single_bot(b: Dictionary, all_units: Array[Dictionary], dt: float) ->
 	b["pot_cd"] = maxf(0.0, float(b["pot_cd"]) - dt)
 	b["heal_cd"] = maxf(0.0, float(b["heal_cd"]) - dt)
 	b["hat_cd"] = maxf(0.0, float(b["hat_cd"]) - dt)
+	b["pull_imm_t"] = maxf(0.0, float(b.get("pull_imm_t", 0.0)) - dt)
 	b["vanish_t"] = maxf(0.0, float(b["vanish_t"]) - dt)
 	b["fortress_t"] = maxf(0.0, float(b["fortress_t"]) - dt)
 	b["aa"] = maxf(0.0, float(b["aa"]) - dt)
@@ -664,13 +683,13 @@ func _tick_single_bot(b: Dictionary, all_units: Array[Dictionary], dt: float) ->
 	var in_mech: bool = float(b["mt"]) > 0.0
 	var cd_m: float = float(b.get("cd_mult", 1.0))
 
-	# Human-like Heal Potion when < 42% HP (+24% HP, CD 14s)
-	if hp_r < 0.42 and float(b["pot_cd"]) <= 0.0:
-		b["pot_cd"] = 14.0
+	# Human-like Heal Potion when < 40% HP (+24% HP, PvP CD 20s equal to humans!)
+	if hp_r < 0.40 and float(b["pot_cd"]) <= 0.0:
+		b["pot_cd"] = 20.0
 		b["hp"] = mini(int(b["mhp"]), int(b["hp"]) + int(round(float(b["mhp"]) * 0.24)))
 		_relay_vfx_limited(int(b["id"]), "heal_pulse", pos, pos, 1.6, "4cf088", in_mech)
 
-	# Healer Role: Balanced AoE Emerald Heal (+9% Max HP, CD 9.0s) — earns +6% Mech Gauge on real heal (equal to combat skills!)
+	# Healer Role: Balanced AoE Emerald Heal (+8% Max HP, PvP CD 13.5s, Cap 5 allies!)
 	if role == "healer" and float(b["heal_cd"]) <= 0.0:
 		var need_heal: bool = false
 		for u in all_units:
@@ -678,12 +697,12 @@ func _tick_single_bot(b: Dictionary, all_units: Array[Dictionary], dt: float) ->
 				need_heal = true
 				break
 		if need_heal:
-			b["heal_cd"] = 9.0 * cd_m
+			b["heal_cd"] = 13.5 * cd_m
 			b["sa"] = 0.46
 			if not in_mech:
 				b["mech_g"] = minf(100.0, float(b["mech_g"]) + MECH_GAIN_HEAL)
 			_relay_vfx_limited(int(b["id"]), "heal_pulse", pos, pos, 4.8, "4cf088", in_mech)
-			_apply_ally_heal_at(tm, pos, 5.4, 0.09)
+			_apply_ally_heal_at(tm, pos, 5.4, 0.08)
 
 	# Find best visible enemy target across the grand 88m x 56m 3-lane battlefield (skip vanished & base-safe!)
 	var best_e: Dictionary = {}
@@ -711,7 +730,7 @@ func _tick_single_bot(b: Dictionary, all_units: Array[Dictionary], dt: float) ->
 		if near_fight and _count_active_team_bot_mechs(tm) < MAX_BOT_MECHS_PER_TEAM:
 			b["mech_g"] = 0.0
 			b["mt"] = MECH_DUR_SEC
-			b["sh"] = float(b["sh"]) + float(b["mhp"]) * MECH_SHIELD_PCT
+			b["sh"] = minf(float(b["mhp"]) * 0.35, float(b["sh"]) + float(b["mhp"]) * MECH_SHIELD_PCT)
 			in_mech = true
 			_relay_vfx_limited(int(b["id"]), "mech_burst", pos, pos, 3.2, str(b["col"]), true)
 			_broadcast_sfx_ev(int(b["id"]), "mech_transform", pos)
@@ -736,13 +755,16 @@ func _tick_single_bot(b: Dictionary, all_units: Array[Dictionary], dt: float) ->
 			var c_rad: float = float(b.get("cast_rad", 3.2))
 			var c_dmg: float = float(b.get("cast_dmg", eff_dmg))
 			b["sa"] = 0.48
+			var hit_cnt_b: int = 0
 			if role == "tank":
 				b["fortress_t"] = 3.2
-				b["sh"] = float(b["sh"]) + float(b["mhp"]) * 0.12
+				b["sh"] = minf(float(b["mhp"]) * 0.35, float(b["sh"]) + float(b["mhp"]) * 0.12)
 				_relay_vfx_limited(int(b["id"]), "earth_shatter", pos, pos, c_rad, str(b["col"]), in_mech)
 				for u2 in all_units:
 					if str(u2["tm"]) != tm and not bool(u2.get("safe", false)) and pos.distance_to(u2["pos"] as Vector2) <= c_rad + 0.35:
 						_apply_damage_to_unit(int(b["id"]), tm, int(u2["id"]), c_dmg * 1.25, false, "stun", 0.65)
+						hit_cnt_b += 1
+						if hit_cnt_b >= 6: break
 			elif role == "assassin":
 				b["ww"] = 0.72
 				_relay_vfx_limited(int(b["id"]), "whirlwind", pos, pos, c_rad, str(b["col"]), in_mech)
@@ -750,6 +772,8 @@ func _tick_single_bot(b: Dictionary, all_units: Array[Dictionary], dt: float) ->
 					if str(u2["tm"]) != tm and not bool(u2.get("safe", false)) and pos.distance_to(u2["pos"] as Vector2) <= c_rad + 0.35:
 						var cr_a: bool = _rng.randf() < float(b["crit"])
 						_apply_damage_to_unit(int(b["id"]), tm, int(u2["id"]), c_dmg * (1.32 if cr_a else 1.0) * 1.25, cr_a, "none", 0.0)
+						hit_cnt_b += 1
+						if hit_cnt_b >= 6: break
 			elif role == "hook":
 				_relay_vfx_limited(int(b["id"]), "chain_pull", pos, c_pos, 2.1, str(b["col"]), in_mech)
 				for u2 in all_units:
@@ -762,19 +786,23 @@ func _tick_single_bot(b: Dictionary, all_units: Array[Dictionary], dt: float) ->
 				for u2 in all_units:
 					if str(u2["tm"]) != tm and not bool(u2.get("safe", false)) and c_pos.distance_to(u2["pos"] as Vector2) <= c_rad + 0.35:
 						var cr_m: bool = _rng.randf() < float(b["crit"])
-						_apply_damage_to_unit(int(b["id"]), tm, int(u2["id"]), c_dmg * (1.32 if cr_m else 1.0) * 1.18, cr_m, "slow", 1.1)
+						_apply_damage_to_unit(int(b["id"]), tm, int(u2["id"]), c_dmg * (1.32 if cr_m else 1.0) * 1.22, cr_m, "slow", 1.1)
+						hit_cnt_b += 1
+						if hit_cnt_b >= 6: break
 			else:
 				_relay_vfx_limited(int(b["id"]), "vortex", pos, c_pos, c_rad, str(b["col"]), in_mech)
 				for u2 in all_units:
 					if str(u2["tm"]) != tm and not bool(u2.get("safe", false)) and c_pos.distance_to(u2["pos"] as Vector2) <= c_rad + 0.35:
 						_apply_damage_to_unit(int(b["id"]), tm, int(u2["id"]), c_dmg * 1.12, false, "slow", 1.2)
+						hit_cnt_b += 1
+						if hit_cnt_b >= 6: break
 		return
 
 	var move_dir := Vector2.ZERO
 	if hp_r < 0.26 and role != "tank":
 		move_dir = (own_base - pos).normalized()
 		if float(b["dash_cd"]) <= 0.0:
-			b["dash_cd"] = 6.5 * cd_m
+			b["dash_cd"] = 10.2 * cd_m
 			b["pos"] = _clamp_outside_enemy_base(pos + move_dir * 3.0, tm)
 			pos = b["pos"] as Vector2
 	elif not best_e.is_empty():
@@ -796,15 +824,15 @@ func _tick_single_bot(b: Dictionary, all_units: Array[Dictionary], dt: float) ->
 			if dist > atk_rng * 0.85:
 				move_dir = (dir_e * 0.85 + perp * 0.25).normalized()
 				if dist > 4.2 and dist < 8.2 and float(b["dash_cd"]) <= 0.0:
-					b["dash_cd"] = 6.5 * cd_m
+					b["dash_cd"] = 10.2 * cd_m
 					b["pos"] = _clamp_outside_enemy_base(pos + dir_e * 2.8, tm)
 					pos = b["pos"] as Vector2
 			else:
 				move_dir = perp * 0.45
 
-		# Cast Role Signature Skill with 0.55s Readable Red Ground Telegraph (players can Perfect-Dodge or Stun-Interrupt!)
+		# Cast Role Signature Skill with 0.55s Readable Red Ground Telegraph (PvP paced CD ~8.2..11.2s, matching human x1.55 CDs!)
 		if float(b["sk_cd"]) <= 0.0 and dist <= maxf(atk_rng + 1.5, 4.8):
-			b["sk_cd"] = _rng.randf_range(5.2, 7.2) * cd_m
+			b["sk_cd"] = _rng.randf_range(8.2, 11.2) * cd_m
 			if not in_mech:
 				b["mech_g"] = minf(100.0, float(b["mech_g"]) + MECH_GAIN_SKILL)
 			var c_center: Vector2 = pos if role in ["tank", "assassin"] else epos
@@ -992,10 +1020,12 @@ func _process(_delta: float) -> bool:
 				_apply_ally_heal_at(h_tm, Vector2(float(d.get("x", 52.0)), float(d.get("y", 52.0))), clampf(float(d.get("r", 4.5)), 1.0, 6.5), clampf(float(d.get("pct", 0.08)), 0.02, 0.20))
 		elif kind == "vfx":
 			d["from_id"] = sender_id
+			var vfx_p := Vector2(float(d.get("fx", 52.0)), float(d.get("fy", 52.0)))
 			var pkt_v: PackedByteArray = var_to_bytes(d)
 			for pid in _players.keys():
-				if int(pid) != sender_id:
-					_peer.set_target_peer(int(pid))
+				var ipid_vx: int = int(pid)
+				if ipid_vx != sender_id and _is_peer_in_event_aoi(ipid_vx, vfx_p):
+					_peer.set_target_peer(ipid_vx)
 					_peer.put_packet(pkt_v)
 		elif kind == "pvp_hit":
 			if (_pvp_enabled or _gvg_active) and not bool(_player_spec.get(sender_id, false)) and not bool(_player_lobby.get(sender_id, false)):
@@ -1064,7 +1094,7 @@ func _process(_delta: float) -> bool:
 				"br": BASE_SAFE_R,
 				"on_tot": _players.size(), "on_pc": on_pc, "on_mob": on_mob,
 			}
-			var snap: PackedByteArray = var_to_bytes({"t": "world", "pvp": _pvp_enabled, "gvg": gvg_d, "p": all_wire})
+			var spec_snap: PackedByteArray = PackedByteArray()
 			var lob_snap: PackedByteArray = var_to_bytes({"t": "world", "pvp": _pvp_enabled, "gvg": gvg_d, "p": {}})
 			var send_lob_now: bool = ((now_ms / 500) != ((now_ms - int(1000.0 / bc_hz)) / 500))
 			for pid in _players.keys():
@@ -1074,9 +1104,28 @@ func _process(_delta: float) -> bool:
 					if send_lob_now:
 						_peer.set_target_peer(ipid2)
 						_peer.put_packet(lob_snap)
-				else:
+				elif bool(_player_spec.get(ipid2, false)):
+					if spec_snap.is_empty():
+						spec_snap = var_to_bytes({"t": "world", "pvp": _pvp_enabled, "gvg": gvg_d, "p": all_wire})
 					_peer.set_target_peer(ipid2)
-					_peer.put_packet(snap)
+					_peer.put_packet(spec_snap)
+				else:
+					# Camera-View AOI World Snapshot: send ONLY self + combatants within 19.5m of this player's camera!
+					var me_d2: Dictionary = _players.get(ipid2, {}) as Dictionary
+					var me_p2 := Vector2(float(me_d2.get("x", 52.0)), float(me_d2.get("y", 52.0)))
+					var aoi_wire: Dictionary = {}
+					for uk in all_wire.keys():
+						var iuk: int = int(uk)
+						var ud: Dictionary = all_wire[uk] as Dictionary
+						if iuk == ipid2:
+							aoi_wire[iuk] = ud
+						else:
+							var up2 := Vector2(float(ud.get("x", 52.0)), float(ud.get("y", 52.0)))
+							if me_p2.distance_squared_to(up2) <= SERVER_AOI_UNIT_R2:
+								aoi_wire[iuk] = ud
+					var aoi_snap: PackedByteArray = var_to_bytes({"t": "world", "pvp": _pvp_enabled, "gvg": gvg_d, "p": aoi_wire})
+					_peer.set_target_peer(ipid2)
+					_peer.put_packet(aoi_snap)
 	# Gentle OS yield (~10ms) keeps container CPU ~3-5% on Render Free Tier (0.1 vCPU) -> stable ~45-65ms Ping!
 	OS.delay_msec(10)
 	return false

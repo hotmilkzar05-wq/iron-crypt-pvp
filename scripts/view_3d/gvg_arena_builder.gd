@@ -93,8 +93,9 @@ static func build_gvg_arena(world_root: Node3D) -> Dictionary:
 	var blue_banner := _make_solid_mat(Color(0.16, 0.62, 1.0), 0.55, 0.05, Color(0.12, 0.48, 0.95), 0.40)
 	var red_banner := _make_solid_mat(Color(1.0, 0.22, 0.24), 0.55, 0.05, Color(0.95, 0.18, 0.20), 0.40)
 
-	# 1. Compact 54m x 36m Battlefield Turf Ground (top Y = 0.000; apron keeps zero void edges!)
-	_add_box(root, Vector3(0.0, -0.20, 0.0), Vector3(116.0, 0.40, 92.0), grass_mat)
+	# 1. Compact 54m x 36m Battlefield Turf Ground (top Y = 0.000; excluded from chunk culling so floor never blinks!)
+	var turf_floor: MeshInstance3D = _add_box(root, Vector3(0.0, -0.20, 0.0), Vector3(116.0, 0.40, 92.0), grass_mat)
+	turf_floor.name = "ArenaTurfGround"
 
 	# 2. 3-Lane Road Network (Clean stepped Y heights >= 12mm apart -> ZERO WebGL2 Z-fighting!)
 	# Diagonal Flanking Connectors (top Y = 0.018)
@@ -143,8 +144,8 @@ static func build_gvg_arena(world_root: Node3D) -> Dictionary:
 			_add_cyl(root, Vector3(bx + sg * 5.2, 4.9, tz), 0.09, 0.11, 2.1, gold_trim, 6)
 			_add_box(root, Vector3(bx + sg * 5.2 - sg * 0.58, 5.35, tz), Vector3(1.15, 0.78, 0.12), bn_m)
 
-	# 5. Four Symmetric Mid Tactical Cover Pillars (real collision + cover for ranged/healers!)
-	var obstacles: Array[Dictionary] = []
+	# 5. Four Symmetric Mid Tactical Cover Pillars + Central Flagpole Base Collision (prevents standing inside flagpole!)
+	var obstacles: Array[Dictionary] = [{"pos": FLAG_POS, "r": 0.68}]
 	for p_sim in COVER_PILLARS_SIM:
 		var wx: float = p_sim.x - 52.0
 		var wz: float = p_sim.y - 52.0
@@ -184,10 +185,11 @@ static func build_gvg_arena(world_root: Node3D) -> Dictionary:
 		_add_box(root, Vector3(hx + 0.3, 0.78, -17.4), Vector3(2.0, 0.68, 0.95), hedge_hi)
 		_add_box(root, Vector3(hx, 0.32,  17.8), Vector3(3.2, 0.64, 1.0), hedge_mat)
 
-	# Batch all static opaque arena props/walls/hedges/braziers into spatial chunks (minimal WebGL2 draw calls!)
-	MeshBatcher.batch_hub_into_chunks(root, [])
+	# Batch all static opaque arena props/walls/hedges/braziers into 16x16m spatial chunks for Camera-Frustum Culling!
+	var batch_st: Dictionary = MeshBatcher.batch_hub_into_chunks(root, [turf_floor])
 
 	return {
 		"root": root,
 		"obstacles": obstacles,
+		"chunk_nodes": batch_st.get("chunk_nodes", []),
 	}

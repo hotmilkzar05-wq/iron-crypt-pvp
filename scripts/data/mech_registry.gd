@@ -8,13 +8,14 @@ extends RefCounted
 ## 5. tide_staff (Mage 🟢)        <-> arcane_orb    (Robot_Two Yellow + staff_D)
 
 const MECH_DURATION_SEC: float = 18.0
+const MECH_PVP_DURATION_SEC: float = 12.0
 const MECH_PVE_KILL_EXTEND_SEC: float = 1.5
 const MECH_PVE_MAX_CAP_SEC: float = 30.0
 const MECH_TRANSFORM_SEC: float = 0.75
 const MECH_TRANSFORM_SWAP_AT: float = 0.40
 const MECH_DMG_MULT: float = 1.15
 const MECH_ARMOR_MULT: float = 1.15
-const MECH_SHIELD_PCT: float = 0.15
+const MECH_SHIELD_PCT: float = 0.16
 const MECH_CC_REDUCE: float = 0.15
 const MECH_MOVE_MULT: float = 1.00
 

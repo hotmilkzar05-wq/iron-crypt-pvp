@@ -47,28 +47,34 @@ static var _mat_ring_self: StandardMaterial3D = null
 
 
 static func create_team_ring_3d(kind: String = "blue") -> MeshInstance3D:
-	## Zero-overhead shared 3D Team Ground Ring (Blue=Ally, Red=Enemy, Gold=Self) -> instant 0.1s team readability!
+	## Zero-overhead shared 3D Team Ground Ring:
+	## - Self = Radiant Unmistakable Gold (`alpha=0.98`, `render_priority=0`)
+	## - Blue/Red = Sleek Soft Team Ring (`alpha=0.46..0.50`, `render_priority=-1` so it never outshines Self or clutters fights!)
 	if _shared_team_ring_mesh == null:
 		_shared_team_ring_mesh = TorusMesh.new()
-		_shared_team_ring_mesh.inner_radius = 0.62
-		_shared_team_ring_mesh.outer_radius = 0.86
+		_shared_team_ring_mesh.inner_radius = 0.66
+		_shared_team_ring_mesh.outer_radius = 0.82
 		_shared_team_ring_mesh.rings = 16
 		_shared_team_ring_mesh.ring_segments = 6
 	if _mat_ring_blue == null:
 		_mat_ring_blue = StandardMaterial3D.new()
 		_mat_ring_blue.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		_mat_ring_blue.albedo_color = Color(0.16, 0.72, 1.00, 0.95)
+		_mat_ring_blue.albedo_color = Color(0.18, 0.72, 1.00, 0.46)
 		_mat_ring_blue.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_mat_ring_blue.render_priority = -1
 	if _mat_ring_red == null:
 		_mat_ring_red = StandardMaterial3D.new()
 		_mat_ring_red.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		_mat_ring_red.albedo_color = Color(1.00, 0.16, 0.18, 0.96)
+		_mat_ring_red.albedo_color = Color(1.00, 0.20, 0.22, 0.50)
 		_mat_ring_red.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_mat_ring_red.render_priority = -1
 	if _mat_ring_self == null:
 		_mat_ring_self = StandardMaterial3D.new()
 		_mat_ring_self.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		_mat_ring_self.albedo_color = Color(1.00, 0.92, 0.34, 0.98)
+		_mat_ring_self.albedo_color = Color(1.00, 0.88, 0.16, 0.99)
 		_mat_ring_self.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_mat_ring_self.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+		_mat_ring_self.render_priority = 1
 	var mi := MeshInstance3D.new()
 	mi.name = "TeamRing3D"
 	mi.mesh = _shared_team_ring_mesh
@@ -477,51 +483,55 @@ static func sync_gvg_scoreboard(refs: Dictionary, gvg_on: bool, st: Dictionary, 
 
 
 static func build_kill_banner(ui_layer: CanvasLayer) -> Dictionary:
-	## RoV-style top-center Kill & Kill-Streak Announcement Banner (click-through, auto-fade)
+	## Compact click-through Kill & Streak Pill tucked cleanly below top scoreboard (never blocks center-screen fighters!)
 	var panel := PanelContainer.new()
 	panel.name = "GvgKillBanner"
 	panel.visible = false
 	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	panel.anchor_left = 0.5; panel.anchor_right = 0.5
 	panel.anchor_top = 0.0; panel.anchor_bottom = 0.0
-	panel.offset_left = -225; panel.offset_right = 225
-	panel.offset_top = 86; panel.offset_bottom = 138
-	panel.add_theme_stylebox_override("panel", _sb(Color(0.06, 0.05, 0.12, 0.90), Color(1.0, 0.82, 0.30), 2, 12))
+	panel.offset_left = -170; panel.offset_right = 170
+	panel.offset_top = 54; panel.offset_bottom = 94
+	panel.add_theme_stylebox_override("panel", _sb(Color(0.05, 0.05, 0.11, 0.78), Color(1.0, 0.82, 0.30), 1, 10))
 	ui_layer.add_child(panel)
 
 	var vb := VBoxContainer.new()
 	vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	vb.alignment = BoxContainer.ALIGNMENT_CENTER
-	vb.add_theme_constant_override("separation", 1)
+	vb.add_theme_constant_override("separation", 0)
 	panel.add_child(vb)
 
 	var lbl_top := Label.new()
 	lbl_top.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	lbl_top.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	lbl_top.add_theme_font_size_override("font_size", 16)
+	lbl_top.add_theme_font_size_override("font_size", 13)
 	lbl_top.add_theme_color_override("font_color", Color(1.0, 0.92, 0.42))
 	vb.add_child(lbl_top)
 
 	var lbl_sub := Label.new()
 	lbl_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	lbl_sub.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	lbl_sub.add_theme_font_size_override("font_size", 12)
+	lbl_sub.add_theme_font_size_override("font_size", 11)
 	lbl_sub.add_theme_color_override("font_color", Color(0.94, 0.96, 1.0))
 	vb.add_child(lbl_sub)
 
-	return {"root": panel, "top": lbl_top, "sub": lbl_sub, "t": 0.0, "dur": 2.4}
+	return {"root": panel, "top": lbl_top, "sub": lbl_sub, "t": 0.0, "dur": 2.0}
 
 
 static func show_kill_banner(refs: Dictionary, ev: Dictionary, my_peer_id: int) -> void:
 	if refs.is_empty():
 		return
 	var kid: int = int(ev.get("kid", 0))
+	var vid: int = int(ev.get("vid", 0))
 	var knm: String = str(ev.get("knm", "นักรบ"))
 	var vnm: String = str(ev.get("vnm", "ศัตรู"))
 	var ktm: String = str(ev.get("ktm", "blue"))
 	var streak: int = int(ev.get("str", 1))
 	var is_me: bool = (kid == my_peer_id and my_peer_id > 0)
-	# Don't let background bot 1-kills overwrite our own fresh kill banner!
+	var is_on_me: bool = (vid == my_peer_id and my_peer_id > 0)
+	# Only show center kill banner for YOUR kills/deaths or big Multi-Kill streaks (>=3), so bot-vs-bot spam never blocks characters!
+	if not is_me and not is_on_me and streak < 3:
+		return
 	if not is_me and float(refs.get("t", 0.0)) > 0.6 and bool(refs.get("mine", false)):
 		return
 	var badge: String = "สังหารศัตรู!" if is_me else "สังหาร!"
@@ -575,12 +585,12 @@ static func build_3d_central_flag(parent: Node3D) -> Dictionary:
 	root.visible = false
 	parent.add_child(root)
 
-	# Stone Pedestal
+	# Low Sleek Brass-Stone Flag Base (never buries nearby characters' legs or ground rings!)
 	var ped := MeshInstance3D.new()
 	var pm := CylinderMesh.new()
-	pm.top_radius = 0.72; pm.bottom_radius = 0.95; pm.height = 0.42; pm.radial_segments = 12
+	pm.top_radius = 0.42; pm.bottom_radius = 0.56; pm.height = 0.14; pm.radial_segments = 12
 	ped.mesh = pm
-	ped.position.y = 0.21
+	ped.position.y = 0.11
 	var ped_m := StandardMaterial3D.new()
 	ped_m.albedo_color = Color(0.28, 0.30, 0.36)
 	ped_m.roughness = 0.85
