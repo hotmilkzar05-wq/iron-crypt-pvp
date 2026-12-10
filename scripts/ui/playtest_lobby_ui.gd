@@ -75,45 +75,53 @@ static func build_lobby(
 	bg.mouse_filter = Control.MOUSE_FILTER_STOP
 	ui_layer.add_child(bg)
 
-	# Full-Area Responsive Lobby Container (fills ~94% of screen cleanly on PC & Mobile!)
+	var is_mob: bool = not is_pc
+
+	# Full-Area Responsive Lobby Container (fills ~96% of screen cleanly on PC & Mobile with PINNED Sticky Start Footer!)
 	var outer_mg := MarginContainer.new()
 	outer_mg.set_anchors_preset(Control.PRESET_FULL_RECT)
-	outer_mg.add_theme_constant_override("margin_left", 16)
-	outer_mg.add_theme_constant_override("margin_right", 16)
-	outer_mg.add_theme_constant_override("margin_top", 12)
-	outer_mg.add_theme_constant_override("margin_bottom", 12)
+	outer_mg.add_theme_constant_override("margin_left", 8 if is_mob else 16)
+	outer_mg.add_theme_constant_override("margin_right", 8 if is_mob else 16)
+	outer_mg.add_theme_constant_override("margin_top", 6 if is_mob else 12)
+	outer_mg.add_theme_constant_override("margin_bottom", 6 if is_mob else 12)
 	bg.add_child(outer_mg)
 
 	var card := PanelContainer.new()
 	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	card.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	card.add_theme_stylebox_override("panel", _sb(Color(0.06, 0.07, 0.14, 0.98), Color(0.96, 0.78, 0.30), 3, 18))
+	card.add_theme_stylebox_override("panel", _sb(Color(0.06, 0.07, 0.14, 0.98), Color(0.96, 0.78, 0.30), 3, 14 if is_mob else 18))
 	outer_mg.add_child(card)
+
+	var card_vb := VBoxContainer.new()
+	card_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	card_vb.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	card_vb.add_theme_constant_override("separation", 0)
+	card.add_child(card_vb)
 
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	card.add_child(scroll)
+	card_vb.add_child(scroll)
 
 	var mg := MarginContainer.new()
 	mg.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	mg.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	mg.add_theme_constant_override("margin_left", 20)
-	mg.add_theme_constant_override("margin_right", 20)
-	mg.add_theme_constant_override("margin_top", 14)
-	mg.add_theme_constant_override("margin_bottom", 16)
+	mg.add_theme_constant_override("margin_left", 10 if is_mob else 20)
+	mg.add_theme_constant_override("margin_right", 10 if is_mob else 20)
+	mg.add_theme_constant_override("margin_top", 8 if is_mob else 14)
+	mg.add_theme_constant_override("margin_bottom", 8 if is_mob else 12)
 	scroll.add_child(mg)
 
 	var vb := VBoxContainer.new()
 	vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	vb.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	vb.add_theme_constant_override("separation", 10)
+	vb.add_theme_constant_override("separation", 6 if is_mob else 10)
 	mg.add_child(vb)
 
 	# === TOP HEADER: Clear Playtest Title + Live Online Count ===
 	var hdr := HBoxContainer.new()
-	hdr.add_theme_constant_override("separation", 10)
+	hdr.add_theme_constant_override("separation", 8 if is_mob else 10)
 	vb.add_child(hdr)
 
 	var title_box := VBoxContainer.new()
@@ -122,29 +130,30 @@ static func build_lobby(
 	hdr.add_child(title_box)
 
 	var lbl_title := Label.new()
-	lbl_title.text = "[PLAYTEST] IRON CRYPT — เซิร์ฟเวอร์ทดสอบเกม (PVP 10v10)"
-	lbl_title.add_theme_font_size_override("font_size", 22)
+	lbl_title.text = "IRON CRYPT — ทดสอบ PVP 10v10" if is_mob else "[PLAYTEST] IRON CRYPT — เซิร์ฟเวอร์ทดสอบเกม (PVP 10v10)"
+	lbl_title.add_theme_font_size_override("font_size", 16 if is_mob else 22)
 	lbl_title.add_theme_color_override("font_color", Color(1.0, 0.90, 0.38))
 	title_box.add_child(lbl_title)
 
-	var lbl_sub := Label.new()
-	lbl_sub.text = "สเตตัสเท่าเทียม Lv.20 / +0 ทุกคน · บอทสู้ 10v10 อัตโนมัติ · ดาวทอง = ผู้เล่นจริง · ศัตรูเลือดสีแดงเสมอ"
-	lbl_sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	lbl_sub.add_theme_font_size_override("font_size", 13)
-	lbl_sub.add_theme_color_override("font_color", Color(0.84, 0.90, 0.98))
-	title_box.add_child(lbl_sub)
+	if not is_mob:
+		var lbl_sub := Label.new()
+		lbl_sub.text = "สเตตัสเท่าเทียม Lv.20 / +0 ทุกคน · บอทสู้ 10v10 อัตโนมัติ · ดาวทอง = ผู้เล่นจริง · ศัตรูเลือดสีแดงเสมอ"
+		lbl_sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		lbl_sub.add_theme_font_size_override("font_size", 13)
+		lbl_sub.add_theme_color_override("font_color", Color(0.84, 0.90, 0.98))
+		title_box.add_child(lbl_sub)
 
 	var online_pill := PanelContainer.new()
 	online_pill.add_theme_stylebox_override("panel", _sb(Color(0.06, 0.14, 0.10, 0.96), Color(0.32, 0.92, 0.56), 2, 10))
 	hdr.add_child(online_pill)
 	var om := MarginContainer.new()
-	om.add_theme_constant_override("margin_left", 12); om.add_theme_constant_override("margin_right", 12)
-	om.add_theme_constant_override("margin_top", 6); om.add_theme_constant_override("margin_bottom", 6)
+	om.add_theme_constant_override("margin_left", 8 if is_mob else 12); om.add_theme_constant_override("margin_right", 8 if is_mob else 12)
+	om.add_theme_constant_override("margin_top", 4 if is_mob else 6); om.add_theme_constant_override("margin_bottom", 4 if is_mob else 6)
 	online_pill.add_child(om)
 	var lbl_online := Label.new()
 	lbl_online.text = "ออนไลน์: 1 คน"
 	lbl_online.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	lbl_online.add_theme_font_size_override("font_size", 15)
+	lbl_online.add_theme_font_size_override("font_size", 12 if is_mob else 15)
 	lbl_online.add_theme_color_override("font_color", Color(0.46, 1.0, 0.66))
 	om.add_child(lbl_online)
 
@@ -154,37 +163,37 @@ static func build_lobby(
 		var wl := Label.new()
 		wl.text = "[!] คุณกำลังเปิดผ่านแอป LINE/Facebook — แนะนำกดจุด 3 จุดมุมขวา แล้วเลือก 'เปิดใน Safari / Chrome' เพื่อความลื่นและเสียงครบ!"
 		wl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		wl.add_theme_font_size_override("font_size", 13)
+		wl.add_theme_font_size_override("font_size", 12 if is_mob else 13)
 		wl.add_theme_color_override("font_color", Color(1.0, 0.92, 0.72))
 		warn.add_child(wl)
 		vb.add_child(warn)
 
 	# === NICKNAME & SETTINGS BAR ===
 	var top_bar := HBoxContainer.new()
-	top_bar.add_theme_constant_override("separation", 10)
+	top_bar.add_theme_constant_override("separation", 8 if is_mob else 10)
 	vb.add_child(top_bar)
 
 	var lbl_nm := Label.new()
-	lbl_nm.text = "ชื่อผู้เล่น:"
+	lbl_nm.text = "ชื่อ:" if is_mob else "ชื่อผู้เล่น:"
 	lbl_nm.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	lbl_nm.add_theme_font_size_override("font_size", 16)
+	lbl_nm.add_theme_font_size_override("font_size", 13 if is_mob else 16)
 	lbl_nm.add_theme_color_override("font_color", Color(1.0, 0.90, 0.44))
 	top_bar.add_child(lbl_nm)
 
 	var inp_name := LineEdit.new()
 	inp_name.text = init_name
 	inp_name.max_length = 16
-	inp_name.placeholder_text = "ตั้งชื่อเล่น (ไม่บังคับ)"
+	inp_name.placeholder_text = "ตั้งชื่อเล่น" if is_mob else "ตั้งชื่อเล่น (ไม่บังคับ)"
 	inp_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	inp_name.custom_minimum_size = Vector2(180, 44)
-	inp_name.add_theme_font_size_override("font_size", 16)
+	inp_name.custom_minimum_size = Vector2(120, 34 if is_mob else 44)
+	inp_name.add_theme_font_size_override("font_size", 14 if is_mob else 16)
 	top_bar.add_child(inp_name)
 
 	var btn_cfg := Button.new()
-	btn_cfg.text = "ตั้งค่าเสียง / ปุ่ม"
+	btn_cfg.text = "ตั้งค่า" if is_mob else "ตั้งค่าเสียง / ปุ่ม"
 	btn_cfg.focus_mode = Control.FOCUS_NONE
-	btn_cfg.custom_minimum_size = Vector2(168, 44)
-	btn_cfg.add_theme_font_size_override("font_size", 15)
+	btn_cfg.custom_minimum_size = Vector2(96 if is_mob else 168, 34 if is_mob else 44)
+	btn_cfg.add_theme_font_size_override("font_size", 13 if is_mob else 15)
 	btn_cfg.add_theme_stylebox_override("normal", _sb(Color(0.11, 0.15, 0.26, 0.96), Color(0.46, 0.78, 1.0), 2, 10))
 	btn_cfg.pressed.connect(on_open_settings)
 	top_bar.add_child(btn_cfg)
@@ -232,9 +241,33 @@ static func build_lobby(
 	lbl_summary.add_theme_font_size_override("font_size", 14)
 	lbl_summary.add_theme_color_override("font_color", Color(0.94, 0.97, 1.0))
 
+	# Dynamic sticky footer rows (PINNED at bottom outside ScrollContainer -> ALWAYS visible on Mobile & PC!)
+	var footer_panel := PanelContainer.new()
+	footer_panel.add_theme_stylebox_override("panel", _sb(Color(0.05, 0.06, 0.12, 0.99), Color(0.96, 0.78, 0.30, 0.75), 2, 12))
+	var f_mg := MarginContainer.new()
+	f_mg.add_theme_constant_override("margin_left", 10 if is_mob else 18)
+	f_mg.add_theme_constant_override("margin_right", 10 if is_mob else 18)
+	f_mg.add_theme_constant_override("margin_top", 6 if is_mob else 10)
+	f_mg.add_theme_constant_override("margin_bottom", 6 if is_mob else 10)
+	footer_panel.add_child(f_mg)
+	var f_stack := VBoxContainer.new()
+	f_stack.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	f_mg.add_child(f_stack)
+
+	var p1_act := HBoxContainer.new()
+	p1_act.add_theme_constant_override("separation", 8 if is_mob else 10)
+	f_stack.add_child(p1_act)
+
+	var p2_act := HBoxContainer.new()
+	p2_act.visible = false
+	p2_act.add_theme_constant_override("separation", 8 if is_mob else 12)
+	f_stack.add_child(p2_act)
+
 	var show_step: Callable = func(step_idx: int):
 		page_weapons.visible = (step_idx == 1)
 		page_gear.visible = (step_idx == 2)
+		p1_act.visible = (step_idx == 1)
+		p2_act.visible = (step_idx == 2)
 		scroll.scroll_vertical = 0
 
 	var refresh_ui: Callable = func():
@@ -302,7 +335,7 @@ static func build_lobby(
 		wb.focus_mode = Control.FOCUS_NONE
 		wb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		wb.size_flags_vertical = Control.SIZE_EXPAND_FILL
-		wb.custom_minimum_size = Vector2(0, 220)
+		wb.custom_minimum_size = Vector2(0, 152 if is_mob else 210)
 		wb.add_theme_stylebox_override("normal", _sb(Color(0.09, 0.11, 0.19, 0.96), wcol.darkened(0.15), 2, 14))
 		wb.add_theme_stylebox_override("hover", _sb(Color(0.15, 0.18, 0.30, 0.98), wcol.lightened(0.18), 3, 14))
 		wb.add_theme_stylebox_override("pressed", _sb(Color(0.24, 0.18, 0.08, 0.98), Color(1.0, 0.92, 0.42), 3, 14))
@@ -310,26 +343,26 @@ static func build_lobby(
 		var cm := MarginContainer.new()
 		cm.set_anchors_preset(Control.PRESET_FULL_RECT)
 		cm.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		cm.add_theme_constant_override("margin_left", 10); cm.add_theme_constant_override("margin_right", 10)
-		cm.add_theme_constant_override("margin_top", 12); cm.add_theme_constant_override("margin_bottom", 12)
+		cm.add_theme_constant_override("margin_left", 6 if is_mob else 10); cm.add_theme_constant_override("margin_right", 6 if is_mob else 10)
+		cm.add_theme_constant_override("margin_top", 6 if is_mob else 12); cm.add_theme_constant_override("margin_bottom", 6 if is_mob else 12)
 		wb.add_child(cm)
 
 		var cv := VBoxContainer.new()
 		cv.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		cv.alignment = BoxContainer.ALIGNMENT_CENTER
-		cv.add_theme_constant_override("separation", 6)
+		cv.add_theme_constant_override("separation", 3 if is_mob else 6)
 		cm.add_child(cv)
 
 		# Large Weapon Icon + Signature Mech Mini-Icon side-by-side!
 		var ic_row := HBoxContainer.new()
 		ic_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		ic_row.alignment = BoxContainer.ALIGNMENT_CENTER
-		ic_row.add_theme_constant_override("separation", 8)
+		ic_row.add_theme_constant_override("separation", 4 if is_mob else 8)
 		cv.add_child(ic_row)
 
 		var ic_w := TextureRect.new()
 		ic_w.texture = SkillIcons.get_skill_icon(str(wm["icon"]))
-		ic_w.custom_minimum_size = Vector2(68, 68)
+		ic_w.custom_minimum_size = Vector2(46, 46) if is_mob else Vector2(68, 68)
 		ic_w.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		ic_w.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		ic_w.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -337,7 +370,7 @@ static func build_lobby(
 
 		var ic_m := TextureRect.new()
 		ic_m.texture = SkillIcons.get_skill_icon(str(wm["m_icon"]))
-		ic_m.custom_minimum_size = Vector2(40, 40)
+		ic_m.custom_minimum_size = Vector2(28, 28) if is_mob else Vector2(40, 40)
 		ic_m.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		ic_m.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		ic_m.size_flags_vertical = Control.SIZE_SHRINK_END
@@ -390,31 +423,27 @@ static func build_lobby(
 		w_row.add_child(wb)
 		(btn_groups["weapon"] as Dictionary)[wid] = wb
 
-	# Page 1 Bottom Bar (Watch Bots / Leveling Soon / Quick Play Current Build)
-	var p1_act := HBoxContainer.new()
-	p1_act.add_theme_constant_override("separation", 10)
-	page_weapons.add_child(p1_act)
-
+	# Page 1 Sticky Bottom Bar (PINNED outside ScrollContainer -> ALWAYS visible!)
 	var btn_quick := Button.new()
-	btn_quick.text = ">> เข้าศึก PvP 10v10 ด้วยสายที่เลือกอยู่ทันที! <<"
+	btn_quick.text = "▶ เริ่มเกม PvP 10v10 ทันที!" if is_mob else ">> ▶ เริ่มเกมเข้าศึก PvP 10v10 ด้วยสายที่เลือกอยู่ทันที! <<"
 	btn_quick.focus_mode = Control.FOCUS_NONE
 	btn_quick.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	btn_quick.size_flags_stretch_ratio = 2.0
-	btn_quick.custom_minimum_size = Vector2(0, 56)
-	btn_quick.add_theme_font_size_override("font_size", 17)
-	btn_quick.add_theme_color_override("font_color", Color(1.0, 0.97, 0.78))
-	btn_quick.add_theme_stylebox_override("normal", _sb(Color(0.58, 0.14, 0.12, 0.98), Color(1.0, 0.84, 0.28), 3, 12))
-	btn_quick.add_theme_stylebox_override("hover", _sb(Color(0.72, 0.20, 0.16, 1.0), Color(1.0, 0.94, 0.56), 3, 12))
+	btn_quick.size_flags_stretch_ratio = 2.2
+	btn_quick.custom_minimum_size = Vector2(0, 48 if is_mob else 56)
+	btn_quick.add_theme_font_size_override("font_size", 16 if is_mob else 18)
+	btn_quick.add_theme_color_override("font_color", Color(1.0, 0.98, 0.84))
+	btn_quick.add_theme_stylebox_override("normal", _sb(Color(0.10, 0.56, 0.28, 0.98), Color(0.54, 1.0, 0.68), 3, 12))
+	btn_quick.add_theme_stylebox_override("hover", _sb(Color(0.14, 0.68, 0.34, 1.0), Color(0.76, 1.0, 0.84), 3, 12))
 	btn_quick.pressed.connect(func():
 		on_enter_pvp.call(inp_name.text.strip_edges(), state.duplicate())
 	)
 	p1_act.add_child(btn_quick)
 
 	var btn_watch := Button.new()
-	btn_watch.text = "ชมบอท 10v10\n(โหมดผู้ชม)"
+	btn_watch.text = "ชมบอท" if is_mob else "ชมบอท 10v10\n(โหมดผู้ชม)"
 	btn_watch.focus_mode = Control.FOCUS_NONE
-	btn_watch.custom_minimum_size = Vector2(150, 56)
-	btn_watch.add_theme_font_size_override("font_size", 14)
+	btn_watch.custom_minimum_size = Vector2(88 if is_mob else 148, 48 if is_mob else 56)
+	btn_watch.add_theme_font_size_override("font_size", 13 if is_mob else 14)
 	btn_watch.add_theme_color_override("font_color", Color(1.0, 0.92, 0.54))
 	btn_watch.add_theme_stylebox_override("normal", _sb(Color(0.16, 0.14, 0.08, 0.96), Color(1.0, 0.78, 0.28), 2, 12))
 	btn_watch.pressed.connect(func():
@@ -423,50 +452,40 @@ static func build_lobby(
 	p1_act.add_child(btn_watch)
 
 	var btn_lv := Button.new()
-	btn_lv.text = "ที่เก็บเลเวล & ตีมอน\n(กำลังปรับสมดุลเร็วๆ นี้)"
+	btn_lv.text = "เก็บเลเวล\n(เร็วๆ นี้)" if is_mob else "ที่เก็บเลเวล & ตีมอน\n(กำลังปรับสมดุลเร็วๆ นี้)"
 	btn_lv.focus_mode = Control.FOCUS_NONE
 	btn_lv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	btn_lv.custom_minimum_size = Vector2(180, 56)
-	btn_lv.add_theme_font_size_override("font_size", 13)
+	btn_lv.custom_minimum_size = Vector2(96 if is_mob else 180, 48 if is_mob else 56)
+	btn_lv.add_theme_font_size_override("font_size", 11 if is_mob else 13)
 	btn_lv.add_theme_color_override("font_color", Color(0.68, 0.74, 0.84))
 	btn_lv.add_theme_stylebox_override("normal", _sb(Color(0.10, 0.11, 0.16, 0.92), Color(0.36, 0.42, 0.54), 1, 12))
 	btn_lv.pressed.connect(on_leveling_soon)
 	p1_act.add_child(btn_lv)
 
 	# =========================================================================
-	# PAGE 2: STEP 2/2 — BIG GEAR BUILD MENU WITH CUSTOM ICONS + BACK BUTTON!
+	# PAGE 2: STEP 2/2 — COMPACT GEAR BUILD MENU + PINNED START GAME FOOTER!
 	# =========================================================================
 	var s2_hdr := HBoxContainer.new()
-	s2_hdr.add_theme_constant_override("separation", 12)
+	s2_hdr.add_theme_constant_override("separation", 8 if is_mob else 12)
 	page_gear.add_child(s2_hdr)
 
-	var btn_back := Button.new()
-	btn_back.text = "<- กลับเลือกอาวุธ"
-	btn_back.focus_mode = Control.FOCUS_NONE
-	btn_back.custom_minimum_size = Vector2(170, 46)
-	btn_back.add_theme_font_size_override("font_size", 15)
-	btn_back.add_theme_color_override("font_color", Color(1.0, 0.94, 0.62))
-	btn_back.add_theme_stylebox_override("normal", _sb(Color(0.14, 0.13, 0.24, 0.96), Color(0.64, 0.78, 1.0), 2, 10))
-	btn_back.pressed.connect(func(): show_step.call(1))
-	s2_hdr.add_child(btn_back)
-
-	step2_w_icon.custom_minimum_size = Vector2(44, 44)
+	step2_w_icon.custom_minimum_size = Vector2(34, 34) if is_mob else Vector2(44, 44)
 	step2_w_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	step2_w_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	s2_hdr.add_child(step2_w_icon)
 
-	step2_m_icon.custom_minimum_size = Vector2(36, 36)
+	step2_m_icon.custom_minimum_size = Vector2(28, 28) if is_mob else Vector2(36, 36)
 	step2_m_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	step2_m_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	s2_hdr.add_child(step2_m_icon)
 
 	step2_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	step2_title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	step2_title.add_theme_font_size_override("font_size", 18)
+	step2_title.add_theme_font_size_override("font_size", 14 if is_mob else 18)
 	step2_title.add_theme_color_override("font_color", Color(1.0, 0.88, 0.42))
 	s2_hdr.add_child(step2_title)
 
-	# 3 Big Gear Rows (Head / Chest / Boots) — each button has a crisp 38x38 icon!
+	# 3 Crisp Gear Rows (Head / Chest / Boots) — compact 54px on Mobile so everything fits effortlessly!
 	var gear_rows: Array[Dictionary] = [
 		{"slot": "head",  "ttl": "1. หมวก (Passive ออโต้):",       "ids": HEAD_IDS},
 		{"slot": "chest", "ttl": "2. เสื้อเกราะ (สกิลเกราะ [Q/F]):", "ids": CHEST_IDS},
@@ -476,13 +495,13 @@ static func build_lobby(
 		var slot_k: String = str(gr["slot"])
 		var gl := Label.new()
 		gl.text = str(gr["ttl"])
-		gl.add_theme_font_size_override("font_size", 15)
+		gl.add_theme_font_size_override("font_size", 12 if is_mob else 15)
 		gl.add_theme_color_override("font_color", Color(0.76, 0.88, 1.0))
 		page_gear.add_child(gl)
 
 		var row_g := HBoxContainer.new()
 		row_g.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		row_g.add_theme_constant_override("separation", 8)
+		row_g.add_theme_constant_override("separation", 5 if is_mob else 8)
 		page_gear.add_child(row_g)
 		for iid in (gr["ids"] as Array):
 			var sid: String = str(iid)
@@ -490,18 +509,19 @@ static func build_lobby(
 			var gb := Button.new()
 			gb.focus_mode = Control.FOCUS_NONE
 			gb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			gb.custom_minimum_size = Vector2(0, 72)
+			gb.custom_minimum_size = Vector2(0, 52 if is_mob else 68)
 
 			var g_hb := HBoxContainer.new()
 			g_hb.set_anchors_preset(Control.PRESET_FULL_RECT)
-			g_hb.offset_left = 8; g_hb.offset_right = -8; g_hb.offset_top = 6; g_hb.offset_bottom = -6
+			g_hb.offset_left = 5 if is_mob else 8; g_hb.offset_right = -5 if is_mob else -8
+			g_hb.offset_top = 4 if is_mob else 6; g_hb.offset_bottom = -4 if is_mob else -6
 			g_hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			g_hb.add_theme_constant_override("separation", 8)
+			g_hb.add_theme_constant_override("separation", 5 if is_mob else 8)
 			gb.add_child(g_hb)
 
 			var g_ic := TextureRect.new()
 			g_ic.texture = SkillIcons.get_skill_icon(str(GEAR_ICONS.get(sid, "head_shield")))
-			g_ic.custom_minimum_size = Vector2(40, 40)
+			g_ic.custom_minimum_size = Vector2(30, 30) if is_mob else Vector2(40, 40)
 			g_ic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 			g_ic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 			g_ic.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -512,14 +532,14 @@ static func build_lobby(
 			g_tv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			g_tv.alignment = BoxContainer.ALIGNMENT_CENTER
 			g_tv.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			g_tv.add_theme_constant_override("separation", 2)
+			g_tv.add_theme_constant_override("separation", 1 if is_mob else 2)
 			g_hb.add_child(g_tv)
 
 			var g_l1 := Label.new()
 			g_l1.text = str(gd["skill"]["name_th"])
 			g_l1.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 			g_l1.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			g_l1.add_theme_font_size_override("font_size", 13)
+			g_l1.add_theme_font_size_override("font_size", 11 if is_mob else 13)
 			g_l1.add_theme_color_override("font_color", Color(1.0, 0.94, 0.72))
 			g_tv.add_child(g_l1)
 
@@ -527,7 +547,7 @@ static func build_lobby(
 			g_l2.text = str(gd.get("short_stat_th", ""))
 			g_l2.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 			g_l2.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			g_l2.add_theme_font_size_override("font_size", 11)
+			g_l2.add_theme_font_size_override("font_size", 9 if is_mob else 11)
 			g_l2.add_theme_color_override("font_color", Color(0.78, 0.86, 0.96))
 			g_tv.add_child(g_l2)
 
@@ -544,26 +564,42 @@ static func build_lobby(
 	var sum_box := PanelContainer.new()
 	sum_box.add_theme_stylebox_override("panel", _sb(Color(0.05, 0.08, 0.15, 0.96), Color(0.32, 0.56, 0.88), 1, 10))
 	var smg := MarginContainer.new()
-	smg.add_theme_constant_override("margin_left", 14); smg.add_theme_constant_override("margin_right", 14)
-	smg.add_theme_constant_override("margin_top", 8); smg.add_theme_constant_override("margin_bottom", 8)
+	smg.add_theme_constant_override("margin_left", 10 if is_mob else 14); smg.add_theme_constant_override("margin_right", 10 if is_mob else 14)
+	smg.add_theme_constant_override("margin_top", 5 if is_mob else 8); smg.add_theme_constant_override("margin_bottom", 5 if is_mob else 8)
 	sum_box.add_child(smg)
 	smg.add_child(lbl_summary)
 	page_gear.add_child(sum_box)
 
-	# Giant Primary Enter Battle Button on Page 2!
+	# Page 2 PINNED Sticky Bottom Bar: Left Back Button + Giant Bright Emerald-Gold Start Game Button (IMPOSSIBLE TO MISS!)
+	var btn_back := Button.new()
+	btn_back.text = "<- เปลี่ยนอาวุธ"
+	btn_back.focus_mode = Control.FOCUS_NONE
+	btn_back.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	btn_back.size_flags_stretch_ratio = 0.32
+	btn_back.custom_minimum_size = Vector2(124 if is_mob else 180, 50 if is_mob else 58)
+	btn_back.add_theme_font_size_override("font_size", 14 if is_mob else 16)
+	btn_back.add_theme_color_override("font_color", Color(1.0, 0.94, 0.62))
+	btn_back.add_theme_stylebox_override("normal", _sb(Color(0.14, 0.13, 0.24, 0.98), Color(0.64, 0.78, 1.0), 2, 12))
+	btn_back.pressed.connect(func(): show_step.call(1))
+	p2_act.add_child(btn_back)
+
 	var btn_go := Button.new()
-	btn_go.text = ">> เข้าศึก PvP 10 vs 10 ทันที! (พร้อมลุยเลย!) <<"
+	btn_go.text = "▶ เริ่มเกมเข้าสนามรบ PvP ทันที!" if is_mob else ">> ▶ เริ่มเกมเข้าศึก PvP 10 vs 10 ทันที! (พร้อมลุยเลย!) <<"
 	btn_go.focus_mode = Control.FOCUS_NONE
 	btn_go.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	btn_go.custom_minimum_size = Vector2(0, 60)
-	btn_go.add_theme_font_size_override("font_size", 19)
-	btn_go.add_theme_color_override("font_color", Color(1.0, 0.97, 0.78))
-	btn_go.add_theme_stylebox_override("normal", _sb(Color(0.62, 0.14, 0.12, 0.98), Color(1.0, 0.84, 0.28), 3, 14))
-	btn_go.add_theme_stylebox_override("hover", _sb(Color(0.76, 0.20, 0.16, 1.0), Color(1.0, 0.95, 0.56), 3, 14))
+	btn_go.size_flags_stretch_ratio = 0.68
+	btn_go.custom_minimum_size = Vector2(0, 50 if is_mob else 58)
+	btn_go.add_theme_font_size_override("font_size", 17 if is_mob else 20)
+	btn_go.add_theme_color_override("font_color", Color(1.0, 0.99, 0.88))
+	btn_go.add_theme_stylebox_override("normal", _sb(Color(0.10, 0.58, 0.28, 0.99), Color(0.56, 1.0, 0.68), 3, 14))
+	btn_go.add_theme_stylebox_override("hover", _sb(Color(0.15, 0.72, 0.36, 1.0), Color(0.78, 1.0, 0.86), 3, 14))
 	btn_go.pressed.connect(func():
 		on_enter_pvp.call(inp_name.text.strip_edges(), state.duplicate())
 	)
-	page_gear.add_child(btn_go)
+	p2_act.add_child(btn_go)
+
+	# Attach PINNED Sticky Footer OUTSIDE ScrollContainer at the very bottom of card_vb!
+	card_vb.add_child(footer_panel)
 
 	refresh_ui.call()
 	show_step.call(1)

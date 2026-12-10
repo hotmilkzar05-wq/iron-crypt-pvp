@@ -29,12 +29,12 @@ const COVER_PILLAR_R: float = 1.65
 const PVP_LEVEL: int = 20
 const PVP_LV_HP: int = (PVP_LEVEL - 1) * 12       # +228 HP
 const PVP_LV_ATK: float = float(PVP_LEVEL - 1) * 1.2 # +22.8 DMG
-const GVG_HP_MULT: float = 1.20
-const PVP_DMG_SCALE: float = 0.68
+const GVG_HP_MULT: float = 1.12
+const PVP_DMG_SCALE: float = 0.80
 
-# Fair Equal Human Mech [R] Rules (0% start, ZERO free passive tick, ~3x rarer & more epic 12s clutch ultimate!)
+# Fair Equal Human Mech [R] Rules (0% start, ~2.5 transforms/3m match, 12s + 2.5s kill-extend clutch ultimate!)
 const MECH_DUR_SEC: float = 12.0
-const MECH_SHIELD_PCT: float = 0.16
+const MECH_SHIELD_PCT: float = 0.22
 const MECH_DMG_MULT: float = 1.15
 const MECH_SPD_MULT: float = 1.10
 const MECH_GAIN_NA: float = 1.45
@@ -375,7 +375,8 @@ func _make_bot(bid: int, tm: String, slot_idx: int) -> Dictionary:
 func _relay_vfx_limited(from_id: int, vfx_kind: String, fp: Vector2, tp: Vector2, rad: float, col_hex: String, is_mech: bool) -> void:
 	if _players.is_empty():
 		return
-	if from_id < 0 and _vfx_sent_window >= 10:
+	var is_priority_vfx: bool = (from_id > 0) or (vfx_kind in ["heal_zone", "heal_pulse", "mech_burst"])
+	if not is_priority_vfx and _vfx_sent_window >= 18:
 		return
 	_vfx_sent_window += 1
 	var mid_p: Vector2 = (fp + tp) * 0.5
@@ -404,11 +405,29 @@ func _apply_damage_to_unit(attacker_id: int, attacker_tm: String, target_id: int
 			return
 		if _gvg_active and str(b["tm"]) == attacker_tm:
 			return # Zero Friendly Fire!
-		# Real Armor Mitigation (100 / (100 + armor)) + Fortress Buff (-45%) — 1:1 identical to Human Players!
+		# Real Armor Mitigation (100 / (100 + armor)) + Fortress Buff + Unique-Attacker Focus-Fire DR (55% Hard Cap) + 32% Single-Hit Burst Cap — 1:1 identical to Humans!
 		var arm: float = float(b.get("armor", 40.0))
 		var mit_dmg: float = raw_dmg * (100.0 / (100.0 + maxf(0.0, arm)))
-		if float(b.get("fortress_t", 0.0)) > 0.0:
-			mit_dmg *= 0.55
+		var tot_dr: float = 0.34 if float(b.get("fortress_t", 0.0)) > 0.0 else 0.0
+		var now_fh_ms: int = Time.get_ticks_msec()
+		var fh_list: Array = b.get("focus_hits", []) as Array
+		for fi_b in range(fh_list.size() - 1, -1, -1):
+			if now_fh_ms - int((fh_list[fi_b] as Dictionary).get("ms", 0)) > 1800:
+				fh_list.remove_at(fi_b)
+		fh_list.append({"ms": now_fh_ms, "id": attacker_id})
+		b["focus_hits"] = fh_list
+		var uniq_atks: Dictionary = {}
+		for fh_it in fh_list:
+			uniq_atks[int((fh_it as Dictionary).get("id", 0))] = true
+		if uniq_atks.size() >= 3:
+			tot_dr += 0.28
+		mit_dmg *= (1.0 - minf(0.55, tot_dr))
+		var mhp_f: float = float(maxi(1, int(b["mhp"])))
+		mit_dmg = minf(mit_dmg, mhp_f * 0.32)
+		var hid: String = str(b.get("hd", ""))
+		if hid == "ironclad_helm" and float(b.get("hat_cd", 0.0)) <= 0.0 and mit_dmg > mhp_f * 0.12:
+			b["hat_cd"] = 18.0
+			b["sh"] = minf(mhp_f * 0.35, float(b["sh"]) + mhp_f * 0.14)
 		var rem: float = maxf(1.0, mit_dmg)
 		var sh: float = float(b["sh"])
 		if sh > 0.0:
@@ -417,7 +436,7 @@ func _apply_damage_to_unit(attacker_id: int, attacker_tm: String, target_id: int
 			rem -= abs_s
 		if rem > 0.0:
 			b["hp"] = maxi(0, int(b["hp"]) - int(round(rem)))
-		# Fair Human Mech Gauge gain on taking damage (+2.2%, only when not already in Mech)
+		# Fair Human Mech Gauge gain on taking damage
 		if float(b["mt"]) <= 0.0:
 			b["mech_g"] = minf(100.0, float(b["mech_g"]) + MECH_GAIN_TAKEN)
 		# Physical Hook Pull on Server Bots! Yanks enemy bot right in front of the Scythe + Interrupts pending cast (2.5s Anti-Chain-Hook Immunity)!
@@ -426,20 +445,23 @@ func _apply_damage_to_unit(attacker_id: int, attacker_tm: String, target_id: int
 			b["cast_t"] = 0.0
 			b["st"] = maxf(float(b["st"]), 0.75)
 			b["pull_imm_t"] = 2.5
-		# Automatic Hat Passives (Captain Hat Cleanse+Shield / Ghost Hood Vanish <30% HP!)
-		var hid: String = str(b.get("hd", ""))
+		# Automatic Hat Passives (ALL 5 Hats: Captain Cleanse+Shield / Ghost Vanish / Ironclad Shield / Medic Auto-Heal!)
 		if (cc_type == "stun" or cc_type == "slow") and cc_sec > 0.05:
 			if hid == "captain_hat" and float(b.get("hat_cd", 0.0)) <= 0.0 and not has_pull:
 				b["hat_cd"] = 20.0
-				b["sh"] = minf(float(b["mhp"]) * 0.35, float(b["sh"]) + float(b["mhp"]) * 0.16)
+				b["sh"] = minf(mhp_f * 0.35, float(b["sh"]) + mhp_f * 0.16)
 			elif cc_type == "stun":
 				b["st"] = maxf(float(b["st"]), minf(1.0, cc_sec))
 				b["cast_t"] = 0.0 # Stun INTERRUPTS bot's red telegraph windup!
 			else:
 				b["sl"] = maxf(float(b["sl"]), minf(1.6, cc_sec))
-		if hid == "ghost_hood" and float(b.get("hat_cd", 0.0)) <= 0.0 and int(b["hp"]) > 0 and float(b["hp"]) < float(b["mhp"]) * 0.30:
-			b["hat_cd"] = 25.0
+		if hid == "medic_tricorne" and float(b.get("hat_cd", 0.0)) <= 0.0 and int(b["hp"]) > 0 and float(b["hp"]) < mhp_f * 0.55:
+			b["hat_cd"] = 20.0
+			b["hp"] = mini(int(b["mhp"]), int(b["hp"]) + int(round(mhp_f * 0.09)))
+		if hid == "ghost_hood" and float(b.get("hat_cd", 0.0)) <= 0.0 and int(b["hp"]) > 0 and float(b["hp"]) < mhp_f * 0.30:
+			b["hat_cd"] = 22.0
 			b["vanish_t"] = 2.0
+			b["sh"] = minf(mhp_f * 0.35, float(b["sh"]) + mhp_f * 0.14)
 		if int(b["hp"]) <= 0:
 			b["al"] = false
 			b["cast_t"] = 0.0
@@ -488,6 +510,8 @@ func _record_kill(killer_id: int, killer_tm: String, victim_id: int, victim_name
 			kb["hp"] = mini(int(kb["mhp"]), int(kb["hp"]) + int(round(float(kb["mhp"]) * 0.10)))
 			if float(kb["mt"]) <= 0.0:
 				kb["mech_g"] = minf(100.0, float(kb["mech_g"]) + 6.0)
+			else:
+				kb["mt"] = minf(MECH_DUR_SEC + 5.0, float(kb["mt"]) + 2.5)
 	if not _players.is_empty():
 		var pkt_k: PackedByteArray = var_to_bytes({
 			"t": "kill_ev", "kid": killer_id, "vid": victim_id, "knm": _get_unit_name(killer_id),
@@ -729,7 +753,7 @@ func _tick_single_bot(b: Dictionary, all_units: Array[Dictionary], dt: float) ->
 			b["sa"] = 0.46
 			if not in_mech:
 				b["mech_g"] = minf(100.0, float(b["mech_g"]) + MECH_GAIN_HEAL)
-			_relay_vfx_limited(int(b["id"]), "heal_pulse", pos, pos, 4.8, "4cf088", in_mech)
+			_relay_vfx_limited(int(b["id"]), "heal_zone", pos, pos, 4.4, "4cf088", in_mech)
 			_apply_ally_heal_at(tm, pos, 5.4, 0.08)
 
 	# Find best visible enemy target across the grand 88m x 56m 3-lane battlefield (skip vanished & base-safe!)

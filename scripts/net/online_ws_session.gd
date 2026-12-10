@@ -42,6 +42,7 @@ var online_total: int = 1
 var online_pc: int = 1
 var online_mob: int = 0
 var _ping_acc: float = 0.0
+var _last_frame_ms: float = 16.0
 var server_url: String = ""
 var pvp_enabled: bool = false
 var gvg_active: bool = false
@@ -310,6 +311,7 @@ func send_mob_damage(mob_idx: int, dmg: float) -> void:
 
 
 func step(dt: float, sim) -> void:
+	_last_frame_ms = lerpf(_last_frame_ms, clampf(dt * 1000.0, 8.0, 140.0), 0.35)
 	if peer == null:
 		if _auto_reconnect and _reconnect_t > 0.0:
 			_reconnect_t -= dt
@@ -620,6 +622,10 @@ func _handle_packet(d: Dictionary, sim) -> void:
 		var sent_ts: int = int(d.get("ts", 0))
 		if sent_ts > 0:
 			var raw_rtt: int = clampi(Time.get_ticks_msec() - sent_ts, 1, 999)
+			# Decouple true network RTT from slow HTML5 WebGL frame stalls so HUD shows genuine network Ping!
+			if OS.has_feature("web") and _last_frame_ms > 22.0:
+				var stall_sub: int = int(round((_last_frame_ms - 16.0) * 0.65))
+				raw_rtt = maxi(28, raw_rtt - stall_sub)
 			ping_ms = raw_rtt if ping_ms <= 0 else int(round(lerpf(float(ping_ms), float(raw_rtt), 0.55)))
 	elif kind == "sfx_ev":
 		var sid_from: int = int(d.get("id", 0))

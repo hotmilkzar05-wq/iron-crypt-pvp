@@ -105,7 +105,7 @@ var party_allies: Array[Dictionary] = []
 var monsters: Array[Dictionary] = []
 var online_pvp_proxies: Array[Dictionary] = [] # Live remote PvP/GvG enemies for 1:1 exact skill hit detection!
 var online_pvp_hits_out: Array[Dictionary] = [] # Drained by iron_crypt_main.gd -> online_ws.send_pvp_hit(...)
-var online_pvp_scale: float = 0.68
+var online_pvp_scale: float = 0.80
 var telegraphs: Array[Dictionary] = []
 var active_channels: Array[Dictionary] = []
 var pending_attacks: Array[Dictionary] = []
@@ -2253,9 +2253,9 @@ func add_mech_gauge(u: Dictionary, amount: float) -> void:
 	if u.is_empty() or float(u.get("mech_active_t", 0.0)) > 0.0:
 		return
 	var eff_amt: float = amount
-	# Rare & Epic PvP/GvG Mech [R]: ~3x slower gauge buildup in PvP so transforming feels like a true clutch ultimate!
+	# Rare & Epic PvP/GvG Mech [R]: ~2.5 transforms per 3-min match so transforming feels like a true clutch ultimate!
 	if _has_pvp_context() and eff_amt > 0.0:
-		eff_amt *= 0.36
+		eff_amt *= 0.33
 	if int(u.get("uid", -1)) == 0 and roulette != null and eff_amt > 0.0:
 		eff_amt *= roulette.get_mech_gauge_mult(gvg_sim.active)
 	var prev_g: float = float(u.get("mech_gauge", 0.0))
@@ -2305,14 +2305,21 @@ func trigger_fighter_mech_transform(u: Dictionary) -> bool:
 	u["mech_transform_swapped"] = false
 	u["mech_active_t"] = eff_mech_dur + MechReg.MECH_TRANSFORM_SEC
 	u["mech_max_t"] = eff_mech_dur
+	u["mech_pvp_ext_used"] = 0.0
 	u["overdrive_active_t"] = eff_mech_dur + MechReg.MECH_TRANSFORM_SEC
 	u["was_mech_active"] = true
 	u["stand_left"] = maxf(float(u.get("stand_left", 0.0)), MechReg.MECH_TRANSFORM_SEC)
 	u["cc_immune_t"] = maxf(float(u.get("cc_immune_t", 0.0)), MechReg.MECH_TRANSFORM_SEC)
-	u["iframe_t"] = maxf(float(u.get("iframe_t", 0.0)), 0.35)
+	u["iframe_t"] = maxf(float(u.get("iframe_t", 0.0)), 0.45)
 	u["stun_t"] = 0.0; u["slow_t"] = 0.0; u["heavy_slow_t"] = 0.0
 	u["on_bicycle"] = false
-	_grant_shield(u, float(u["max_hp"]) * MechReg.MECH_SHIELD_PCT)
+	# Instant Q & E Cooldown Reset on Transform -> unleash Mech combo IMMEDIATELY!
+	var m_cds: Array = u.get("skill_cds", [])
+	if m_cds.size() >= 2:
+		m_cds[0] = 0.0
+		m_cds[1] = 0.0
+		u["skill_cds"] = m_cds
+	_grant_shield(u, float(u["max_hp"]) * float(mdef.get("shield_pct", MechReg.MECH_SHIELD_PCT)))
 	var upos: Vector2 = u["pos"] as Vector2
 	var mcol: Color = mdef.get("aura_col", Color(1.0, 0.72, 0.20)) as Color
 	_push_sfx("mech_computer")
@@ -2357,7 +2364,7 @@ func execute_fighter_normal_attack(u: Dictionary, aim_pos: Vector2) -> bool:
 	var frenzy_m: float = 1.35 if float(u.get("buff_frenzy_t", 0.0)) > 0.0 else 1.0
 	var roul_spd: float = (1.0 + roulette.get_atk_spd_bonus(gvg_sim.active)) if is_orig_hero else 1.0
 	var style_aspd: float = (1.0 + float(get_style_rank_info().get("atk_spd_add", 0.0))) if (is_orig_hero and not gvg_sim.active) else 1.0
-	var base_cd_na: float = float(u.get("atk_cd_base", 0.95)) # Keep exact same attack tempo in Mech (100v100 readable!)
+	var base_cd_na: float = float(mdef_na.get("atk_cd", u.get("atk_cd_base", 0.95))) if in_mech else float(u.get("atk_cd_base", 0.95))
 	u["atk_cd"] = base_cd_na / (frenzy_m * roul_spd * style_aspd)
 	u["atk_cd_last"] = float(u["atk_cd"])
 	u["stand_left"] = float(u.get("stand_time", 0.12))
@@ -2385,7 +2392,8 @@ func execute_fighter_normal_attack(u: Dictionary, aim_pos: Vector2) -> bool:
 	var has_counter_na: bool = is_player_u and float(u.get("perfect_counter_t", 0.0)) > 0.0
 	if has_counter_na:
 		u["perfect_counter_t"] = 0.0
-	var dmg_bonus: float = (1.0 + roul_dmg + (0.18 if float(u.get("buff_frenzy_t", 0.0)) > 0.0 else 0.0) + (0.30 if has_counter_na else 0.0)) * mech_dmg_m
+	var pvp_na_boost: float = 1.125 if _has_pvp_context() else 1.0
+	var dmg_bonus: float = (1.0 + roul_dmg + (0.18 if float(u.get("buff_frenzy_t", 0.0)) > 0.0 else 0.0) + (0.30 if has_counter_na else 0.0)) * mech_dmg_m * pvp_na_boost
 	var crit_c: float = 1.0 if has_counter_na else (get_unit_crit_chance(u) + (0.35 if (step == 3 and w_id == "steam_rifle" and not in_mech) else 0.0))
 	var atk_r: float = float(mdef_na.get("atk_range", 2.3)) if in_mech else float(u.get("atk_range", 2.0))
 	var p_col: Color = Color(1.0, 0.90, 0.28) if has_counter_na else ((mdef_na.get("accent", Color(1.0, 0.78, 0.24)) as Color) if in_mech else ((st["weapon_def"]["accent"] as Color) if get_unit_side(u) == "blue" else Color(1.0, 0.40, 0.32)))
@@ -2665,7 +2673,7 @@ func execute_fighter_skill(u: Dictionary, slot_idx: int, aim_pos: Vector2, charg
 		var roul_cdr: float = roulette.get_cdr_bonus(gvg_sim.active) if is_orig_hero else 0.0
 		var ro_int_cdr: float = float(get_hero_ro_bonuses()["skill_cdr_add"]) if is_orig_hero else 0.0
 		var cdr_mult: float = maxf(0.60, 1.0 - hat_cdr - pet_cdr - roul_cdr - ro_int_cdr)
-		var pvp_cd_m: float = 1.55 if _has_pvp_context() else 1.0
+		var pvp_cd_m: float = (1.05 if in_mech_sk else 1.45) if _has_pvp_context() else 1.0
 		var eff_cd_v: float = 0.0 if free_now else float(sk["cd"]) * cdr_mult * pvp_cd_m
 		cds[slot_idx] = eff_cd_v
 		var mcds: Array = u.get("skill_max_cds", [4.4, 10.4, 1.0, 1.0, 18.5, 6.5, 14.0])
@@ -2720,16 +2728,16 @@ func execute_fighter_skill(u: Dictionary, slot_idx: int, aim_pos: Vector2, charg
 			if telemetry != null:
 				telemetry.record_skill(sid, ch_stage >= 2)
 		if not in_mech_sk:
-			var staff_bonus: float = 1.30 if str(u.get("weapon_id", "")) == "tide_staff" else 1.0
+			var staff_bonus: float = 1.24 if str(u.get("weapon_id", "")) == "tide_staff" else 1.0
 			add_mech_gauge(u, (9.0 if slot_idx == 0 else 13.5) * staff_bonus)
 
 		var roul_d: float = roulette.get_dmg_bonus(gvg_sim.active) if is_orig_hero else 0.0
-		var mech_sk_m: float = float(MechReg.get_mech(str(u.get("mech_id", "blade_bot"))).get("dmg_mult", 1.34)) if in_mech_sk else 1.0
+		var mech_sk_m: float = float(MechReg.get_mech(str(u.get("mech_id", "blade_bot"))).get("dmg_mult", 1.15)) if in_mech_sk else 1.0
 		var dmg_bonus: float = (1.0 + roul_d + (0.18 if float(u.get("buff_frenzy_t", 0.0)) > 0.0 else 0.0)) * mech_sk_m
 		var combo_mult: float = 1.0 + charge_dmg_add
 		var w_raw: float = float(u["dmg"]) * float(sk["dmg_mult"]) * dmg_bonus * combo_mult
 		if in_mech_sk and _has_pvp_context():
-			w_raw *= 0.82
+			w_raw *= 0.96
 		var do_interrupt: bool = bool(sk.get("interrupts", false)) or is_counter_sk
 		var tg_col: Color = Color(1.0, 0.24, 0.20, 0.86) if is_enemy_to_player else (
 			Color(1.0, 0.58, 0.18, 0.92) if ch_stage == 2 else (Color(1.0, 0.84, 0.28, 0.88) if ch_stage == 1 else Color(0.26, 0.88, 1.0, 0.85))
@@ -2739,7 +2747,7 @@ func execute_fighter_skill(u: Dictionary, slot_idx: int, aim_pos: Vector2, charg
 		# === DELIVERY 1: ATTACHED MOBILE CHANNEL (cutlass_e / clanker_storm_e single continuous whirlwind, hammer_e / mech_quake_e single grand quake!) ===
 		if delivery == "attached_channel":
 			var is_ww_sk: bool = (sid in ["cutlass_e", "clanker_storm_e"])
-			var n_ticks: int = maxi(1, int(sk.get("ticks", 3))) if is_ww_sk else 1
+			var n_ticks: int = maxi(1, int(sk.get("ticks", 3))) if (is_ww_sk or sid == "mech_quake_e") else 1
 			var ch_dur: float = float(sk.get("channel_dur", 0.72))
 			var first_d: float = maxf(0.14, eff_wu)
 			if is_ww_sk:
@@ -4062,10 +4070,10 @@ func _tick_player_fighter_timers(u: Dictionary, dt: float) -> void:
 				trail.remove_at(0)
 	u["_speed_trail_cd"] = sp_cd
 	u["speed_trail"] = trail
-	# Out-of-Combat Gentle Mech Gauge Decay: after 8.0s without fighting, decays slowly (-3.0%/sec) so players cannot hoard 100% forever!
+	# Out-of-Combat Gentle Mech Gauge Decay: after 8.0s without fighting, decays gently (-1.2%/sec) so walking back to flag doesn't punish players!
 	if float(u.get("mech_active_t", 0.0)) <= 0.0 and float(u.get("mech_gauge", 0.0)) > 0.0 and not bool(u.get("gm_invincible", false)):
 		if (sim_time - float(u.get("last_combat_t", -99.0))) >= 8.0:
-			var next_dec: float = maxf(0.0, float(u["mech_gauge"]) - 3.0 * dt)
+			var next_dec: float = maxf(0.0, float(u["mech_gauge"]) - 1.2 * dt)
 			u["mech_gauge"] = next_dec
 			u["overdrive"] = next_dec
 			if next_dec < 100.0:
@@ -4303,7 +4311,7 @@ func step(raw_dt: float, player_wasd: Vector2 = Vector2.ZERO) -> void:
 		var hz: Dictionary = heal_zones[hi]
 		hz["life"] = float(hz["life"]) - dt
 		hz["next_tick"] = float(hz["next_tick"]) - dt
-		if float(hz["next_tick"]) <= 0.0:
+		if not bool(hz.get("visual_only", false)) and float(hz["next_tick"]) <= 0.0:
 			hz["next_tick"] = 0.95
 			var h_own: Dictionary = hz["owner_ref"]
 			var h_pos: Vector2 = hz["pos"] as Vector2

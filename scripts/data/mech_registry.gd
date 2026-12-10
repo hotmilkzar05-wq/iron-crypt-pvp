@@ -9,15 +9,17 @@ extends RefCounted
 
 const MECH_DURATION_SEC: float = 18.0
 const MECH_PVP_DURATION_SEC: float = 12.0
+const MECH_PVP_KILL_EXTEND_SEC: float = 2.5
+const MECH_PVP_MAX_EXTEND_SEC: float = 5.0
 const MECH_PVE_KILL_EXTEND_SEC: float = 1.5
 const MECH_PVE_MAX_CAP_SEC: float = 30.0
-const MECH_TRANSFORM_SEC: float = 0.75
-const MECH_TRANSFORM_SWAP_AT: float = 0.40
+const MECH_TRANSFORM_SEC: float = 0.45
+const MECH_TRANSFORM_SWAP_AT: float = 0.22
 const MECH_DMG_MULT: float = 1.15
 const MECH_ARMOR_MULT: float = 1.15
-const MECH_SHIELD_PCT: float = 0.16
-const MECH_CC_REDUCE: float = 0.15
-const MECH_MOVE_MULT: float = 1.00
+const MECH_SHIELD_PCT: float = 0.22
+const MECH_CC_REDUCE: float = 0.20
+const MECH_MOVE_MULT: float = 1.10
 
 const WEAPON_TO_MECH: Dictionary = {
 	"cutlass":      "blade_bot",
@@ -43,12 +45,12 @@ const MECHS: Dictionary = {
 		"weapon_r_gltf": "res://assets/models/mechs/SpaceRanger_Blade.gltf",
 		"weapon_l_gltf": "",
 		"scale_mult": 1.28,
-		"shield_pct": 0.15,
+		"shield_pct": 0.22,
 		"dmg_mult": 1.15,
 		"armor_mult": 1.15,
 		"armor_add": 0.0,
-		"cc_reduce": 0.15,
-		"move_mult": 1.00,
+		"cc_reduce": 0.20,
+		"move_mult": 1.10,
 		"atk_range": 2.20,
 		"atk_cd": 0.74,
 		"is_ranged": false,
@@ -63,7 +65,7 @@ const MECHS: Dictionary = {
 		"skills": [
 			{
 				"key": "Q", "id": "clanker_slash_q", "name_th": "Plasma Cleave",
-				"delivery": "instant_wave", "q_lunge": 1.35, "cd": 3.8, "range": 4.4, "dmg_mult": 2.62,
+				"delivery": "instant_wave", "q_lunge": 1.35, "cd": 3.8, "range": 4.4, "dmg_mult": 2.68,
 				"shape": "cone", "radius": 4.4, "arc_deg": 132.0, "windup": 0.10,
 				"cc": "slow", "cc_sec": 1.5, "kb": 0.0,
 				"desc_th": "ก้าวพุ่งฟันคลื่นดาบแสงกว้าง 132° ระยะ 4.4 แรงจัดพร้อมสโลว์!"
@@ -71,7 +73,7 @@ const MECHS: Dictionary = {
 			{
 				"key": "E", "id": "clanker_storm_e", "name_th": "Overdrive Cyclone",
 				"delivery": "attached_channel", "attach_to_owner": true, "anti_slow": true, "ticks": 3, "channel_dur": 0.84,
-				"cd": 8.8, "range": 3.4, "dmg_mult": 3.80,
+				"cd": 8.6, "range": 3.4, "dmg_mult": 3.98,
 				"shape": "circle", "radius": 3.4, "windup": 0.16,
 				"cc": "slow", "cc_sec": 1.4, "kb": 0.0,
 				"desc_th": "ล้างสโลว์ 100% + ปั่นพายุดาบแสงวงกว้าง 3.4 สามฮิต เดินไล่สับทั้งฝูง!"
@@ -84,7 +86,7 @@ const MECHS: Dictionary = {
 		"name_th": "อัศวินโครงเหล็กทลายป้อม",
 		"sub_th": "Clanker Titan · ค้อนยักษ์เหล็กกล้า",
 		"role_th": "แทงก์หนัก / ทุบแตกเกราะ",
-		"desc_th": "หุ่นโครงเหล็กยักษ์ประจำสายค้อน กางโล่เกราะ +40% HP เหวี่ยงค้อนยักษ์ทุบแตกเกราะและระเบิดแผ่นดินไหว 2 คลื่น!",
+		"desc_th": "หุ่นโครงเหล็กยักษ์ประจำสายค้อน กางโล่เกราะ +26% HP เหวี่ยงค้อนยักษ์ทุบแตกเกราะและระเบิดแผ่นดินไหว 2 คลื่นซ้อน!",
 		"glb_path": "res://assets/models/mechs/Clanker.glb",
 		"glb_alt_model": "",
 		"tex_default": "res://assets/models/mechs/clanker_texture.png",
@@ -93,14 +95,14 @@ const MECHS: Dictionary = {
 		"weapon_r_gltf": "res://assets/models/weapons/hammer_A.gltf",
 		"weapon_l_gltf": "",
 		"scale_mult": 1.62,
-		"shield_pct": 0.15,
+		"shield_pct": 0.26,
 		"dmg_mult": 1.15,
 		"armor_mult": 1.15,
 		"armor_add": 0.0,
-		"cc_reduce": 0.15,
-		"move_mult": 1.00,
+		"cc_reduce": 0.22,
+		"move_mult": 1.10,
 		"atk_range": 2.35,
-		"atk_cd": 0.92,
+		"atk_cd": 0.90,
 		"is_ranged": false,
 		"aura_col": Color(0.76, 0.82, 0.92),
 		"accent": Color(0.96, 0.84, 0.36),
@@ -113,7 +115,7 @@ const MECHS: Dictionary = {
 		"skills": [
 			{
 				"key": "Q", "id": "mech_minigun_q", "name_th": "Titan Smash",
-				"delivery": "instant_wave", "q_lunge": 0.85, "interrupts": true, "cd": 4.2, "range": 4.4, "dmg_mult": 2.45,
+				"delivery": "instant_wave", "q_lunge": 0.85, "interrupts": true, "cd": 4.0, "range": 4.4, "dmg_mult": 2.52,
 				"shape": "cone", "radius": 4.4, "arc_deg": 102.0, "windup": 0.18,
 				"cc": "armor_stun", "cc_sec": 1.05, "kb": 0.0,
 				"desc_th": "ก้าวหวดค้อนยักษ์คลื่นกระแทก 102° ระยะ 4.4 แตกเกราะ -22% + สตั๊น + ขัดสกิล!"
@@ -121,7 +123,7 @@ const MECHS: Dictionary = {
 			{
 				"key": "E", "id": "mech_quake_e", "name_th": "Seismic Slam",
 				"delivery": "attached_channel", "attach_to_owner": true, "ticks": 2, "channel_dur": 0.54,
-				"interrupts": true, "cd": 9.8, "range": 4.2, "dmg_mult": 3.55,
+				"interrupts": true, "cd": 9.2, "range": 4.2, "dmg_mult": 3.72,
 				"shape": "ring", "radius": 4.2, "windup": 0.20,
 				"cc": "armor_stun", "cc_sec": 1.25, "kb": 0.0,
 				"desc_th": "ทุบค้อนยักษ์ระเบิดช็อกเวฟ 360° วงกว้าง 4.2 สองคลื่นซ้อน แตกเกราะ + สตั๊นหมู่!"
@@ -143,14 +145,14 @@ const MECHS: Dictionary = {
 		"weapon_r_gltf": "res://assets/models/weapons/Skeleton_Scythe.gltf",
 		"weapon_l_gltf": "",
 		"scale_mult": 1.28,
-		"shield_pct": 0.15,
+		"shield_pct": 0.22,
 		"dmg_mult": 1.15,
 		"armor_mult": 1.15,
 		"armor_add": 0.0,
-		"cc_reduce": 0.15,
-		"move_mult": 1.00,
+		"cc_reduce": 0.20,
+		"move_mult": 1.10,
 		"atk_range": 2.25,
-		"atk_cd": 0.84,
+		"atk_cd": 0.80,
 		"is_ranged": false,
 		"aura_col": Color(0.20, 0.52, 1.00),
 		"accent": Color(0.42, 0.86, 1.00),
@@ -163,14 +165,14 @@ const MECHS: Dictionary = {
 		"skills": [
 			{
 				"key": "Q", "id": "ranger_pull_q", "name_th": "Grapple Chain",
-				"delivery": "skillshot", "proj_speed": 19.0, "interrupts": true, "cd": 4.4, "range": 6.8, "dmg_mult": 2.25,
+				"delivery": "skillshot", "proj_speed": 19.0, "interrupts": true, "cd": 4.2, "range": 6.8, "dmg_mult": 2.62,
 				"shape": "pull_line", "radius": 1.15, "windup": 0.16,
 				"cc": "pull", "cc_sec": 0.85, "kb": -4.4,
 				"desc_th": "ยิงตะขอเลเซอร์ระยะ 6.8 (+21%) กระชากศัตรูเข้ามาเป่าลูกซอง + ขัดสกิล!"
 			},
 			{
 				"key": "E", "id": "ranger_wing_e", "name_th": "Gravity Seal",
-				"delivery": "ground_zone", "interrupts": true, "cd": 9.4, "range": 5.4, "dmg_mult": 3.75,
+				"delivery": "ground_zone", "interrupts": true, "cd": 9.0, "range": 5.4, "dmg_mult": 3.92,
 				"shape": "circle", "radius": 3.2, "windup": 0.34,
 				"cc": "stun", "cc_sec": 1.35, "kb": 0.0,
 				"desc_th": "ยิงกระสุนลูกปรายระเบิดลงจุดเป้าหมาย วงกว้าง 3.2 (+28%) สตั๊นหมู่ + ขัดสกิลบอส!"
@@ -192,14 +194,14 @@ const MECHS: Dictionary = {
 		"weapon_r_gltf": "res://assets/models/weapons/sniper.glb",
 		"weapon_l_gltf": "",
 		"scale_mult": 1.28,
-		"shield_pct": 0.15,
+		"shield_pct": 0.20,
 		"dmg_mult": 1.15,
 		"armor_mult": 1.15,
 		"armor_add": 0.0,
-		"cc_reduce": 0.15,
-		"move_mult": 1.00,
+		"cc_reduce": 0.20,
+		"move_mult": 1.10,
 		"atk_range": 6.40,
-		"atk_cd": 0.92,
+		"atk_cd": 0.82,
 		"is_ranged": true,
 		"aura_col": Color(1.00, 0.82, 0.20),
 		"accent": Color(1.00, 0.92, 0.48),
@@ -212,7 +214,7 @@ const MECHS: Dictionary = {
 		"skills": [
 			{
 				"key": "Q", "id": "plasma_fan_q", "name_th": "Railgun Barrage",
-				"delivery": "instant_wave", "cd": 3.8, "range": 6.2, "dmg_mult": 2.55,
+				"delivery": "instant_wave", "cd": 3.8, "range": 6.2, "dmg_mult": 2.45,
 				"shape": "cone", "radius": 6.2, "arc_deg": 104.0, "windup": 0.14,
 				"cc": "slow", "cc_sec": 1.9, "kb": 0.0, "self_backstep": 0.55,
 				"desc_th": "ยิงกวาดพลาสมา 104° ระยะ 6.2 (+24%) สโลว์หนัก พร้อมไอพ่นดีดถอย 0.55 ช่อง!"
@@ -220,7 +222,7 @@ const MECHS: Dictionary = {
 			{
 				"key": "E", "id": "plasma_cannon_e", "name_th": "Plasma Bomb",
 				"delivery": "grenade_lob", "flight_dur": 0.32, "zone_dur": 3.40,
-				"interrupts": true, "cd": 9.0, "range": 8.0, "dmg_mult": 4.05,
+				"interrupts": true, "cd": 8.8, "range": 8.0, "dmg_mult": 3.50,
 				"shape": "circle", "radius": 3.50, "windup": 0.15,
 				"cc": "stun", "cc_sec": 0.60, "kb": 0.0,
 				"desc_th": "ปาแคปซูลพลาสมาลอยโค้ง ระเบิดวงกว้าง 3.5 ขัดสกิล + ทิ้งสนามแรงโน้มถ่วง 3.4 วิ สโลว์หนัก!"
@@ -242,14 +244,14 @@ const MECHS: Dictionary = {
 		"weapon_r_gltf": "res://assets/models/weapons/staff_D.gltf",
 		"weapon_l_gltf": "",
 		"scale_mult": 1.28,
-		"shield_pct": 0.15,
+		"shield_pct": 0.20,
 		"dmg_mult": 1.15,
 		"armor_mult": 1.15,
 		"armor_add": 0.0,
-		"cc_reduce": 0.15,
-		"move_mult": 1.00,
+		"cc_reduce": 0.20,
+		"move_mult": 1.10,
 		"atk_range": 6.00,
-		"atk_cd": 0.92,
+		"atk_cd": 0.83,
 		"is_ranged": true,
 		"aura_col": Color(0.20, 0.90, 0.52),
 		"accent": Color(0.46, 1.00, 0.72),
@@ -262,7 +264,7 @@ const MECHS: Dictionary = {
 		"skills": [
 			{
 				"key": "Q", "id": "orb_vortex_q", "name_th": "Astral Vortex",
-				"delivery": "ground_zone", "interrupts": true, "cd": 4.2, "range": 6.8, "dmg_mult": 2.25,
+				"delivery": "ground_zone", "interrupts": true, "cd": 4.0, "range": 6.8, "dmg_mult": 2.46,
 				"shape": "vortex", "radius": 3.6, "windup": 0.18,
 				"cc": "pull", "cc_sec": 0.90, "kb": -3.2,
 				"desc_th": "เปิดหลุมแรงโน้มถ่วงวงกว้าง 3.6 (+22%) ดูดรวบฝูงมอนเข้ากลางวง + ขัดสกิล!"
@@ -270,7 +272,7 @@ const MECHS: Dictionary = {
 			{
 				"key": "E", "id": "orb_emp_e", "name_th": "Orbital Storm",
 				"delivery": "ground_zone", "ticks": 2, "channel_dur": 0.38, "interrupts": true,
-				"cd": 9.2, "range": 7.2, "dmg_mult": 3.85,
+				"cd": 9.0, "range": 7.2, "dmg_mult": 3.66,
 				"shape": "circle", "radius": 3.6, "windup": 0.18,
 				"cc": "stun", "cc_sec": 1.15, "kb": 0.0,
 				"desc_th": "ผ่าคลื่น EMP รูน 2 จังหวะวงกว้าง 3.6 (+20%) ขัดสกิล + สตั๊นหมู่ 1.15 วิ!"

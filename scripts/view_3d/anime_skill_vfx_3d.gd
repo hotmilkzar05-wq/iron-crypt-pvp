@@ -678,13 +678,14 @@ func sync_from_sim(sim, remote_units: Array = []) -> void:
 			continue
 		seen[vid] = true
 		if not _active.has(vid):
-			var vfx_cap: int = 12 if is_lite_vfx() else MAX_ACTIVE_VFX
+			var vfx_cap: int = 20 if is_lite_vfx() else MAX_ACTIVE_VFX
 			if _active.size() >= vfx_cap:
 				continue
 			var entry: Dictionary = _spawn_skill_vfx_3d(sv)
 			if not entry.is_empty():
 				if bool(sv.get("remote_mirror", false)):
-					_dim_remote_vfx_entry(entry, 0.38)
+					var r_mult: float = 0.86 if (bool(sv.get("remote_human", false)) or vk in ["heal_pulse", "mech_burst"]) else 0.62
+					_dim_remote_vfx_entry(entry, r_mult)
 				_active[vid] = entry
 		if _active.has(vid):
 			_update_vfx_3d(_active[vid], sv, sim)
@@ -702,7 +703,8 @@ func sync_from_sim(sim, remote_units: Array = []) -> void:
 			var entry_s: Dictionary = _spawn_crescent_slash_3d(fx)
 			if not entry_s.is_empty():
 				if bool(fx.get("remote_mirror", false)):
-					_dim_remote_vfx_entry(entry_s, 0.38)
+					var sl_mult: float = 0.86 if bool(fx.get("remote_human", false)) else 0.62
+					_dim_remote_vfx_entry(entry_s, sl_mult)
 				_active[vid] = entry_s
 		if _active.has(vid):
 			_update_vfx_3d(_active[vid], fx, sim)
@@ -859,14 +861,14 @@ func _sync_heal_zones_3d(sim) -> void:
 		var hr: float = float(hz.get("radius", 3.8))
 		var hlife: float = float(hz.get("life", 1.0))
 		var hmax: float = maxf(0.1, float(hz.get("max_life", 4.0)))
-		var hkey: String = "%d_%.2f_%.2f" % [hi, hp.x, hp.y]
+		var hkey: String = str(hz.get("zid", "%d_%.2f_%.2f" % [hi, hp.x, hp.y]))
 		seen_z[hkey] = true
 		if not _heal_zones_3d.has(hkey):
 			var zroot := Node3D.new()
 			zroot.position = Overlay.sim_to_3d(hp, _surf_y(hp))
 			add_child(zroot)
-			var c_em := Color(0.24, 0.96, 0.56)
-			var c_gd := Color(0.86, 1.00, 0.90)
+			var c_em: Color = hz.get("col", Color(0.24, 0.96, 0.56)) as Color
+			var c_gd: Color = c_em.lightened(0.55)
 			var sm_in := _make_ring_mat(c_em, c_gd, 7.0)
 			var q_in := _make_ground_quad(hr * 1.98, sm_in, 0.08)
 			zroot.add_child(q_in)
