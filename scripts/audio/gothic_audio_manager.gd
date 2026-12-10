@@ -25,6 +25,7 @@ var sfx_user_vol: float = 0.85 # 0.0..1.0 user slider
 var _prewarm_queue: Array[String] = []
 
 var _is_headless: bool = false
+var _is_mobile_web: bool = false
 var _stream_cache: Dictionary = {}
 var _bgm_a: AudioStreamPlayer
 var _bgm_b: AudioStreamPlayer
@@ -50,35 +51,41 @@ var _has_custom_battle_bgm: bool = false
 
 func _ready() -> void:
 	_is_headless = (DisplayServer.get_name() == "headless")
+	if OS.has_feature("web"):
+		_is_mobile_web = bool(JavaScriptBridge.eval("Boolean(window.__icIsMob)", true))
 	_has_custom_battle_bgm = (not OS.has_feature("web")) and (_find_audio_file("res://assets/audio/custom_bgm/battle") != "")
 	if _is_headless:
 		return
-	# Master Bus AudioEffectLimiter prevents 10v10 multi-SFX stacking from clipping/blasting ears!
-	var master_idx: int = AudioServer.get_bus_index("Master")
-	if master_idx >= 0:
-		var has_lim: bool = false
-		for ei in range(AudioServer.get_bus_effect_count(master_idx)):
-			if AudioServer.get_bus_effect(master_idx, ei) is AudioEffectLimiter:
-				has_lim = true
-				break
-		if not has_lim:
-			var lim := AudioEffectLimiter.new()
-			lim.ceiling_db = -1.5
-			lim.threshold_db = -6.0
-			lim.soft_clip_db = 2.0
-			AudioServer.add_bus_effect(master_idx, lim)
+	# Master Bus AudioEffectLimiter on Desktop/PC Web (skipped on Mobile Web to save continuous Safari WebAudio DSP CPU!)
+	if not _is_mobile_web:
+		var master_idx: int = AudioServer.get_bus_index("Master")
+		if master_idx >= 0:
+			var has_lim: bool = false
+			for ei in range(AudioServer.get_bus_effect_count(master_idx)):
+				if AudioServer.get_bus_effect(master_idx, ei) is AudioEffectLimiter:
+					has_lim = true
+					break
+			if not has_lim:
+				var lim := AudioEffectLimiter.new()
+				lim.ceiling_db = -1.5
+				lim.threshold_db = -6.0
+				lim.soft_clip_db = 2.0
+				AudioServer.add_bus_effect(master_idx, lim)
 	_bgm_a = AudioStreamPlayer.new()
 	_bgm_b = AudioStreamPlayer.new()
 	add_child(_bgm_a)
 	add_child(_bgm_b)
 
-	_ambient_player = AudioStreamPlayer.new()
-	_ambient_player.stream = _build_procedural_wind_fire_ambient()
-	_ambient_player.volume_db = ambient_vol_db
-	add_child(_ambient_player)
-	_ambient_player.play()
+	# Skip 24/7 procedural wind/fire noise loop on Mobile Web -> eliminates constant Safari WebAudio resampling heat!
+	if not _is_mobile_web:
+		_ambient_player = AudioStreamPlayer.new()
+		_ambient_player.stream = _build_procedural_wind_fire_ambient()
+		_ambient_player.volume_db = ambient_vol_db
+		add_child(_ambient_player)
+		_ambient_player.play()
 
-	for _i in range(24):
+	var voice_cnt: int = 8 if _is_mobile_web else 24
+	for _i in range(voice_cnt):
 		var sp := AudioStreamPlayer.new()
 		sp.volume_db = sfx_vol_db
 		add_child(sp)
@@ -253,6 +260,8 @@ func _pick_rr(pool_key: String, choices: Array[String]) -> String:
 
 
 func _queue_layer(sample_name: String, delay_sec: float, pitch_v: float, vol_db: float, jitter: float = 0.04) -> void:
+	if _is_mobile_web and delay_sec > 0.002:
+		return # Single clean primary attack voice on Mobile Web -> 3x fewer WebAudio BufferSourceNodes!
 	var p_eff: float = pitch_v + randf_range(-jitter, jitter)
 	if delay_sec <= 0.002:
 		_play_stream_direct(_load_sfx_stream(sample_name), p_eff, vol_db)
@@ -425,10 +434,10 @@ func play_sfx(sfx_id: String, pitch_jitter: float = 0.05, vol_offset_db: float =
 		"mech_computer", "roulette_tick": eff_id = "ui_click"
 		"roulette_win": eff_id = "level_up"
 
-	# Per-SFX 55ms rate-limit: prevents 12-mob AoE hits from flooding Safari's single-thread WebAudio AudioWorklet!
+	# Per-SFX rate-limit: prevents 12-mob/10v10 AoE hits from flooding Safari's single-thread WebAudio AudioWorklet!
 	var now_ms: int = Time.get_ticks_msec()
 	var prev_ms: int = int(_sfx_last_ms.get(eff_id, -9999))
-	if now_ms - prev_ms < (65 if OS.has_feature("web") else 40):
+	if now_ms - prev_ms < (110 if _is_mobile_web else (65 if OS.has_feature("web") else 40)):
 		return
 	_sfx_last_ms[eff_id] = now_ms
 

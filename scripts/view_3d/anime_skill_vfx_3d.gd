@@ -99,6 +99,7 @@ var _telegraphs_3d: Dictionary = {}
 var _telegraph_pool: Array[Dictionary] = []
 # Active 3D Unit Debuff Status Indicators (Stun Stars, Slow Frost Crystals, Cracked Armor Shield, Poison Bubbles, Taunt `!`): uid -> Dictionary
 var _unit_debuffs_3d: Dictionary = {}
+var _debuff_rig_pool: Array[Dictionary] = []
 var _prewarm_root: Node3D = null
 var _prewarm_queue: Array = []
 var _prewarm_cam: Camera3D = null
@@ -669,6 +670,7 @@ func sync_from_sim(sim, remote_units: Array = []) -> void:
 	_ensure_shared_assets()
 	_last_hero_elev_y = float(sim.hero.get("elev_y", 0.0)) if not sim.hero.is_empty() else 0.0
 	var seen: Dictionary = {}
+	var vfx_cap: int = 5 if mobile_cool_vfx else (18 if is_lite_vfx() else MAX_ACTIVE_VFX)
 
 	for sv in sim.skill_vfx:
 		var vid: int = int(sv.get("vid", 0))
@@ -679,11 +681,20 @@ func sync_from_sim(sim, remote_units: Array = []) -> void:
 			continue
 		seen[vid] = true
 		if not _active.has(vid):
-			var vfx_cap: int = 10 if mobile_cool_vfx else (20 if is_lite_vfx() else MAX_ACTIVE_VFX)
+			var is_bot_v: bool = bool(sv.get("remote_bot", false))
+			if _active.size() >= vfx_cap and not is_bot_v:
+				for act_k in _active.keys():
+					if bool(_active[act_k].get("remote_bot", false)):
+						var ev_nd: Node3D = _active[act_k].get("root") as Node3D
+						if ev_nd != null and is_instance_valid(ev_nd):
+							ev_nd.queue_free()
+						_active.erase(act_k)
+						break
 			if _active.size() >= vfx_cap:
 				continue
 			var entry: Dictionary = _spawn_skill_vfx_3d(sv)
 			if not entry.is_empty():
+				entry["remote_bot"] = is_bot_v
 				if bool(sv.get("remote_mirror", false)):
 					var r_mult: float = 0.86 if (bool(sv.get("remote_human", false)) or vk in ["heal_pulse", "mech_burst"]) else 0.62
 					_dim_remote_vfx_entry(entry, r_mult)
@@ -699,10 +710,20 @@ func sync_from_sim(sim, remote_units: Array = []) -> void:
 			continue
 		seen[vid] = true
 		if not _active.has(vid):
-			if _active.size() >= MAX_ACTIVE_VFX:
+			var is_bot_sl: bool = bool(fx.get("remote_bot", false))
+			if _active.size() >= vfx_cap and not is_bot_sl:
+				for act_k2 in _active.keys():
+					if bool(_active[act_k2].get("remote_bot", false)):
+						var ev_nd2: Node3D = _active[act_k2].get("root") as Node3D
+						if ev_nd2 != null and is_instance_valid(ev_nd2):
+							ev_nd2.queue_free()
+						_active.erase(act_k2)
+						break
+			if _active.size() >= vfx_cap:
 				continue
 			var entry_s: Dictionary = _spawn_crescent_slash_3d(fx)
 			if not entry_s.is_empty():
+				entry_s["remote_bot"] = is_bot_sl
 				if bool(fx.get("remote_mirror", false)):
 					var sl_mult: float = 0.86 if bool(fx.get("remote_human", false)) else 0.62
 					_dim_remote_vfx_entry(entry_s, sl_mult)
@@ -856,6 +877,7 @@ func _sync_telegraphs_3d(sim) -> void:
 func _sync_heal_zones_3d(sim) -> void:
 	## Depth-tested 3D Emerald-Gold Sacred Heal Zones (characters walk ABOVE the floor circle, zero 2D overlap!)
 	var seen_z: Dictionary = {}
+	var hz_cap: int = 3 if mobile_cool_vfx else 10
 	for hi in range(sim.heal_zones.size()):
 		var hz: Dictionary = sim.heal_zones[hi]
 		var hp: Vector2 = hz["pos"] as Vector2
@@ -863,6 +885,8 @@ func _sync_heal_zones_3d(sim) -> void:
 		var hlife: float = float(hz.get("life", 1.0))
 		var hmax: float = maxf(0.1, float(hz.get("max_life", 4.0)))
 		var hkey: String = str(hz.get("zid", "%d_%.2f_%.2f" % [hi, hp.x, hp.y]))
+		if not _heal_zones_3d.has(hkey) and _heal_zones_3d.size() >= hz_cap:
+			continue
 		seen_z[hkey] = true
 		if not _heal_zones_3d.has(hkey):
 			var zroot := Node3D.new()
@@ -877,7 +901,7 @@ func _sync_heal_zones_3d(sim) -> void:
 			var q_out := _make_ground_quad(hr * 2.02, sm_out, 0.10)
 			zroot.add_child(q_out)
 			var rise_rings: Array[Dictionary] = []
-			for ri in range(2):
+			for ri in range(0 if mobile_cool_vfx else 2):
 				var tm: TorusMesh = _cached_torus(hr * (0.46 + float(ri) * 0.24), hr * (0.46 + float(ri) * 0.24) + 0.055, 24, 6)
 				var rmat := StandardMaterial3D.new()
 				rmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -1049,14 +1073,17 @@ func _spawn_skill_vfx_3d(sv: Dictionary) -> Dictionary:
 
 	if vk == "earth_shatter":
 		## Brass Hammer E — Golden Holy Quake Dome + Double Shockwave Rings + 8 Sculpted Angular 3D Rock Shards!
-		var sm_dome := _make_dome_mat(Color(1.00, 0.82, 0.34), Color(1.00, 0.99, 0.90), 0.70)
-		mats.append(sm_dome)
-		var dome := MeshInstance3D.new()
-		dome.mesh = _mesh_unit_sphere
-		dome.material_override = sm_dome
-		dome.position.y = 0.0
-		dome.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		root.add_child(dome)
+		## On Mobile Cool Mode, skip giant 3D sphere dome on remote bots (-75% TBDR alpha overdraw!) while keeping crisp ground shockwave ring!
+		var dome: MeshInstance3D = null
+		if not (mobile_cool_vfx and bool(sv.get("remote_bot", false))):
+			var sm_dome := _make_dome_mat(Color(1.00, 0.82, 0.34), Color(1.00, 0.99, 0.90), 0.70)
+			mats.append(sm_dome)
+			dome = MeshInstance3D.new()
+			dome.mesh = _mesh_unit_sphere
+			dome.material_override = sm_dome
+			dome.position.y = 0.0
+			dome.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			root.add_child(dome)
 
 		var sm_ring := _make_ring_mat(Color(1.00, 0.84, 0.36), Color(1.00, 0.68, 0.22), 1.0)
 		mats.append(sm_ring)
@@ -1858,13 +1885,16 @@ func _spawn_skill_vfx_3d(sv: Dictionary) -> Dictionary:
 
 	if vk == "mech_burst":
 		## Minimal Airy Translucent Mech Transform Burst Dome + Clean Expanding Ring!
-		var sm_d := _make_dome_mat(col, Color.WHITE, 0.65)
-		mats.append(sm_d)
-		var dm_n := MeshInstance3D.new()
-		dm_n.mesh = _mesh_unit_sphere
-		dm_n.material_override = sm_d
-		dm_n.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		root.add_child(dm_n)
+		## On Mobile Cool Mode, skip giant 3D sphere dome on remote bots (-75% TBDR alpha overdraw!) while keeping expanding floor ring!
+		var dm_n: MeshInstance3D = null
+		if not (mobile_cool_vfx and bool(sv.get("remote_bot", false))):
+			var sm_d := _make_dome_mat(col, Color.WHITE, 0.65)
+			mats.append(sm_d)
+			dm_n = MeshInstance3D.new()
+			dm_n.mesh = _mesh_unit_sphere
+			dm_n.material_override = sm_d
+			dm_n.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			root.add_child(dm_n)
 		var sm_r := _make_ring_mat(col.lightened(0.28), col, 0.0)
 		mats.append(sm_r)
 		var r_n := _make_ground_quad(rad * 1.95, sm_r, 0.09)
@@ -1898,9 +1928,10 @@ func _update_vfx_3d(entry: Dictionary, ev: Dictionary, sim) -> void:
 		sp.rotation.y = prog * TAU * 1.95
 	elif vk == "earth_shatter":
 		var base_r: float = float(entry["base_rad"])
-		var dome: Node3D = entry["dome"] as Node3D
-		var d_sc: float = lerpf(0.42, 0.96, pow(prog, 0.45))
-		dome.scale = Vector3(base_r * 0.72 * d_sc, base_r * 0.56 * d_sc, base_r * 0.72 * d_sc)
+		var dome: Node3D = entry.get("dome") as Node3D
+		if dome != null:
+			var d_sc: float = lerpf(0.42, 0.96, pow(prog, 0.45))
+			dome.scale = Vector3(base_r * 0.72 * d_sc, base_r * 0.56 * d_sc, base_r * 0.72 * d_sc)
 		var ring_mi: Node3D = entry["ring_mi"] as Node3D
 		var r_sc: float = lerpf(0.50, 1.04, pow(prog, 0.48))
 		ring_mi.scale = Vector3(r_sc, 1.0, r_sc)
@@ -2246,9 +2277,10 @@ func _update_vfx_3d(entry: Dictionary, ev: Dictionary, sim) -> void:
 		if int(entry.get("owner_uid", 0)) == int(sim.hero.get("uid", 0)):
 			root.position = Overlay.sim_to_3d(sim.hero["pos"] as Vector2, float(sim.hero.get("elev_y", 0.0)))
 		var br: float = float(entry["base_rad"])
-		var dn: Node3D = entry["dome"] as Node3D
-		var ds: float = lerpf(0.35, br * 0.64, pow(prog, 0.42))
-		dn.scale = Vector3(ds, ds * 0.72, ds)
+		var dn: Node3D = entry.get("dome") as Node3D
+		if dn != null:
+			var ds: float = lerpf(0.35, br * 0.64, pow(prog, 0.42))
+			dn.scale = Vector3(ds, ds * 0.72, ds)
 		var rn: Node3D = entry["ring_n"] as Node3D
 		var rs: float = lerpf(0.38, 1.12, pow(prog, 0.45))
 		rn.scale = Vector3(rs, 1.0, rs)
@@ -2389,8 +2421,9 @@ func _build_unit_debuff_rig() -> Dictionary:
 
 
 func _sync_unit_debuffs_3d(sim, remote_units: Array = []) -> void:
-	## Keeps crisp 3D Debuff Status Indicators (Stun Stars, Slow Crystals, Cracked Armor Shield, Poison Bubbles, Taunt `!`) synced on Hero, Monsters & ALL Online GvG Fighters!
+	## Keeps crisp 3D Debuff Status Indicators (Stun Stars, Slow Crystals, Cracked Armor Shield, Poison Bubbles, Taunt `!`) synced via ZERO-ALLOCATION Object Pool!
 	var units: Array[Dictionary] = []
+	var hpos_db: Vector2 = sim.hero.get("pos", Vector2(52.0, 52.0)) as Vector2 if not sim.hero.is_empty() else Vector2(52.0, 52.0)
 	if not sim.hero.is_empty():
 		units.append(sim.hero)
 	for m in sim.monsters:
@@ -2401,6 +2434,7 @@ func _sync_unit_debuffs_3d(sim, remote_units: Array = []) -> void:
 
 	var seen_u: Dictionary = {}
 	var t_now: float = float(sim.sim_time)
+	var db_cap: int = 6 if mobile_cool_vfx else 24
 	for u in units:
 		if not bool(u.get("alive", false)):
 			continue
@@ -2411,13 +2445,21 @@ func _sync_unit_debuffs_3d(sim, remote_units: Array = []) -> void:
 		var has_taunt: bool = float(u.get("taunted_t", 0.0)) > 0.04
 		if not (has_stun or has_slow or has_ab or has_pois or has_taunt):
 			continue
+		var upos_db: Vector2 = u["pos"] as Vector2
+		if mobile_cool_vfx and hpos_db.distance_squared_to(upos_db) > (13.5 * 13.5):
+			continue
 		var uid: int = int(u.get("uid", u.get("peer_id", -1)))
+		if not _unit_debuffs_3d.has(uid) and seen_u.size() >= db_cap:
+			continue
 		seen_u[uid] = true
 		if not _unit_debuffs_3d.has(uid):
-			_unit_debuffs_3d[uid] = _build_unit_debuff_rig()
+			var pooled_rig: Dictionary = _debuff_rig_pool.pop_back() if not _debuff_rig_pool.is_empty() else _build_unit_debuff_rig()
+			var pr_nd: Node3D = pooled_rig["root"] as Node3D
+			pr_nd.visible = true
+			_unit_debuffs_3d[uid] = pooled_rig
 		var dr: Dictionary = _unit_debuffs_3d[uid]
 		var r_nd: Node3D = dr["root"] as Node3D
-		r_nd.position = Overlay.sim_to_3d(u["pos"] as Vector2, float(u.get("elev_y", 0.0)) + (0.08 if flat_arena_mode else 0.0))
+		r_nd.position = Overlay.sim_to_3d(upos_db, float(u.get("elev_y", 0.0)) + (0.08 if flat_arena_mode else 0.0))
 		var is_big: bool = (float(u.get("mech_active_t", 0.0)) > 0.0) or (float(u.get("radius", 0.55)) > 0.90)
 		var head_y: float = 1.92 if is_big else 1.32
 
@@ -2461,7 +2503,9 @@ func _sync_unit_debuffs_3d(sim, remote_units: Array = []) -> void:
 
 	for old_uid in _unit_debuffs_3d.keys():
 		if not seen_u.has(old_uid):
-			var rnd: Node3D = _unit_debuffs_3d[old_uid].get("root") as Node3D
+			var old_rig: Dictionary = _unit_debuffs_3d[old_uid]
+			var rnd: Node3D = old_rig.get("root") as Node3D
 			if rnd != null and is_instance_valid(rnd):
-				rnd.queue_free()
+				rnd.visible = false
+				_debuff_rig_pool.append(old_rig)
 			_unit_debuffs_3d.erase(old_uid)

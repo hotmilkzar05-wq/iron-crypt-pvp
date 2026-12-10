@@ -22,6 +22,18 @@ static func _get_plump_dmg_font(base_f: Font) -> Font:
 	return _plump_dmg_font
 
 
+static func _draw_fast_text(ci: CanvasItem, font: Font, pos: Vector2, txt: String, fs: int, col: Color, out_w: int, fast_web: bool) -> void:
+	## On Web HTML5 / Mobile Safari, avoids CPU-heavy FreeType Stroker `draw_string_outline` atlas thrashing by drawing crisp 2-offset dark contrast shadows from the already-cached base glyph atlas!
+	if fast_web:
+		var d: float = 2.2 if fs >= 26 else 1.5
+		ci.draw_string(font, pos + Vector2(d, d), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(0.01, 0.01, 0.03, col.a * 0.96))
+		ci.draw_string(font, pos + Vector2(-1.0, -1.0), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(0.01, 0.01, 0.03, col.a * 0.84))
+		ci.draw_string(font, pos, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
+	else:
+		ci.draw_string_outline(font, pos, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, out_w, Color(0.02, 0.02, 0.04, col.a * 0.98))
+		ci.draw_string(font, pos, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
+
+
 static func sim_to_3d(p2: Vector2, y: float = 0.0) -> Vector3:
 	return Vector3(p2.x - SIM_OFFSET.x, y, p2.y - SIM_OFFSET.y)
 
@@ -174,19 +186,23 @@ static func _draw_player_foot_hud(ci: CanvasItem, cam: Camera3D, font: Font, u: 
 			gc = Color(1.0, 0.84 * gp + 0.16, 0.22)
 		if mg > 0.01:
 			ci.draw_rect(Rect2(bx, my, bw * mg, 3.5), gc)
-		# Flashing "READY!" directly under our local character when Mech [R] reaches 100%!
+		# Flashing "READY!" directly under our local character when Mech [R] reaches 100% (Fixed font_size=20 + GPU transform pulse -> 0 FreeType re-rasterization!)
+		var fast_web_hud: bool = OS.has_feature("web")
 		if is_local and mg >= 0.999:
 			var rdy_wave: float = 0.5 + 0.5 * sin(t_now * 11.5)
-			var rdy_fs: int = 20 + int(round(rdy_wave * 2.0))
+			var rdy_fs: int = 20
+			var rdy_sc: float = 1.0 + 0.10 * rdy_wave
 			var rdy_txt: String = "READY!"
 			var rdy_w: float = font.get_string_size(rdy_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, rdy_fs).x
-			var rdy_y: float = my + 23.0
+			var rdy_center := Vector2(foot_sp.x, my + 16.0)
 			var rdy_col: Color = Color(1.0, 0.82, 0.16).lerp(Color(1.0, 1.0, 0.95), rdy_wave)
 			rdy_col.a = 0.78 + 0.22 * rdy_wave
-			ci.draw_rect(Rect2(foot_sp.x - rdy_w * 0.5 - 7.0, rdy_y - float(rdy_fs) + 1.0, rdy_w + 14.0, float(rdy_fs) + 5.0), Color(0.16, 0.10, 0.02, 0.72 * rdy_col.a))
-			ci.draw_string_outline(font, Vector2(foot_sp.x - rdy_w * 0.5, rdy_y), rdy_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, rdy_fs, 6, Color(0.02, 0.02, 0.05, 0.98))
-			ci.draw_string(font, Vector2(foot_sp.x - rdy_w * 0.5, rdy_y), rdy_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, rdy_fs, rdy_col)
+			ci.draw_set_transform(rdy_center, 0.0, Vector2(rdy_sc, rdy_sc))
+			ci.draw_rect(Rect2(-rdy_w * 0.5 - 7.0, -float(rdy_fs) * 0.5 - 2.0, rdy_w + 14.0, float(rdy_fs) + 5.0), Color(0.16, 0.10, 0.02, 0.72 * rdy_col.a))
+			_draw_fast_text(ci, font, Vector2(-rdy_w * 0.5, float(rdy_fs) * 0.36), rdy_txt, rdy_fs, rdy_col, 6, fast_web_hud)
+			ci.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
+	var fast_web_nm: bool = OS.has_feature("web")
 	# 3. BIG Crisp Overhead Nameplate (16px!) + Real Glowing 5-Pointed Vector Gold Star ONLY on Real Human Players!
 	var is_human: bool = is_local or (not bool(u.get("is_bot", true)))
 	var nm: String = str(u.get("name_th", "อัศวินของคุณ" if is_local else "พันธมิตร"))
@@ -208,8 +224,7 @@ static func _draw_player_foot_hud(ci: CanvasItem, cam: Camera3D, font: Font, u: 
 			var sr: float = 6.5 if (si % 2 == 0) else 3.0
 			pts.append(sc_st + Vector2(cos(sa) * sr, sin(sa) * sr))
 		ci.draw_colored_polygon(pts, Color(1.0, 0.90, 0.24, 1.0))
-	ci.draw_string_outline(font, Vector2(pill_x + 8.0 + star_pad, ny), nm, HORIZONTAL_ALIGNMENT_LEFT, -1, name_fs, 4, Color(0.01, 0.02, 0.05, 0.96))
-	ci.draw_string(font, Vector2(pill_x + 8.0 + star_pad, ny), nm, HORIZONTAL_ALIGNMENT_LEFT, -1, name_fs, nc)
+	_draw_fast_text(ci, font, Vector2(pill_x + 8.0 + star_pad, ny), nm, name_fs, nc, 4, fast_web_nm)
 
 	# 3B. Overhead Skill Bar on ALL Other Players & Bots whenever they cast a skill!
 	if not is_local:
@@ -233,8 +248,7 @@ static func _draw_player_foot_hud(ci: CanvasItem, cam: Camera3D, font: Font, u: 
 			ci.draw_rect(Rect2(sb_x + 2.0, sb_top + 2.0, (sb_w - 4.0) * fill_r, sb_h - 4.0), fill_c)
 			ci.draw_rect(Rect2(sb_x, sb_top, sb_w, sb_h), bd_c, false, 2.0)
 			var sk_tx_p := Vector2(sb_cx - sk_tw * 0.5, sb_top + sb_h - 6.0)
-			ci.draw_string_outline(font, sk_tx_p, sb_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, sk_fs, 4, Color(0.01, 0.02, 0.05, 0.98 * sb_a))
-			ci.draw_string(font, sk_tx_p, sb_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, sk_fs, Color(1.0, 0.98, 0.86, sb_a))
+			_draw_fast_text(ci, font, sk_tx_p, sb_txt, sk_fs, Color(1.0, 0.98, 0.86, sb_a), 4, fast_web_nm)
 	# 4. Zero redundant floating status text boxes in PvP/GvG (full-body status tint + 3D posture already show Slow/Stun/Vanish cleanly!)
 	if not is_local and not gvg_overhead:
 		_draw_unit_status_pill(ci, font, foot_sp.x, by - 18.0, u, t_now, false)
@@ -546,8 +560,10 @@ static func draw_all(ci: CanvasItem, g: Node3D) -> void:
 			continue
 		AnimeVfx.draw_anime_slash(ci, cam, fx)
 
-	# 3B. Crisp Directional Anime Speed-Line Sparks & Diamonds (auto-reduced in >15 crowd GvG!)
-	var sp_max: int = 10 if crowd_heavy else 26
+	# 3B. Crisp Directional Anime Speed-Line Sparks & Diamonds (auto-reduced in >15 crowd GvG & Mobile Cool Mode!)
+	var fast_web_ov: bool = OS.has_feature("web")
+	var mob_cool_ov: bool = ("_web_pvp_mode" in g and bool(g._web_pvp_mode)) and ("mobile_rov" in g and g.mobile_rov != null and g.mobile_rov.active_mobile_mode)
+	var sp_max: int = 4 if mob_cool_ov else (10 if crowd_heavy else 26)
 	var sp_start: int = maxi(0, sim.hit_sparks.size() - sp_max)
 	for spi in range(sp_start, sim.hit_sparks.size()):
 		var hs: Dictionary = sim.hit_sparks[spi]
@@ -641,13 +657,14 @@ static func draw_all(ci: CanvasItem, g: Node3D) -> void:
 			ci.draw_circle(head_sc, 5.2, Color.WHITE)
 
 	# 4b. Sheet-2 Orbiting Active Buff Orbs, Sheet-4 Step Dust & 5 Diegetic Anime Statuses, Speed-Boost & RO Target Lock!
-	AnimeVfx.draw_orbiting_buff_orbs(ci, cam, sim, hpos_0, in_mech_hero, t_now)
-	AnimeVfx.draw_step_dust(ci, cam, sim.hero, t_now)
-	AnimeVfx.draw_unit_anime_statuses(ci, cam, sim.hero, t_now, crowd_heavy)
-	for al_st in sim.party_allies:
-		AnimeVfx.draw_unit_anime_statuses(ci, cam, al_st, t_now, crowd_heavy)
-	for m_st in sim.monsters:
-		AnimeVfx.draw_unit_anime_statuses(ci, cam, m_st, t_now, crowd_heavy)
+	if not mob_cool_ov:
+		AnimeVfx.draw_orbiting_buff_orbs(ci, cam, sim, hpos_0, in_mech_hero, t_now)
+		AnimeVfx.draw_step_dust(ci, cam, sim.hero, t_now)
+		AnimeVfx.draw_unit_anime_statuses(ci, cam, sim.hero, t_now, crowd_heavy)
+		for al_st in sim.party_allies:
+			AnimeVfx.draw_unit_anime_statuses(ci, cam, al_st, t_now, crowd_heavy)
+		for m_st in sim.monsters:
+			AnimeVfx.draw_unit_anime_statuses(ci, cam, m_st, t_now, crowd_heavy)
 	_draw_ground_click_markers(ci, cam, g, hpos_0, t_now)
 	_draw_speed_boost_fx(ci, cam, sim, sim.hero, t_now)
 	for al_sp in sim.party_allies:
@@ -681,7 +698,8 @@ static func draw_all(ci: CanvasItem, g: Node3D) -> void:
 				if cam.is_position_behind(rp_w3) or not scr_box.has_point(cam.unproject_position(rp_w3)):
 					continue
 				var is_en_r: bool = g.online_ws.is_remote_enemy(rp_d)
-				AnimeVfx.draw_unit_anime_statuses(ci, cam, rp_d, t_now, is_crowd)
+				if not mob_cool_ov:
+					AnimeVfx.draw_unit_anime_statuses(ci, cam, rp_d, t_now, is_crowd)
 				_draw_player_foot_hud(ci, cam, font, rp_d, false, is_en_r, t_now, gvg_on_ov, str(rp_d.get("gvg_team", "")) if gvg_on_ov else "", my_spec_ov)
 
 	# 6. Monsters & Bosses Overhead Names + Slim RoV HP/Shield Bars (hidden during Online GvG 20v20!)
@@ -758,17 +776,19 @@ static func draw_all(ci: CanvasItem, g: Node3D) -> void:
 		ci.draw_string(font, Vector2(cx_b - tw_s * 0.5, by + 39), sub_s, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1.0, 0.96, 0.68) if dist_h <= 3.3 else Color(0.84, 0.88, 0.96))
 
 	# 8. BIG High-Contrast Battlefield Damage & Heal Numbers (PvP/GvG Mode = 100% VIVID RED Damage + Emerald Green Heals!)
+	#    LOCKED TO 3 FIXED FONT SIZES ONLY (28, 34, 42) + 100% GPU Transform Pop Scaling -> ZERO FreeType glyph rasterization spikes!
 	var is_pvp_red_mode: bool = ("_web_pvp_mode" in g and bool(g._web_pvp_mode)) or gvg_on_ov
 	var dmg_font: Font = _get_plump_dmg_font(font)
 	var dn_total: int = sim.damage_numbers.size()
-	var dn_start: int = maxi(0, dn_total - 30)
+	var max_dn_vis: int = 14 if mob_cool_ov else (22 if fast_web_ov else 30)
+	var dn_start: int = maxi(0, dn_total - max_dn_vis)
 	for di in range(dn_start, dn_total):
 		var dn: Dictionary = sim.damage_numbers[di]
 		var life_f: float = float(dn.get("life", 0.5))
 		var max_l: float = maxf(0.1, float(dn.get("max_life", 0.62)))
 		var prog: float = clampf(1.0 - life_f / max_l, 0.0, 1.0)
 		var dn_p2: Vector2 = dn["pos"] as Vector2
-		var dp: Vector3 = sim_to_3d(dn_p2, Landmarks.sample_surface_y_sim(dn_p2, hero_ey) + 0.95)
+		var dp: Vector3 = sim_to_3d(dn_p2, (0.0 if is_pvp_red_mode else Landmarks.sample_surface_y_sim(dn_p2, hero_ey)) + 0.95)
 		if cam.is_position_behind(dp): continue
 		var base_sp: Vector2 = cam.unproject_position(dp)
 		var kind_s: String = str(dn.get("kind", "crit" if bool(dn.get("is_crit", false)) else "normal"))
@@ -803,20 +823,19 @@ static func draw_all(ci: CanvasItem, g: Node3D) -> void:
 			off_y = -arc_h * (1.0 - pow(1.0 - prog, 2.2)) if (is_heal_n or is_gold_n or is_miss_n) else (-arc_h * sin(prog * PI * 0.86) + 18.0 * prog * prog)
 		var sp: Vector2 = base_sp + Vector2(off_x, off_y)
 
-		# Enlarged Big-Text Damage & Heal Sizing (~35% larger across PC & Mobile!):
-		var pop_add: int = 0
+		# 100% GPU Transform Pop Scaling + Strictly 3 Fixed Integer Font Sizes (28, 34, 42)!
+		var pop_sc: float = 1.0
 		if is_total_n:
 			var pt_f: float = float(dn.get("pump_t", 0.0))
 			var pm_f: float = maxf(0.01, float(dn.get("pump_max", 0.22)))
 			if pt_f > 0.0:
 				var p_u: float = clampf(pt_f / pm_f, 0.0, 1.0)
-				pop_add = int(round((5.5 + float(mini(stack_i, 3)) * 0.8) * sin(p_u * PI * 0.65)))
+				pop_sc = 1.0 + (0.14 + float(mini(stack_i, 3)) * 0.03) * sin(p_u * PI * 0.65)
 		elif prog < 0.16:
 			var pop_t: float = 1.0 - (prog / 0.16)
-			pop_add = int(round((7.0 if is_crit_n else 4.0) * pop_t))
+			pop_sc = 1.0 + (0.20 if is_crit_n else 0.12) * pop_t
 
-		var base_fs: int = (26 + mini(stack_i, 3) * 6) if is_total_n else (44 if is_exec_n else (42 if is_cnt_n else (36 if is_brk_n else (41 if is_crit_n else (28 if is_sub_n else (32 if (is_heal_n or is_gold_n or is_miss_n) else (34 if is_taken_n else (30 if is_ally_n else 34))))))))
-		var fs: int = base_fs + pop_add
+		var fs: int = 42 if (is_crit_n or is_total_n or is_brk_n) else (28 if (is_sub_n or is_ally_n) else 34)
 		var al: float = 1.0
 		if is_sub_n:
 			al = 0.94 if prog <= 0.38 else clampf((1.0 - (prog - 0.38) / 0.62) * 0.94, 0.0, 1.0)
@@ -824,21 +843,20 @@ static func draw_all(ci: CanvasItem, g: Node3D) -> void:
 			al = 1.0 if prog <= 0.72 else clampf(1.0 - (prog - 0.72) / 0.28, 0.0, 1.0)
 		var txt: String = str(dn.get("text", dn.get("txt", "")))
 		var tsz: Vector2 = dmg_font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs)
-		var draw_p := Vector2(sp.x - tsz.x * 0.5 + (9.0 if is_gold_n else 0.0), sp.y + tsz.y * 0.35)
+		var local_draw_p := Vector2(-tsz.x * 0.5 + (9.0 if is_gold_n else 0.0), tsz.y * 0.35)
 
-		if is_crit_n:
+		if is_crit_n and not (mob_cool_ov and (dn_total - dn_start) > 6):
 			var burst_rx: float = maxf(tsz.x * 0.62 + (20.0 if is_exec_n else 16.0), 48.0 if is_exec_n else 44.0)
 			var burst_ry: float = maxf(float(fs) * 0.85, 34.0 if is_exec_n else 30.0)
 			if is_pvp_red_mode:
-				# High-contrast golden-amber starburst behind vivid Red PvP Crit numbers!
 				AnimeVfx.draw_anime_star4(ci, sp, burst_rx * 0.96, burst_ry * 0.78, Color(1.0, 0.88, 0.24), al * 0.90, prog * 0.5)
 			else:
 				_draw_ro_crit_starburst(ci, sp, burst_rx, burst_ry, al)
-			if is_exec_n or is_cnt_n:
+			if not mob_cool_ov and (is_exec_n or is_cnt_n):
 				var fl_col_c: Color = Color(1.0, 0.42, 0.16) if is_exec_n else Color(0.36, 0.96, 1.0)
 				AnimeVfx.draw_anime_star4(ci, sp, burst_rx * 0.92, burst_ry * 0.72, fl_col_c, al * 0.85, prog * 0.6)
 		elif is_gold_n:
-			var coin_c := Vector2(draw_p.x - 13.0, sp.y - 1.0)
+			var coin_c := Vector2(sp.x + local_draw_p.x - 13.0, sp.y - 1.0)
 			ci.draw_circle(coin_c + Vector2(0.0, 2.0), 8.2, Color(0.0, 0.0, 0.0, al * 0.45))
 			ci.draw_circle(coin_c, 8.2, Color(0.06, 0.04, 0.02, al * 0.96))
 			ci.draw_circle(coin_c, 6.4, Color(1.0, 0.84, 0.16, al))
@@ -869,11 +887,12 @@ static func draw_all(ci: CanvasItem, g: Node3D) -> void:
 		elif is_miss_n:
 			c = Color.WHITE
 		c.a = al
-		var out_w: int = 6 if OS.has_feature("web") else ((10 if stack_i >= 3 else 9) if is_total_n else (9 if is_crit_n else 8))
-		if not OS.has_feature("web"):
-			ci.draw_string_outline(dmg_font, draw_p + Vector2(0.0, 3.0), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, out_w, Color(0.0, 0.0, 0.0, al * 0.45))
-		ci.draw_string_outline(dmg_font, draw_p, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, out_w, Color(0.02, 0.02, 0.04, al * 0.99))
-		ci.draw_string(dmg_font, draw_p, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, c)
+		var out_w: int = 8 if not is_crit_n else 9
+		ci.draw_set_transform(sp, 0.0, Vector2(pop_sc, pop_sc))
+		if not fast_web_ov:
+			ci.draw_string_outline(dmg_font, local_draw_p + Vector2(0.0, 3.0), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, out_w, Color(0.0, 0.0, 0.0, al * 0.45))
+		_draw_fast_text(ci, dmg_font, local_draw_p, txt, fs, c, out_w, fast_web_ov)
+		ci.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 	# 10. Radiant Pure-White "LEVEL UP" Overhead Banner floating cleanly above Hero / Mech head!
 	if sim.roulette != null and float(sim.roulette.levelup_pillar_t) > 0.01 and bool(sim.hero.get("alive", true)):
@@ -886,12 +905,10 @@ static func draw_all(ci: CanvasItem, g: Node3D) -> void:
 			var lu_p3: Vector3 = sim_to_3d(hpos_0, rise_y)
 			if not cam.is_position_behind(lu_p3):
 				var lu_sp: Vector2 = cam.unproject_position(lu_p3) + Vector2(0.0, -28.0)
-				var pop_px: int = int(roundf(clampf(1.0 - lu_prog / 0.14, 0.0, 1.0) * 6.0))
-				var lu_fs: int = 27 + pop_px
+				var lu_fs: int = 28
+				var lu_sc: float = 1.0 + clampf(1.0 - lu_prog / 0.14, 0.0, 1.0) * 0.20
 				var lu_txt: String = "LEVEL UP"
 				var lu_sz: Vector2 = dmg_font.get_string_size(lu_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, lu_fs)
-				var lu_draw := Vector2(lu_sp.x - lu_sz.x * 0.5, lu_sp.y + lu_sz.y * 0.32)
-				# Subtle radiant white aura line behind the banner + 2 crisp white 4-point sparkles flanking it!
 				var half_w: float = lu_sz.x * 0.58 + 12.0
 				var mid_y: float = lu_sp.y - 2.0
 				ci.draw_line(Vector2(lu_sp.x - half_w, mid_y), Vector2(lu_sp.x + half_w, mid_y), Color(0.92, 0.97, 1.0, lu_a * 0.22), 18.0, true)
@@ -903,10 +920,9 @@ static func draw_all(ci: CanvasItem, g: Node3D) -> void:
 					ci.draw_line(sc_p + Vector2(-sr, 0.0), sc_p + Vector2(sr, 0.0), Color(1.0, 1.0, 1.0, lu_a * 0.95), 2.2, true)
 					ci.draw_line(sc_p + Vector2(0.0, -sr * 1.25), sc_p + Vector2(0.0, sr * 1.25), Color(1.0, 1.0, 1.0, lu_a * 0.95), 2.2, true)
 					ci.draw_circle(sc_p, 2.2, Color(1.0, 1.0, 1.0, lu_a))
-				# Soft dark shadow + bold dark outline + pure radiant white fill!
-				ci.draw_string_outline(dmg_font, lu_draw + Vector2(0.0, 3.0), lu_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, lu_fs, 9, Color(0.0, 0.0, 0.0, lu_a * 0.45))
-				ci.draw_string_outline(dmg_font, lu_draw, lu_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, lu_fs, 8, Color(0.04, 0.06, 0.12, lu_a * 0.96))
-				ci.draw_string(dmg_font, lu_draw, lu_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, lu_fs, Color(1.0, 1.0, 1.0, lu_a))
+				ci.draw_set_transform(lu_sp, 0.0, Vector2(lu_sc, lu_sc))
+				_draw_fast_text(ci, dmg_font, Vector2(-lu_sz.x * 0.5, lu_sz.y * 0.32), lu_txt, lu_fs, Color(1.0, 1.0, 1.0, lu_a), 8, fast_web_ov)
+				ci.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 	# 11. Classic Ragnarok Online Overhead Skill Name Shouts (`ชื่อสกิลขึ้นเหนือหัวตอนใช้` — 1 crisp line, follows Hero!)
 	var shout_units: Array[Dictionary] = [sim.hero]
@@ -935,16 +951,14 @@ static func draw_all(ci: CanvasItem, g: Node3D) -> void:
 		if cam.is_position_behind(sh_p3):
 			continue
 		var sh_sp: Vector2 = cam.unproject_position(sh_p3) + Vector2(0.0, (-2.0 if (su_is_hero and has_lu_banner) else -14.0))
-		var pop_s: int = int(roundf(clampf(1.0 - sh_p / 0.12, 0.0, 1.0) * 3.0))
-		var sh_fs: int = (21 if su_is_hero else 16) + pop_s
+		var sh_fs: int = 20 if su_is_hero else 16
+		var sh_sc: float = 1.0 + clampf(1.0 - sh_p / 0.12, 0.0, 1.0) * 0.14
 		var sh_sz: Vector2 = font.get_string_size(sh_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, sh_fs)
-		var sh_draw := Vector2(sh_sp.x - sh_sz.x * 0.5, sh_sp.y + sh_sz.y * 0.30)
 		var sh_col: Color = su.get("skill_shout_col", Color(1.0, 0.96, 0.80)) as Color
 		sh_col.a = sh_a
-		# Crisp RO classic overhead shout (NO dark rectangle box — pure floating bold-outlined text matching LEVEL UP!)
-		ci.draw_string_outline(font, sh_draw + Vector2(0.0, 2.5), sh_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, sh_fs, 7, Color(0.0, 0.0, 0.0, sh_a * 0.45))
-		ci.draw_string_outline(font, sh_draw, sh_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, sh_fs, 6, Color(0.02, 0.03, 0.06, sh_a * 0.98))
-		ci.draw_string(font, sh_draw, sh_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, sh_fs, sh_col)
+		ci.draw_set_transform(sh_sp, 0.0, Vector2(sh_sc, sh_sc))
+		_draw_fast_text(ci, font, Vector2(-sh_sz.x * 0.5, sh_sz.y * 0.30), sh_txt, sh_fs, sh_col, 6, fast_web_ov)
+		ci.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 	# 12. Sleek Anime Combo Counter & Style Rank (`D -> C -> B -> A -> S -> SS -> SSS FEVER!`) + Adrenaline Edge Glow!
 	var vp_sz_h: Vector2 = ci.get_viewport_rect().size
@@ -956,15 +970,14 @@ static func draw_all(ci: CanvasItem, g: Node3D) -> void:
 		var r_acc: Color = sr["acc"] as Color
 		var r_fade: float = clampf(float(sim.combo_timer) / 0.65, 0.0, 1.0)
 		var pop_u: float = clampf(float(sim.combo_pop_t) / 0.24, 0.0, 1.0)
-		var pop_px_r: int = int(roundf(sin(pop_u * PI) * 11.0))
+		var rank_pop_sc: float = 1.0 + sin(pop_u * PI) * 0.22
 
 		# 12A. Translucent Adrenaline Screen-Edge Glow (`S / SS / SSS`) + Corner Anime Speed Lines (`SSS FEVER!`) — 100% open center!
-		if r_tier >= 4:
+		if r_tier >= 4 and not mob_cool_ov:
 			var pulse_e: float = 0.78 + 0.22 * sin(t_now * (10.0 if r_tier >= 6 else (7.0 if r_tier == 5 else 4.8)))
 			var e_col: Color = Color(1.00, 0.36, 0.82) if r_tier >= 6 else (Color(1.00, 0.32, 0.16) if r_tier == 5 else Color(1.00, 0.72, 0.18))
 			var base_ea: float = (0.20 if r_tier >= 6 else (0.14 if r_tier == 5 else 0.09)) * pulse_e * r_fade
 			var thick_b: float = 34.0 if r_tier >= 6 else (24.0 if r_tier == 5 else 16.0)
-			# Soft layered border strips along all 4 screen edges (never blocks center action!)
 			for li in range(2):
 				var w_l: float = thick_b * (1.0 - float(li) * 0.55)
 				var a_l: float = base_ea * (0.55 if li == 0 else 0.85)
@@ -973,13 +986,11 @@ static func draw_all(ci: CanvasItem, g: Node3D) -> void:
 				ci.draw_rect(Rect2(0.0, vp_sz_h.y - w_l, vp_sz_h.x, w_l), ec)
 				ci.draw_rect(Rect2(0.0, 0.0, w_l, vp_sz_h.y), ec)
 				ci.draw_rect(Rect2(vp_sz_h.x - w_l, 0.0, w_l, vp_sz_h.y), ec)
-			# At SSS FEVER! (tier 6): crisp translucent anime speed lines radiating cleanly from the 4 corners!
 			if r_tier >= 6:
 				var scr_c: Vector2 = vp_sz_h * 0.5
 				var diag_r: float = scr_c.length()
 				for sli in range(20):
 					var base_a: float = float(sli) * (TAU / 20.0) + 0.14
-					# Concentrate speed lines near the 4 corners (skip horizontal/vertical HUD bands!)
 					if absf(sin(base_a)) < 0.28 or absf(cos(base_a)) < 0.28:
 						continue
 					var ph_sl: float = fmod(t_now * 4.5 + float(sli) * 0.31, 1.0)
@@ -990,62 +1001,55 @@ static func draw_all(ci: CanvasItem, g: Node3D) -> void:
 					var sl_c: Color = Color(1.0, 0.94, 0.58, sl_a) if (sli % 2 == 0) else Color(1.0, 0.48, 0.88, sl_a)
 					ci.draw_line(p_out, p_in, sl_c, 2.4, true)
 
-		# Keep 96px clear from the right viewport edge so the Enlarged 54px Right-Edge Buff/Debuff strip NEVER overlaps Style Rank!
 		var rx_edge: float = vp_sz_h.x - 96.0
 		var ry_base: float = vp_sz_h.y * 0.36
 		var shiver_off := Vector2.ZERO
-		if r_tier >= 5:
+		if r_tier >= 5 and not mob_cool_ov:
 			var sh_amp: float = 1.9 if r_tier >= 6 else 1.0
 			shiver_off = Vector2(sin(t_now * 58.0) * sh_amp, cos(t_now * 67.0) * sh_amp)
 
-		# Rank-Up Horizontal Light-Beam Flash Sweep when climbing tiers!
 		var rf_t: float = float(sim.combo_rank_flash_t)
-		if rf_t > 0.01:
+		if rf_t > 0.01 and not mob_cool_ov:
 			var rf_u: float = 1.0 - clampf(rf_t / 0.58, 0.0, 1.0)
 			var rf_a: float = pow(1.0 - rf_u, 1.3) * r_fade
 			var sw_len: float = lerpf(110.0, 290.0, pow(rf_u, 0.5))
 			ci.draw_line(Vector2(rx_edge - sw_len, ry_base - 16.0), Vector2(rx_edge + 18.0, ry_base - 16.0), Color(r_acc.r, r_acc.g, r_acc.b, 0.65 * rf_a), 28.0 * (1.0 - rf_u * 0.6), true)
 			ci.draw_line(Vector2(rx_edge - sw_len * 0.9, ry_base - 16.0), Vector2(rx_edge + 12.0, ry_base - 16.0), Color(1.0, 1.0, 1.0, 0.92 * rf_a), 7.0 * (1.0 - rf_u * 0.5), true)
 
-		# Subtle angled accent glow streak behind the Style Rank letter (zero bulky box!)
 		var bar_w: float = 148.0
 		var bx0: float = rx_edge - bar_w
 		ci.draw_line(Vector2(bx0 - 12.0, ry_base - 14.0), Vector2(rx_edge + 4.0, ry_base - 14.0), Color(r_col.r, r_col.g, r_col.b, (0.34 if r_tier >= 5 else 0.24) * r_fade), 26.0, true)
 		ci.draw_line(Vector2(bx0, ry_base - 14.0), Vector2(rx_edge, ry_base - 14.0), Color(r_acc.r, r_acc.g, r_acc.b, (0.62 if r_tier >= 5 else 0.48) * r_fade), 4.5, true)
 
-		# Giant Style Rank Letter (`D`..`SSS`) with fiery shiver + sparkle stars on SS/SSS!
-		var rank_fs: int = (46 if r_str.length() == 1 else (40 if r_str.length() == 2 else 36)) + pop_px_r
+		# Fixed font_size=42 + GPU Transform Pop!
+		var rank_fs: int = 42
 		var rank_sz: Vector2 = dmg_font.get_string_size(r_str, HORIZONTAL_ALIGNMENT_LEFT, -1, rank_fs)
-		var rank_pos := Vector2(rx_edge - rank_sz.x, ry_base) + shiver_off
+		var rank_piv := Vector2(rx_edge - rank_sz.x * 0.5, ry_base - 10.0) + shiver_off
 		var rc_d := Color(r_col.r, r_col.g, r_col.b, r_fade)
-		ci.draw_string_outline(dmg_font, rank_pos + Vector2(0.0, 3.0), r_str, HORIZONTAL_ALIGNMENT_LEFT, -1, rank_fs, 10, Color(0.0, 0.0, 0.0, 0.50 * r_fade))
-		ci.draw_string_outline(dmg_font, rank_pos, r_str, HORIZONTAL_ALIGNMENT_LEFT, -1, rank_fs, 9, Color(0.03, 0.04, 0.08, 0.98 * r_fade))
-		ci.draw_string(dmg_font, rank_pos, r_str, HORIZONTAL_ALIGNMENT_LEFT, -1, rank_fs, rc_d)
-		if r_tier >= 5:
-			var st_p := Vector2(rank_pos.x - 14.0, ry_base - 18.0)
+		ci.draw_set_transform(rank_piv, 0.0, Vector2(rank_pop_sc, rank_pop_sc))
+		_draw_fast_text(ci, dmg_font, Vector2(-rank_sz.x * 0.5, 10.0), r_str, rank_fs, rc_d, 9, fast_web_ov)
+		ci.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+		if r_tier >= 5 and not mob_cool_ov:
+			var st_p := Vector2(rx_edge - rank_sz.x - 14.0, ry_base - 18.0)
 			var st_r: float = (12.0 if r_tier >= 6 else 8.5) * (0.85 + 0.15 * sin(t_now * 16.0))
 			AnimeVfx.draw_anime_star4(ci, st_p, st_r, st_r, r_acc, r_fade, t_now * 1.4)
 
-		# Hit Count (`24 HITS!`)
+		# Hit Count (`24 HITS`) — Fixed font_size=22!
 		var hit_txt: String = "%d HITS" % int(sim.combo_hits)
-		var hit_fs: int = 21 + int(roundf(sin(pop_u * PI) * 4.0))
+		var hit_fs: int = 22
 		var hit_sz: Vector2 = dmg_font.get_string_size(hit_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, hit_fs)
 		var hit_pos := Vector2(rx_edge - hit_sz.x, ry_base + 24.0)
-		ci.draw_string_outline(dmg_font, hit_pos, hit_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, hit_fs, 6, Color(0.02, 0.03, 0.06, 0.96 * r_fade))
-		ci.draw_string(dmg_font, hit_pos, hit_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, hit_fs, Color(1.0, 0.98, 0.90, r_fade))
+		_draw_fast_text(ci, dmg_font, hit_pos, hit_txt, hit_fs, Color(1.0, 0.98, 0.90, r_fade), 6, fast_web_ov)
 
-		# Slim Draining Combo Bar
 		var t_rat: float = clampf(float(sim.combo_timer) / 4.6, 0.0, 1.0)
 		var bar_y: float = ry_base + 32.0
 		ci.draw_rect(Rect2(bx0, bar_y, bar_w, 5.0), Color(0.04, 0.05, 0.09, 0.86 * r_fade))
 		ci.draw_rect(Rect2(bx0 + bar_w * (1.0 - t_rat), bar_y, bar_w * t_rat, 5.0), rc_d)
 
-		# Thai Hype Title + Live PvE Momentum Stat Pill!
 		var sub_r: String = str(sr["title_th"])
 		var sub_sz: Vector2 = font.get_string_size(sub_r, HORIZONTAL_ALIGNMENT_LEFT, -1, 12)
 		var sub_pos := Vector2(rx_edge - sub_sz.x, bar_y + 18.0)
-		ci.draw_string_outline(font, sub_pos, sub_r, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, 4, Color(0.0, 0.0, 0.0, 0.95 * r_fade))
-		ci.draw_string(font, sub_pos, sub_r, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(r_acc.r, r_acc.g, r_acc.b, r_fade))
+		_draw_fast_text(ci, font, sub_pos, sub_r, 12, Color(r_acc.r, r_acc.g, r_acc.b, r_fade), 4, fast_web_ov)
 		var m_pct: int = int(round((float(sr.get("mech_mult", 1.0)) - 1.0) * 100.0))
 		var spd_pct: int = int(round(float(sr.get("atk_spd_add", 0.0)) * 100.0))
 		var cr_pct: int = int(round(float(sr.get("crit_add", 0.0)) * 100.0))
@@ -1054,26 +1058,24 @@ static func draw_all(ci: CanvasItem, g: Node3D) -> void:
 			if spd_pct > 0: stat_parts.append("ไว+%d%%" % spd_pct)
 			if cr_pct > 0: stat_parts.append("คริ+%d%%" % cr_pct)
 			if m_pct > 0: stat_parts.append("หุ่น+%d%%" % m_pct)
-			var stat_s: String = "⚡ " + " · ".join(stat_parts)
-			var st_sz: Vector2 = font.get_string_size(stat_s, HORIZONTAL_ALIGNMENT_LEFT, -1, 11)
+			var stat_s: String = " · ".join(stat_parts)
+			var st_sz: Vector2 = font.get_string_size(stat_s, HORIZONTAL_ALIGNMENT_LEFT, -1, 12)
 			var st_pos := Vector2(rx_edge - st_sz.x, bar_y + 33.0)
-			ci.draw_string_outline(font, st_pos, stat_s, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, 4, Color(0.0, 0.0, 0.0, 0.94 * r_fade))
-			ci.draw_string(font, st_pos, stat_s, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(1.0, 0.94, 0.54, r_fade))
+			_draw_fast_text(ci, font, st_pos, stat_s, 12, Color(1.0, 0.94, 0.54, r_fade), 4, fast_web_ov)
 
-	# 13. Multi-Kill Streak Banner (`DOUBLE KILL!`, `TRIPLE KILL!`, `MASSACRE! ×5`) cleanly below Target Pill!
+	# 13. Multi-Kill Streak Banner (`DOUBLE KILL!`, `TRIPLE KILL!`, `MASSACRE! x5`) — Fixed font_size=28 + GPU Transform Pop!
 	if float(sim.multi_kill_banner_t) > 0.02 and not str(sim.multi_kill_banner_txt).is_empty():
 		var mkt: float = float(sim.multi_kill_banner_t)
 		var mk_p: float = clampf(1.0 - mkt / 1.95, 0.0, 1.0)
 		var mk_a: float = clampf(mk_p / 0.09, 0.0, 1.0) if mk_p < 0.09 else (1.0 if mk_p < 0.72 else clampf(1.0 - (mk_p - 0.72) / 0.28, 0.0, 1.0))
-		var mk_pop: int = int(roundf(clampf(1.0 - mk_p / 0.14, 0.0, 1.0) * 8.0))
-		var mk_fs: int = 24 + mk_pop
+		var mk_fs: int = 28
+		var mk_sc: float = 1.0 + clampf(1.0 - mk_p / 0.14, 0.0, 1.0) * 0.22
 		var mk_txt: String = str(sim.multi_kill_banner_txt)
 		var mk_sz: Vector2 = dmg_font.get_string_size(mk_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, mk_fs)
 		var mk_c := Vector2(vp_sz_h.x * 0.5, 140.0)
 		var mk_col: Color = sim.multi_kill_banner_col as Color
 		var mk_hw: float = mk_sz.x * 0.56 + 18.0
 		ci.draw_line(Vector2(mk_c.x - mk_hw, mk_c.y - 4.0), Vector2(mk_c.x + mk_hw, mk_c.y - 4.0), Color(mk_col.r, mk_col.g, mk_col.b, 0.26 * mk_a), 20.0, true)
-		var mk_draw := Vector2(mk_c.x - mk_sz.x * 0.5, mk_c.y + mk_sz.y * 0.28)
-		ci.draw_string_outline(dmg_font, mk_draw + Vector2(0.0, 3.0), mk_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, mk_fs, 9, Color(0.0, 0.0, 0.0, 0.45 * mk_a))
-		ci.draw_string_outline(dmg_font, mk_draw, mk_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, mk_fs, 8, Color(0.03, 0.03, 0.07, 0.98 * mk_a))
-		ci.draw_string(dmg_font, mk_draw, mk_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, mk_fs, Color(mk_col.r, mk_col.g, mk_col.b, mk_a))
+		ci.draw_set_transform(mk_c, 0.0, Vector2(mk_sc, mk_sc))
+		_draw_fast_text(ci, dmg_font, Vector2(-mk_sz.x * 0.5, mk_sz.y * 0.28), mk_txt, mk_fs, Color(mk_col.r, mk_col.g, mk_col.b, mk_a), 8, fast_web_ov)
+		ci.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)

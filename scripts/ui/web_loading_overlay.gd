@@ -53,34 +53,34 @@ static func detect_optimal_spec(is_mob: bool) -> Dictionary:
 		if is_ultra_low:
 			tier = "ultra_low"
 			sheet_px = 576
-			max_fps = 32
-			scale_3d = 0.88
+			max_fps = 30
+			scale_3d = 1.00
 			lite_vfx = true
 			mob_cool_vfx = true
-			label_th = "โหมดเบาพิเศษ (ประหยัด RAM)"
+			label_th = "โหมดเบาพิเศษ (ประหยัด RAM · 30 FPS)"
 		elif is_pro_max:
 			tier = "mobile_flagship"
 			sheet_px = 768
-			max_fps = 45
-			scale_3d = 0.96
+			max_fps = 30
+			scale_3d = 1.00
 			lite_vfx = true
 			mob_cool_vfx = true
-			label_th = "มือถือเรือธง (เครื่องเย็น 45 FPS)"
+			label_th = "โหมดมือถือเครื่องเย็น (30 FPS)"
 		else:
-			# iPhone 12 / 13 / 14 & Mid Android -> 768px sheets (-30 MB VRAM) + Cool 36 FPS -> ZERO overheat & ZERO Safari reload!
+			# iPhone 12 / 13 / 14 & Mid Android -> 768px sheets (-30 MB VRAM) + Hardware 30 FPS + Single-FBO Direct Render -> ICE-COOL!
 			tier = "mobile_cool"
 			sheet_px = 768
-			max_fps = 36
-			scale_3d = 0.92
+			max_fps = 30
+			scale_3d = 1.00
 			lite_vfx = true
 			mob_cool_vfx = true
-			label_th = "โหมดมือถือเครื่องเย็น (36 FPS)"
+			label_th = "โหมดมือถือเครื่องเย็น (30 FPS)"
 	else:
 		if is_igpu or (mem_gb > 0.0 and mem_gb <= 4.0) or cores <= 4:
 			tier = "pc_low"
 			sheet_px = 1152
 			max_fps = 60
-			scale_3d = 0.92
+			scale_3d = 1.00
 			lite_vfx = true
 			mob_cool_vfx = false
 			label_th = "โหมดลื่นพิเศษ (60 FPS)"

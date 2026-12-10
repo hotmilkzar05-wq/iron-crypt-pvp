@@ -354,6 +354,13 @@ static func _detect_web_device_tier(is_mob: bool) -> Dictionary:
 	return {"ultra_low": ultra_low, "flagship": flagship}
 
 
+func _set_web_target_fps(fps_val: int) -> void:
+	var clamped_fps: int = clampi(fps_val, 2, 60)
+	Engine.max_fps = clamped_fps
+	if OS.has_feature("web"):
+		JavaScriptBridge.eval("if(window.__icSetFps)window.__icSetFps(%d);" % clamped_fps, true)
+
+
 class OverlayCanvasControl extends Control:
 	var owner_3d: Node3D
 	func _draw() -> void:
@@ -522,9 +529,21 @@ func _ready() -> void:
 	var saved_tier: int = (1 if _is_flagship_mobile else (0 if (_is_low_end_gpu or is_mob_env) else 1)) if is_web_env else Gfx5Tier.load_saved_tier()
 	_apply_graphics_tier(saved_tier, false)
 	if _web_pvp_mode:
-		Engine.max_fps = int(_web_spec_info.get("max_fps", 36 if is_mob_env else 60))
+		# Disable unused 2D/3D Physics Servers (100% pure analytical CombatSim -> 0.00ms physics tick!)
+		Engine.physics_ticks_per_second = 15
+		PhysicsServer3D.set_active(false)
+		PhysicsServer2D.set_active(false)
+		# Single-FBO Direct Render on WebGL2 (JS DPR handles 0.78/0.85/1.0 canvas sizing -> zero 2nd upscale FBO pass!)
 		if get_viewport() != null:
-			get_viewport().scaling_3d_scale = float(_web_spec_info.get("scale_3d", 0.92 if is_mob_env else 1.00))
+			get_viewport().scaling_3d_scale = 1.00
+		if world_env != null and world_env.environment != null:
+			world_env.environment.fog_enabled = false
+			world_env.environment.tonemap_mode = Environment.TONE_MAPPER_LINEAR
+			world_env.environment.tonemap_exposure = 0.96
+		if hero_aura_disc != null:
+			hero_aura_disc.visible = false
+		# Start in Lobby Sleep Mode (15 FPS mobile / 30 FPS PC + 3D hidden until Start Game!)
+		_set_web_target_fps(15 if is_mob_env else 30)
 	if is_web_env:
 		if skill_vfx_3d != null:
 			skill_vfx_3d.prewarm_web_shaders(cam)
@@ -1832,11 +1851,12 @@ func _sync_hero_form_visibility() -> void:
 				_aura_wisp_mi.position.y = 1.62 if show_mech else 1.24
 				_aura_wisp_mi.scale = Vector3(mech_sc * 0.88, mech_sc * 0.88, mech_sc * 0.88)
 
-	# Hover-Only Whisper-Thin White Range Ring (NO always-on circle! Appears ONLY when hovering a skill button!)
+	# Hover-Only Whisper-Thin White Range Ring (NO always-on circle! Appears ONLY when hovering a PC skill button!)
 	if _atk_range_ring_mi != null and _atk_range_ring_mat != null and hero_anchor != null:
+		var is_mob_touch: bool = mobile_rov != null and mobile_rov.active_mobile_mode
 		var alive_r: bool = bool(sim.hero.get("alive", true))
-		_hovered_hotbar_slot = _detect_hovered_hotbar_slot()
-		var show_hover_ring: bool = alive_r and (aiming_slot < 0) and (_hovered_hotbar_slot >= 0)
+		_hovered_hotbar_slot = -1 if is_mob_touch else _detect_hovered_hotbar_slot()
+		var show_hover_ring: bool = (not is_mob_touch) and alive_r and (aiming_slot < 0) and (_hovered_hotbar_slot >= 0)
 		_atk_range_ring_mi.visible = show_hover_ring
 		if show_hover_ring:
 			var hover_r: float = _get_hotbar_slot_range(_hovered_hotbar_slot)
@@ -1862,9 +1882,9 @@ func _sync_hero_form_visibility() -> void:
 			var pulse_s: float = 0.80 + 0.28 * sin(time_acc * 18.0)
 			_boot_speed_lines_3d.scale = Vector3(1.0, 1.0, pulse_s)
 
-	# Hide baseline cyan foot disc automatically whenever a dedicated 3D floor aura/mech/charge ring is active (zero double-ring clutter!)
+	# Hide baseline cyan foot disc automatically on Web PvP (already has gold _hero_team_ring_3d!) or whenever a dedicated 3D floor aura/mech/charge ring is active!
 	if hero_aura_disc != null:
-		hero_aura_disc.visible = bool(sim.hero.get("alive", true)) and (not has_custom_floor_ring) and (tr_t <= 0.01)
+		hero_aura_disc.visible = (not _web_pvp_mode) and bool(sim.hero.get("alive", true)) and (not has_custom_floor_ring) and (tr_t <= 0.01)
 
 	# Animate Depth-Tested 3D Floor Skill Aiming Indicators (Cone / Line / Circle / Range — Hero & Monsters stand cleanly ABOVE it!)
 	if hero_aim_3d != null:
@@ -3917,7 +3937,13 @@ func _setup_web_playtest_overlays(is_mob_env: bool) -> void:
 	_web_loading_refs = WebLoadingScript.build_overlay(ui_layer)
 	WebLoadingScript.update_progress(_web_loading_refs, 0.0, str(_web_spec_info.get("label_th", "")))
 
-	# Hide local hero & gameplay HUD while player picks loadout in Lobby (zero AFK standing body!)
+	# Hide 3D Arena + Entities + Gameplay HUD while player picks loadout in Lobby -> 0 3D GPU triangles & 15 FPS Ice-Cool Sleep!
+	if world_root != null:
+		world_root.visible = false
+	if entities_root != null:
+		entities_root.visible = false
+	if skill_vfx_3d != null:
+		skill_vfx_3d.visible = false
 	if hero_anchor != null:
 		hero_anchor.visible = false
 	if pet_node_3d != null:
@@ -3930,6 +3956,7 @@ func _setup_web_playtest_overlays(is_mob_env: bool) -> void:
 		_web_top_bar.visible = false
 	if mobile_rov != null:
 		mobile_rov.visible = false
+	_set_web_target_fps(15 if is_mob_env else 30)
 
 
 func _apply_web_loadout(ld: Dictionary, rebuild_3d: bool = true) -> void:
@@ -3955,16 +3982,21 @@ func _apply_web_settings(st: Dictionary) -> void:
 		mobile_rov.set_user_scales(float(st.get("btn_scale", 1.0)), float(st.get("joy_scale", 1.0)))
 	var hq: bool = bool(st.get("gfx_hq", false))
 	_apply_graphics_tier(1 if (hq or _is_flagship_mobile) else 0, false)
-	# Razor-Sharp 1.00x Character Clarity (0.90x on iPhone 8 2GB RAM) + Cool-Device FPS Cap!
+	# Single-FBO Direct Render (scaling_3d_scale = 1.00 ALWAYS on Web!) + Hardware rAF FPS Lock!
 	if _web_pvp_mode:
-		if hq:
-			Engine.max_fps = 60
-			if get_viewport() != null:
-				get_viewport().scaling_3d_scale = 1.00
+		if get_viewport() != null:
+			get_viewport().scaling_3d_scale = 1.00
+		if world_env != null and world_env.environment != null:
+			world_env.environment.fog_enabled = false
+			world_env.environment.tonemap_mode = Environment.TONE_MAPPER_LINEAR
+		var is_mob_s: bool = mobile_rov != null and mobile_rov.active_mobile_mode
+		var in_lob_now: bool = _web_lobby_refs.has("root") and (_web_lobby_refs["root"] as Control).visible
+		if in_lob_now:
+			_set_web_target_fps(15 if is_mob_s else 30)
+		elif hq:
+			_set_web_target_fps(60)
 		else:
-			Engine.max_fps = int(_web_spec_info.get("max_fps", 36 if (mobile_rov != null and mobile_rov.active_mobile_mode) else 60))
-			if get_viewport() != null:
-				get_viewport().scaling_3d_scale = float(_web_spec_info.get("scale_3d", 0.92))
+			_set_web_target_fps(int(_web_spec_info.get("max_fps", 30 if is_mob_s else 60)))
 
 
 var _shared_blob_shadow_mesh: CylinderMesh = null
@@ -3998,6 +4030,12 @@ func _open_web_playtest_lobby() -> void:
 		(_web_lobby_refs["show_step"] as Callable).call(1)
 	if _web_lobby_refs.has("root"):
 		(_web_lobby_refs["root"] as Control).visible = true
+	if world_root != null:
+		world_root.visible = false
+	if entities_root != null:
+		entities_root.visible = false
+	if skill_vfx_3d != null:
+		skill_vfx_3d.visible = false
 	if hero_anchor != null:
 		hero_anchor.visible = false
 	if not _local_hero_25d.is_empty() and _local_hero_25d.has("root"):
@@ -4012,6 +4050,8 @@ func _open_web_playtest_lobby() -> void:
 		_web_top_bar.visible = false
 	if mobile_rov != null:
 		mobile_rov.visible = false
+	var is_mob_lob: bool = mobile_rov != null and mobile_rov.active_mobile_mode
+	_set_web_target_fps(15 if is_mob_lob else 30)
 	if online_ws != null:
 		online_ws.enter_playtest_lobby()
 
@@ -4031,6 +4071,8 @@ func _on_web_lobby_enter(nick: String, ld: Dictionary, is_spec: bool) -> void:
 	if _web_preload_done or DisplayServer.get_name() == "headless":
 		_finish_web_lobby_enter(nick, ld, is_spec)
 		return
+	# Temporarily unlock 60 FPS during brief <0.5s Loading Bar so prewarm finishes instantaneously!
+	_set_web_target_fps(60)
 	# Show Big Loading Bar (0% -> 100%) + Auto Spec Badge + Finish 100% Hero/Mech/Shader/SFX Preload!
 	_web_pending_nick = nick
 	_web_pending_ld = ld.duplicate()
@@ -4061,9 +4103,15 @@ func _step_web_loading_sequence() -> void:
 		WebLoadingScript.update_progress(_web_loading_refs, sp_r * 0.68, str(_web_spec_info.get("label_th", "")))
 		return
 
-	# Phase 1: Real 1-Frame WebGL2 Draw Warmup behind opaque Loading curtain (compiles Sprite + Mech Burst + Heal Zone shaders 100%!)
+	# Phase 1: Real 1-Frame WebGL2 Draw Warmup behind opaque Loading curtain (compiles Arena + Sprite + Mech Burst + Heal Zone shaders 100%!)
 	if _web_warmup_phase == 0:
 		_web_warmup_phase = 1
+		if world_root != null:
+			world_root.visible = true
+		if entities_root != null:
+			entities_root.visible = true
+		if skill_vfx_3d != null:
+			skill_vfx_3d.visible = true
 		_build_hero_and_pet_3d(false)
 		if not _local_hero_25d.is_empty() and _local_hero_25d.has("root"):
 			(_local_hero_25d["root"] as Node3D).visible = true
@@ -4096,12 +4144,21 @@ func _step_web_loading_sequence() -> void:
 
 func _finish_web_lobby_enter(nick: String, ld: Dictionary, is_spec: bool) -> void:
 	_clear_all_held_inputs()
+	if world_root != null:
+		world_root.visible = true
+	if entities_root != null:
+		entities_root.visible = true
+	if skill_vfx_3d != null:
+		skill_vfx_3d.visible = true
 	if not nick.strip_edges().is_empty():
 		sim.hero["name_th"] = nick.strip_edges().substr(0, 16)
 	_apply_web_loadout(ld, true)
 	if _web_lobby_refs.has("root"):
 		(_web_lobby_refs["root"] as Control).visible = false
 	var is_mob_on: bool = mobile_rov != null and mobile_rov.active_mobile_mode
+	var want_hq_fps: bool = bool(_web_settings_state.get("gfx_hq", false))
+	var target_play_fps: int = 60 if want_hq_fps else int(_web_spec_info.get("max_fps", 30 if is_mob_on else 60))
+	_set_web_target_fps(target_play_fps)
 	if _bot_root != null:
 		_bot_root.visible = (not is_spec) and (not is_mob_on)
 	if _ro_tl_panel != null:
@@ -4156,7 +4213,8 @@ func _on_remote_vfx_received(peer_id: int, vd: Dictionary) -> void:
 	# Play spatialized remote combat SFX (distance-attenuated + rate-limited so 20v20 & Bot-vs-Bot sound alive without WebAudio clipping!)
 	if audio_mgr != null:
 		var now_ms_sfx: int = Time.get_ticks_msec()
-		var min_gap: int = 85 if OS.has_feature("web") else 60
+		var is_mob_sfx: bool = OS.has_feature("web") and mobile_rov != null and mobile_rov.active_mobile_mode
+		var min_gap: int = 240 if is_mob_sfx else (85 if OS.has_feature("web") else 60)
 		if is_human_vfx or (now_ms_sfx - _last_remote_sfx_ms >= min_gap):
 			_last_remote_sfx_ms = now_ms_sfx
 			var dist_m: float = sqrt(dist_sq)
@@ -5459,17 +5517,23 @@ func _process(dt: float) -> void:
 			atmo_mgr.step(eff_dt)
 
 	sim.drain_pending_slot_spin()
-	_sync_3d_entities_and_lights(eff_dt, in_mech)
-	if skill_vfx_3d != null:
-		var rem_list_vfx: Array = online_ws.remote_players.values() if online_ws != null else []
-		skill_vfx_3d.sync_from_sim(sim, rem_list_vfx)
-	_sync_hud_state(in_mech)
-	overlay_canvas.queue_redraw()
+	var in_web_curtain: bool = _web_pvp_mode and ((_web_lobby_refs.has("root") and (_web_lobby_refs["root"] as Control).visible) or (_web_loading_active and _web_warmup_phase != 1))
+	if not in_web_curtain:
+		_sync_3d_entities_and_lights(eff_dt, in_mech)
+		if skill_vfx_3d != null:
+			var rem_list_vfx: Array = online_ws.remote_players.values() if online_ws != null else []
+			skill_vfx_3d.sync_from_sim(sim, rem_list_vfx)
+		_sync_hud_state(in_mech)
+		overlay_canvas.queue_redraw()
 
 
 func _step_auto_fps_guard(dt: float) -> void:
 	## Fast Auto-FPS Adaptive Scaler for older phones (iPhone 8/X, budget Android) & old integrated-GPU laptops (Intel HD 5500)!
 	if not OS.has_feature("web") or DisplayServer.get_name() == "headless":
+		return
+	if _web_pvp_mode and ((_web_lobby_refs.has("root") and (_web_lobby_refs["root"] as Control).visible) or _web_loading_active):
+		_auto_fps_acc = 0.0
+		_auto_fps_frames = 0
 		return
 	if time_acc < 3.0:
 		return # Ignore initial 3s warmup!
@@ -5480,23 +5544,23 @@ func _step_auto_fps_guard(dt: float) -> void:
 	var avg_fps: float = float(_auto_fps_frames) / maxf(0.1, _auto_fps_acc)
 	_auto_fps_acc = 0.0
 	_auto_fps_frames = 0
-	if avg_fps < 25.0 and _auto_low_perf_lv == 0:
+	if avg_fps < 24.0 and _auto_low_perf_lv == 0:
 		_auto_low_perf_lv = 1
 		AnimeSkillVfx3DScript.force_lite_vfx = true
+		AnimeSkillVfx3DScript.mobile_cool_vfx = true
 		if Gfx5Tier.current_tier > 0:
 			_apply_graphics_tier(0, false)
 		if get_viewport() != null:
-			get_viewport().scaling_3d_scale = 0.85
-		if mobile_rov != null and mobile_rov.active_mobile_mode:
-			Engine.max_fps = 40
+			get_viewport().scaling_3d_scale = 1.00
+		_set_web_target_fps(30)
 		_cull_acc = 9.0
-		_show_toast("ปรับโหมดประหยัดเครื่องอัตโนมัติ (รักษาภาพคมชัดและลื่นขึ้น!)", 3.2)
-	elif avg_fps < 20.0 and _auto_low_perf_lv == 1:
+		_show_toast("ปรับโหมดประหยัดเครื่องอัตโนมัติ (30 FPS เครื่องเย็น!)", 3.2)
+	elif avg_fps < 19.0 and _auto_low_perf_lv == 1:
 		_auto_low_perf_lv = 2
+		AnimeSkillVfx3DScript.mobile_cool_vfx = true
 		if get_viewport() != null:
-			get_viewport().scaling_3d_scale = 0.78
-		if mobile_rov != null and mobile_rov.active_mobile_mode:
-			Engine.max_fps = 36
+			get_viewport().scaling_3d_scale = 1.00
+		_set_web_target_fps(26)
 		_cull_acc = 9.0
 
 

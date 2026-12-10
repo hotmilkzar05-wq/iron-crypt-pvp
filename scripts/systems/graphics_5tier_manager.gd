@@ -178,8 +178,8 @@ static func apply_tier(tree: SceneTree, world_env: WorldEnvironment, dir_light: 
 	Engine.max_fps = 60 if is_web else int(cfg["fps_cap"])
 	var vp: Viewport = tree.root if tree != null else null
 	if vp != null:
-		# Ultra-Light 3D Resolution Scaling: Tier 0 = 0.78x (-40% GPU pixels!), Tier 1 = 0.90x, Tier 2+ = 1.0x crisp!
-		vp.scaling_3d_scale = (0.78 if current_tier == 0 else (0.90 if current_tier == 1 else 1.0)) if is_web else float(cfg["render_scale"])
+		# On Web HTML5, keep scaling_3d_scale = 1.0 so WebGL2 renders directly in 1 single FBO pass (JS DPR handles 0.78/0.85/1.0 scaling with zero 2nd upscale FBO!).
+		vp.scaling_3d_scale = 1.0 if is_web else float(cfg["render_scale"])
 		vp.msaa_3d = Viewport.MSAA_DISABLED if (is_web and current_tier <= 2) else (cfg["msaa"] as Viewport.MSAA)
 		var rmethod: String = RenderingServer.get_current_rendering_method()
 		if rmethod != "gl_compatibility":
@@ -197,7 +197,9 @@ static func apply_tier(tree: SceneTree, world_env: WorldEnvironment, dir_light: 
 
 	if world_env != null and world_env.environment != null:
 		var env: Environment = world_env.environment
-		env.tonemap_mode = Environment.TONE_MAPPER_ACES if (current_tier >= 3 and not is_web) else Environment.TONE_MAPPER_FILMIC
+		env.tonemap_mode = Environment.TONE_MAPPER_LINEAR if (is_web and current_tier <= 1) else (Environment.TONE_MAPPER_ACES if (current_tier >= 3 and not is_web) else Environment.TONE_MAPPER_FILMIC)
+		if is_web and current_tier <= 1:
+			env.tonemap_exposure = 0.96
 		env.glow_enabled = false if (is_web and current_tier <= 2) else bool(cfg["glow"])
 		env.glow_intensity = minf(0.42, float(cfg["glow_intensity"]))
 		env.glow_hdr_threshold = 1.72

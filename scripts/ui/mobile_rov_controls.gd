@@ -461,9 +461,21 @@ func handle_touch_input(event: InputEvent) -> bool:
 	return false
 
 
+func _draw_btn_txt(font: Font, pos: Vector2, txt: String, fs: int, col: Color, out_w: int, fast_web: bool) -> void:
+	if fast_web:
+		var d: float = 2.0 if fs >= 20 else 1.5
+		draw_string(font, pos + Vector2(d, d), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(0.01, 0.01, 0.03, 0.98))
+		draw_string(font, pos + Vector2(-1.0, -1.0), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(0.01, 0.01, 0.03, 0.85))
+		draw_string(font, pos, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
+	else:
+		draw_string_outline(font, pos, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, out_w, Color(0.01, 0.01, 0.03, 0.99))
+		draw_string(font, pos, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
+
+
 func _draw() -> void:
 	if not active_mobile_mode:
 		return
+	var fast_web: bool = OS.has_feature("web")
 	var font: Font = ThemeDB.fallback_font
 	var s: float = _ui_scale()
 	var jrad: float = _joy_rad()
@@ -520,8 +532,7 @@ func _draw() -> void:
 					draw_arc(c, r - 2.5, -PI * 0.5, -PI * 0.5 + TAU * mr_g, 28, Color(0.28, 0.86, 1.0, 0.95), 3.8 * s, true)
 				var pct_txt: String = "%d%%" % int(round(mr_g * 100.0))
 				var psz: Vector2 = font.get_string_size(pct_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_lbl + 2)
-				draw_string_outline(font, c + Vector2(-psz.x * 0.5, psz.y * 0.32), pct_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_lbl + 2, 4, Color.BLACK)
-				draw_string(font, c + Vector2(-psz.x * 0.5, psz.y * 0.32), pct_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_lbl + 2, Color(0.76, 0.95, 1.0))
+				_draw_btn_txt(font, c + Vector2(-psz.x * 0.5, psz.y * 0.32), pct_txt, fs_lbl + 2, Color(0.76, 0.95, 1.0), 4, fast_web)
 		elif hold_v > 0.02:
 			draw_arc(c, r + 2.5 * s, 0.0, TAU, 32, Color(0.45, 1.0, 0.95, 0.96), 3.6 * s, true)
 		elif cd_v > 0.05 and sl_i != -1:
@@ -530,8 +541,7 @@ func _draw() -> void:
 			draw_arc(c, r - 2.0, -PI * 0.5, -PI * 0.5 + TAU * ratio_c, 28, Color(1.0, 0.88, 0.32, 0.96), 4.0 * s, true)
 			var cd_txt: String = ("%d" % int(ceil(cd_v))) if cd_v >= 2.0 else ("%.1f" % cd_v)
 			var tsz: Vector2 = font.get_string_size(cd_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_cd)
-			draw_string_outline(font, c + Vector2(-tsz.x * 0.5, tsz.y * 0.32), cd_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_cd, 5, Color(0.01, 0.01, 0.03, 0.99))
-			draw_string(font, c + Vector2(-tsz.x * 0.5, tsz.y * 0.32), cd_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_cd, Color(1.0, 1.0, 1.0) if cd_v < 2.0 else Color(1.0, 0.94, 0.48))
+			_draw_btn_txt(font, c + Vector2(-tsz.x * 0.5, tsz.y * 0.32), cd_txt, fs_cd, Color(1.0, 1.0, 1.0) if cd_v < 2.0 else Color(1.0, 0.94, 0.48), 5, fast_web)
 
 		# Bright White-Gold "Ready Flash" Burst the moment cooldown completes!
 		if rf_t > 0.005:
@@ -546,8 +556,7 @@ func _draw() -> void:
 		if not lbl.is_empty():
 			var l_col: Color = Color(1.0, 0.92, 0.32).lerp(Color.WHITE, p_g) if glow_r else (Color(0.58, 0.62, 0.70) if on_cd_now else Color(0.98, 0.96, 0.90))
 			var lsz: Vector2 = font.get_string_size(lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_lbl)
-			draw_string_outline(font, c + Vector2(-lsz.x * 0.5, r + 15.0 * s), lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_lbl, 4, Color.BLACK)
-			draw_string(font, c + Vector2(-lsz.x * 0.5, r + 15.0 * s), lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_lbl, l_col)
+			_draw_btn_txt(font, c + Vector2(-lsz.x * 0.5, r + 15.0 * s), lbl, fs_lbl, l_col, 4, fast_web)
 
 	# 3. Active RoV Skill Drag-Aim Reticle + Red [X ยกเลิก] Cancel Button!
 	if _skill_touch_id >= 0 and _skill_touch_slot in [0, 1, 5]:
@@ -566,5 +575,4 @@ func _draw() -> void:
 		draw_arc(cc, c_rad_eff, 0.0, TAU, 28, c_bd, 2.8 * s, true)
 		var x_txt: String = "X ยกเลิก"
 		var xsz: Vector2 = font.get_string_size(x_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_lbl + 1)
-		draw_string_outline(font, cc + Vector2(-xsz.x * 0.5, xsz.y * 0.30), x_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_lbl + 1, 3, Color.BLACK)
-		draw_string(font, cc + Vector2(-xsz.x * 0.5, xsz.y * 0.30), x_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_lbl + 1, Color.WHITE)
+		_draw_btn_txt(font, cc + Vector2(-xsz.x * 0.5, xsz.y * 0.30), x_txt, fs_lbl + 1, Color.WHITE, 3, fast_web)

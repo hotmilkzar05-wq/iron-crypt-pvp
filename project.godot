@@ -21,6 +21,10 @@ window/vsync/vsync_mode=1
 
 theme/custom_font="res://assets/fonts/sarabun_thai_font.tres"
 
+[physics]
+
+common/physics_ticks_per_second=15
+
 [rendering]
 
 renderer/rendering_method="gl_compatibility"
