@@ -40,14 +40,14 @@ const PRESETS: Array[Dictionary] = [
 		"draw_call_budget": 260,
 		"vram_budget_mb": 250.0,
 	},
-	# 1: MEDIUM (Modern Mobile / Integrated GPU target: 60 FPS, <=380 Draw Calls — full sun shadows, streamlined prop outlines!)
+	# 1: MEDIUM (Modern Mobile / Integrated GPU target: 60 FPS, <=380 Draw Calls — contact blob shadows, streamlined prop outlines!)
 	{
 		"tier": Tier.MEDIUM,
 		"label_th": "กลาง",
 		"scaling_3d": 0.88,
 		"target_fps": 60,
 		"glow_enabled": false,
-		"shadow_enabled": true,
+		"shadow_enabled": false,
 		"shadow_max_distance": 64.0,
 		"shadow_cast_foliage": false,
 		"shadow_cast_mobs": false,
@@ -63,17 +63,17 @@ const PRESETS: Array[Dictionary] = [
 		"draw_call_budget": 380,
 		"vram_budget_mb": 420.0,
 	},
-	# 2: HIGH_PC (Desktop / Flagship target: Full 100% Ghibli Visuals + Sun Shadows + Ink Outlines!)
+	# 2: HIGH_PC (Desktop / Flagship target: Full 100% Ghibli Visuals + Ink Outlines + Contact Blob Shadows, zero expensive real-time shadow-map double-render!)
 	{
 		"tier": Tier.HIGH_PC,
 		"label_th": "สูง (PC)",
 		"scaling_3d": 1.00,
 		"target_fps": 240,
 		"glow_enabled": true,
-		"shadow_enabled": true,
+		"shadow_enabled": false,
 		"shadow_max_distance": 92.0,
-		"shadow_cast_foliage": true,
-		"shadow_cast_mobs": true,
+		"shadow_cast_foliage": false,
+		"shadow_cast_mobs": false,
 		"world_outline_pass": true,
 		"max_omni_lights": 8,
 		"particle_ratio": 1.00,

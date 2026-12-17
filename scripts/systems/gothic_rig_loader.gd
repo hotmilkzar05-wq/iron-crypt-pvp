@@ -1687,14 +1687,14 @@ static func build_mech_rig(mech_id: String, skin_idx: int = 0, gear_plus: int = 
 			# Clanker (Rig_Large normalized 0.58x) + hammer_A (#W10) — sweet-spot 1.95x chunky Titan Warhammer angled clearly OUTWARD from body!
 			wr_rot = Vector3(68.0, 180.0, 34.0); wr_pos = Vector3(0.08, 0.04, 0.12); wr_sc = 1.95
 		"shotgun_bot":
-			# Robot_Two Blue + Skeleton_Scythe (#W18) — lifted & angled cleanly so handle NEVER clips below floor (y >= 0.0m)!
-			wr_rot = Vector3(28.0, 180.0, -72.0); wr_pos = Vector3(0.0, 0.68, 0.24); wr_sc = 1.16
+			# Robot_Two Blue + Skeleton_Scythe (#W18) — firmly gripped right inside fist, curved blade rising cleanly above floor (min_y >= +0.34m)!
+			wr_rot = Vector3(-10.0, 85.0, -34.0); wr_pos = Vector3(0.0, 0.05, 0.04); wr_sc = 1.06
 		"plasma_trooper":
 			# Robot_One White + sniper.glb (#W51) — pistol grip in right hand & handguard resting on left hand!
 			wr_rot = Vector3(0.0, 90.0, 0.0);     wr_pos = Vector3(0.32, -0.25, -0.06); wr_sc = 2.15
 		"arcane_orb":
-			# Robot_Two Yellow + staff_D (#W31) — lifted cleanly so staff butt never dips below floor (y >= 0.0m)!
-			wr_rot = Vector3(-10.0, 180.0, -8.0); wr_pos = Vector3(0.0, 0.98, 0.22); wr_sc = 1.16
+			# Robot_Two Yellow + staff_D (#W31) — firmly gripped right inside fist, golden crystal rising cleanly!
+			wr_rot = Vector3(-16.0, 180.0, -24.0); wr_pos = Vector3(0.0, 0.06, 0.04); wr_sc = 1.04
 
 	var w_node: Node3D = _attach_gltf_weapon(skel, "handslot.r", wr_p, wr_rot, wr_pos, wr_sc, w_glow, m_sp_cnt)
 	if not wl_p.is_empty():

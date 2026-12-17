@@ -610,8 +610,7 @@ func _setup_lighting_and_camera() -> void:
 	sun_light.rotation_degrees = Vector3(-46.0, 32.0, 0.0)
 	sun_light.light_color = Color(1.00, 0.95, 0.86)
 	sun_light.light_energy = 0.92
-	sun_light.shadow_enabled = true
-	sun_light.directional_shadow_max_distance = 95.0
+	sun_light.shadow_enabled = false
 	add_child(sun_light)
 
 	cam_pivot = Node3D.new()

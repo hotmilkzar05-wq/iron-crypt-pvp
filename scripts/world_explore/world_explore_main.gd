@@ -176,9 +176,6 @@ var _safe_area_poll_t: float = 0.0
 var _prev_boss_bar_vis: bool = false
 var time_acc: float = 0.0
 var rain_wetness: float = 0.0
-var time_mode: int = 0 # 0 = บ่ายอุ่น (Afternoon), 1 = พลบค่ำ (Sunset), 2 = กลางคืน (Moonlit Night)
-var _night_blend: float = 0.0
-var _sunset_blend: float = 0.0
 var show_monster_zones: bool = false
 var quality_tier: int = PerfProfile.Tier.HIGH_PC
 var perf_preset: Dictionary = {}
@@ -193,7 +190,6 @@ var lbl_zone_sub: Label
 var lbl_info: Label
 var btn_zones: Button
 var btn_rain: Button
-var btn_time: Button
 var btn_audio: Button
 var btn_quality: Button
 var btn_fps_cap: Button = null
@@ -526,16 +522,11 @@ func _setup_lighting_and_camera() -> void:
 	add_child(env_node)
 
 	sun_light = DirectionalLight3D.new()
-	# Dramatic Golden-Hour Sideways Cross-Light (~83 deg off 45-deg camera!) -> casts LONG diagonal shadows showing TRUE 10m tree height!
+	# Crisp Fixed Golden-Afternoon Sun (real-time shadow map disabled; lightweight contact BlobShadows + Tree Root AO keep every unit & tree grounded at 0 GPU shadow-pass cost!)
 	sun_light.rotation_degrees = Vector3(-34.0, -38.0, 0.0)
 	sun_light.light_color = Color(1.00, 0.93, 0.80) # Balanced Warm Golden Afternoon Sun!
 	sun_light.light_energy = 0.94
-	sun_light.shadow_enabled = true
-	sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
-	# Camera sits 48m from hero (visible ground spans 36..64m from camera) -> 92m covers hero + entire viewport + Vista Mode!
-	sun_light.directional_shadow_max_distance = 92.0
-	sun_light.shadow_bias = 0.05
-	sun_light.shadow_normal_bias = 1.6
+	sun_light.shadow_enabled = false
 	add_child(sun_light)
 
 	cam_pivot = Node3D.new()
@@ -3607,7 +3598,7 @@ func _apply_font_scale() -> void:
 		lbl_modal_title.add_theme_font_size_override("font_size", int(round(19.0 * s)))
 	if lbl_modal_desc != null:
 		lbl_modal_desc.add_theme_font_size_override("font_size", int(round(15.0 * s)))
-	for b_ctrl in [btn_menu_toggle, btn_char_modal, btn_recall_camp, btn_zones, btn_rain, btn_time, btn_audio, btn_quality, btn_fps_cap, btn_pvp, btn_pvp_arena_scene, btn_touch_mode, btn_btn_size, btn_reduce_motion, btn_font_size, btn_pc_scheme, btn_modal_action, btn_modal_action2, btn_modal_craft, btn_modal_close]:
+	for b_ctrl in [btn_menu_toggle, btn_char_modal, btn_recall_camp, btn_zones, btn_rain, btn_audio, btn_quality, btn_fps_cap, btn_pvp, btn_pvp_arena_scene, btn_touch_mode, btn_btn_size, btn_reduce_motion, btn_font_size, btn_pc_scheme, btn_modal_action, btn_modal_action2, btn_modal_craft, btn_modal_close]:
 		if b_ctrl != null:
 			(b_ctrl as Button).add_theme_font_size_override("font_size", int(round(14.0 * s)))
 	var safe_s: Dictionary = _get_hud_safe_insets(touch_ui_mode)
@@ -3976,12 +3967,6 @@ func _toggle_rain() -> void:
 	_sync_hud_buttons()
 
 
-func _cycle_time_of_day() -> void:
-	time_mode = (time_mode + 1) % 3
-	_sync_rain_visuals()
-	_sync_hud_buttons()
-
-
 func _toggle_audio() -> void:
 	var next_m: bool = true
 	if audio_mgr != null:
@@ -4073,9 +4058,6 @@ func _sync_hud_buttons() -> void:
 		btn_zones.text = "[M] โซน: %s" % ("เปิด" if show_monster_zones else "ปิด")
 	if btn_rain != null:
 		btn_rain.text = "[G] ฝน: %s" % ("ตก" if rain_wetness > 0.3 else "ปิด")
-	if btn_time != null:
-		var t_names: Array[String] = ["บ่าย", "ค่ำ", "มืด"]
-		btn_time.text = "[T] เวลา: %s" % t_names[time_mode]
 	if btn_audio != null:
 		var is_m: bool = (audio_mgr != null and audio_mgr.muted)
 		btn_audio.text = "[N] เสียง: %s" % ("ปิด" if is_m else "เปิด")
@@ -4779,10 +4761,6 @@ func _build_hud() -> void:
 	btn_rain = _make_hud_pill_btn("ฝน: ปิด")
 	btn_rain.pressed.connect(_toggle_rain)
 	btn_hb.add_child(btn_rain)
-
-	btn_time = _make_hud_pill_btn("เวลา: บ่าย")
-	btn_time.pressed.connect(_cycle_time_of_day)
-	btn_hb.add_child(btn_time)
 
 	btn_audio = _make_hud_pill_btn("[N] เสียง: เปิด")
 	btn_audio.pressed.connect(_toggle_audio)
@@ -5525,8 +5503,6 @@ func _unhandled_input(event: InputEvent) -> void:
 					_toggle_zones()
 				elif pk == KEY_G:
 					_toggle_rain()
-				elif pk == KEY_T:
-					_cycle_time_of_day()
 				elif pk == KEY_N:
 					_toggle_audio()
 				elif pk == KEY_F3:
@@ -5709,8 +5685,8 @@ func _update_nearest_omni_lights(focus_xz: Vector2) -> void:
 	## Reserves 1 hardware slot whenever the Hero's 3D Weapon Charge Light is active so total visible OmniLights NEVER exceed 8!
 	var max_l: int = int(perf_preset.get("max_omni_lights", 8))
 	if PerfProfile.is_native_mobile() and quality_tier <= PerfProfile.Tier.MEDIUM:
-		# On iOS/Android, turn off terrain-shading point lights in bright afternoon daylight (emissive lanterns still glow!)
-		if _night_blend < 0.08 and _sunset_blend < 0.15 and rain_wetness < 0.15:
+		# On iOS/Android, turn off terrain-shading point lights in fixed bright afternoon daylight (emissive lanterns still glow!)
+		if rain_wetness < 0.15:
 			max_l = 0
 		else:
 			max_l = mini(max_l, 2)
@@ -6182,7 +6158,7 @@ func _process(raw_dt: float) -> void:
 			if in_npc_vis:
 				RigLoader.animate_unit_rig(nrig, time_acc + 1.3, _NPC_IDLE_ANIM_ST)
 	if audio_mgr != null:
-		audio_mgr.update_environment(hero_pos, hero_is_moving and (not _hero_in_mech_vis), rain_wetness, dt, _night_blend)
+		audio_mgr.update_environment(hero_pos, hero_is_moving and (not _hero_in_mech_vis), rain_wetness, dt, 0.0)
 	if combat != null and combat.combat_audio != null and (audio_mgr == null or not audio_mgr.muted) and _hero_in_mech_vis:
 		combat.combat_audio.tick_footstep(dt, hero_is_moving, true, "stone", str(combat.sim.hero.get("mech_id", "plasma_trooper")))
 
@@ -6202,7 +6178,7 @@ func _process(raw_dt: float) -> void:
 	if cavern_pack.has("light"):
 		var cl := cavern_pack["light"] as OmniLight3D
 		if cl.visible:
-			cl.light_energy = lerpf(1.75, 2.85, maxf(rain_wetness, _night_blend)) * (0.94 + 0.06 * sin(time_acc * 8.4))
+			cl.light_energy = lerpf(1.75, 2.85, rain_wetness) * (0.94 + 0.06 * sin(time_acc * 8.4))
 	if pier_node != null and pier_node.visible and pier_node.has_meta("boat_node"):
 		var b_nd := pier_node.get_meta("boat_node") as Node3D
 		var by0: float = float(b_nd.get_meta("base_y", ChunkData.WATER_LEVEL_Y + 0.08))
@@ -6212,50 +6188,37 @@ func _process(raw_dt: float) -> void:
 	if camp_node != null and camp_node.visible and camp_node.has_meta("fire_light"):
 		var fl_l := camp_node.get_meta("fire_light") as OmniLight3D
 		if fl_l.visible:
-			var base_e: float = lerpf(1.45, 2.35, maxf(rain_wetness, _night_blend))
+			var base_e: float = lerpf(1.45, 2.35, rain_wetness)
 			var flick: float = 1.0 + sin(time_acc * 9.3) * 0.085 + sin(time_acc * 16.1 + 1.2) * 0.045
 			fl_l.light_energy = base_e * flick
 	if rift_pack.has("light"):
 		var rl := rift_pack["light"] as OmniLight3D
 		if rl.visible:
 			var r_pulse: float = 1.0 + sin(time_acc * 2.8) * 0.12 + sin(time_acc * 6.4) * 0.04
-			rl.light_energy = lerpf(2.0, 3.1, maxf(rain_wetness, _night_blend)) * r_pulse
+			rl.light_energy = lerpf(2.0, 3.1, rain_wetness) * r_pulse
 	if rift_pack.has("sky_light"):
 		var sl := rift_pack["sky_light"] as OmniLight3D
 		if sl.visible:
-			sl.light_energy = lerpf(1.65, 2.55, maxf(rain_wetness, _night_blend)) * (0.94 + 0.06 * sin(time_acc * 2.1))
+			sl.light_energy = lerpf(1.65, 2.55, rain_wetness) * (0.94 + 0.06 * sin(time_acc * 2.1))
 
-	# Seamless Dynamic Zone, [T] Time-of-Day & [R] Rain Color-Science Lighting Lerp (dirty-checked -> 0 RenderingServer churn when settled!)
-	var want_sunset: float = 1.0 if time_mode == 1 else 0.0
-	var want_night: float = 1.0 if time_mode == 2 else 0.0
-	_sunset_blend = want_sunset if absf(_sunset_blend - want_sunset) < 0.001 else lerpf(_sunset_blend, want_sunset, minf(1.0, dt * 3.5))
-	_night_blend = want_night if absf(_night_blend - want_night) < 0.001 else lerpf(_night_blend, want_night, minf(1.0, dt * 3.5))
+	# Fixed Crisp Golden-Afternoon Ghibli Daylight (+ subtle Dark-Jungle & Rain mood, dirty-checked -> 0 RenderingServer churn when settled!)
 	var dj: float = ChunkData.dark_jungle_factor(hero_pos.x, hero_pos.y)
-	var env_sig := Vector4(_sunset_blend, _night_blend, rain_wetness, dj)
+	var env_sig := Vector4(0.0, 0.0, rain_wetness, dj)
 	if (not _env_settled) or (not env_sig.is_equal_approx(_last_env_sig)):
 		_last_env_sig = env_sig
 		var day_e: float = lerpf(0.94, 0.74, dj)
-		var tod_e: float = lerpf(lerpf(day_e, 0.84, _sunset_blend), 0.48, _night_blend)
-		var target_sun_e: float = lerpf(tod_e, maxf(0.42, minf(tod_e, 0.48)), rain_wetness)
-		var day_c := Color(1.00, 0.93, 0.80)
-		var sun_c := day_c.lerp(Color(1.00, 0.72, 0.48), _sunset_blend).lerp(Color(0.58, 0.74, 1.00), _night_blend)
-		var target_sun_c: Color = sun_c.lerp(Color(0.68, 0.78, 0.90), rain_wetness * (1.0 - _night_blend * 0.5))
+		var target_sun_e: float = lerpf(day_e, maxf(0.42, minf(day_e, 0.48)), rain_wetness)
+		var target_sun_c: Color = Color(1.00, 0.93, 0.80).lerp(Color(0.68, 0.78, 0.90), rain_wetness)
 		var amb_base: Color = Color(0.38, 0.58, 0.74).lerp(Color(0.32, 0.54, 0.66), dj)
-		var amb_tod: Color = amb_base.lerp(Color(0.46, 0.44, 0.64), _sunset_blend).lerp(Color(0.20, 0.30, 0.50), _night_blend)
-		var target_amb_c: Color = amb_tod.lerp(Color(0.34, 0.46, 0.58), rain_wetness * (1.0 - _night_blend * 0.5))
-		var target_amb_e: float = lerpf(lerpf(0.44, 0.42, _sunset_blend), 0.30, _night_blend)
-		target_amb_e = lerpf(target_amb_e, 0.38, rain_wetness * (1.0 - _night_blend * 0.6))
-		var bg_tod: Color = Color(0.14, 0.24, 0.28).lerp(Color(0.26, 0.18, 0.24), _sunset_blend).lerp(Color(0.05, 0.09, 0.18), _night_blend)
-		var fog_tod: Color = Color(0.56, 0.72, 0.78).lerp(Color(0.84, 0.56, 0.46), _sunset_blend).lerp(Color(0.14, 0.22, 0.42), _night_blend)
-		fog_tod = fog_tod.lerp(Color(0.44, 0.54, 0.62), rain_wetness * (1.0 - _night_blend * 0.5))
-		var target_sat: float = lerpf(lerpf(0.96, 0.86, _sunset_blend), 0.88, _night_blend)
-		target_sat = lerpf(target_sat, 0.82, rain_wetness)
-		var target_rx: float = lerpf(-34.0, -22.0, _sunset_blend)
+		var target_amb_c: Color = amb_base.lerp(Color(0.34, 0.46, 0.58), rain_wetness)
+		var target_amb_e: float = lerpf(0.44, 0.38, rain_wetness)
+		var bg_tod := Color(0.14, 0.24, 0.28)
+		var fog_tod: Color = Color(0.56, 0.72, 0.78).lerp(Color(0.44, 0.54, 0.62), rain_wetness)
+		var target_sat: float = lerpf(0.96, 0.82, rain_wetness)
 		var target_fog_d: float = lerpf(0.16, 0.28, rain_wetness)
 		var lr4: float = minf(1.0, dt * 4.0)
 		sun_light.light_energy = lerpf(sun_light.light_energy, target_sun_e, lr4)
 		sun_light.light_color = sun_light.light_color.lerp(target_sun_c, lr4)
-		sun_light.rotation_degrees.x = lerpf(sun_light.rotation_degrees.x, target_rx, minf(1.0, dt * 3.5))
 		env_res.ambient_light_color = env_res.ambient_light_color.lerp(target_amb_c, lr4)
 		env_res.ambient_light_energy = lerpf(env_res.ambient_light_energy, target_amb_e, lr4)
 		env_res.background_color = env_res.background_color.lerp(bg_tod, lr4)
@@ -6266,9 +6229,9 @@ func _process(raw_dt: float) -> void:
 		var c_ok_amb: bool = absf(env_res.ambient_light_color.r - target_amb_c.r) + absf(env_res.ambient_light_color.g - target_amb_c.g) + absf(env_res.ambient_light_color.b - target_amb_c.b) < 0.006
 		var c_ok_bg: bool = absf(env_res.background_color.r - bg_tod.r) + absf(env_res.background_color.g - bg_tod.g) + absf(env_res.background_color.b - bg_tod.b) < 0.006
 		var c_ok_fog: bool = absf(env_res.fog_light_color.r - fog_tod.r) + absf(env_res.fog_light_color.g - fog_tod.g) + absf(env_res.fog_light_color.b - fog_tod.b) < 0.006
-		_env_settled = (c_ok_sun and c_ok_amb and c_ok_bg and c_ok_fog and absf(env_res.adjustment_saturation - target_sat) < 0.004 and absf(sun_light.light_energy - target_sun_e) < 0.002 and absf(sun_light.rotation_degrees.x - target_rx) < 0.02 and absf(env_res.ambient_light_energy - target_amb_e) < 0.002 and absf(env_res.fog_density - target_fog_d) < 0.002 and absf(_sunset_blend - want_sunset) < 0.001 and absf(_night_blend - want_night) < 0.001)
+		_env_settled = (c_ok_sun and c_ok_amb and c_ok_bg and c_ok_fog and absf(env_res.adjustment_saturation - target_sat) < 0.004 and absf(sun_light.light_energy - target_sun_e) < 0.002 and absf(env_res.ambient_light_energy - target_amb_e) < 0.002 and absf(env_res.fog_density - target_fog_d) < 0.002)
 		if _env_settled:
-			sun_light.light_energy = target_sun_e; sun_light.light_color = target_sun_c; sun_light.rotation_degrees.x = target_rx
+			sun_light.light_energy = target_sun_e; sun_light.light_color = target_sun_c
 			env_res.ambient_light_color = target_amb_c; env_res.ambient_light_energy = target_amb_e
 			env_res.background_color = bg_tod; env_res.fog_light_color = fog_tod; env_res.fog_density = target_fog_d; env_res.adjustment_saturation = target_sat
 
@@ -6406,9 +6369,9 @@ func _process(raw_dt: float) -> void:
 
 
 func _sync_rain_visuals(force: bool = false) -> void:
-	# Smooth-lerped Mood Weights + dirty check (eliminates ~55 redundant shader uniform pushes/frame when settled!)
-	var sunset_eff: float = _sunset_blend
-	var night_eff: float = _night_blend
+	# Fixed Golden-Afternoon daylight + Rain mood dirty-check (eliminates redundant shader uniform pushes/frame!)
+	var sunset_eff: float = 0.0
+	var night_eff: float = 0.0
 	var sig := Vector3(sunset_eff, night_eff, rain_wetness)
 	if not force and sig.distance_squared_to(_last_sync_sig) < 0.000004:
 		return

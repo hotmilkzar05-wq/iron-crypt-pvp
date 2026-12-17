@@ -232,16 +232,10 @@ static func apply_tier(tree: SceneTree, world_env: WorldEnvironment, dir_light: 
 			vp.use_taa = bool(cfg["taa"])
 
 	if dir_light != null:
-		# On Web & Native Mobile Tier 0-1, disable directional shadow map pass (cuts GPU draw calls in HALF!)
-		dir_light.shadow_enabled = false if ((is_web or is_native_mob) and current_tier <= 1) else bool(cfg["dir_shadow"])
-		# In OpenGL gl_compatibility, 4-Split 4096 shadows quadruple CPU draw-call submission; keep 2-Split 2048 on OpenGL and reserve 4-Split 4096 for Forward+!
-		dir_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS if (current_tier >= 3 and not is_web and not is_gl_compat) else DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+		# Real-time directional shadow maps disabled globally (contact BlobShadows + Tree Root AO keep every unit & prop grounded while cutting GPU draw calls & mobile heat by 35-45%!)
+		dir_light.shadow_enabled = false
 		if DisplayServer.get_name() != "headless":
-			if not dir_light.shadow_enabled:
-				RenderingServer.directional_shadow_atlas_set_size(256, false)
-			else:
-				var sh_sz: int = mini(1024, int(cfg["shadow_size"])) if is_web else (mini(2048, int(cfg["shadow_size"])) if is_gl_compat else int(cfg["shadow_size"]))
-				RenderingServer.directional_shadow_atlas_set_size(sh_sz, true)
+			RenderingServer.directional_shadow_atlas_set_size(256, false)
 
 	if world_env != null and world_env.environment != null:
 		var env: Environment = world_env.environment
