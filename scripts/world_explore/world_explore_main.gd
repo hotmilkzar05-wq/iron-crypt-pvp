@@ -476,7 +476,7 @@ func _exit_tree() -> void:
 func _on_viewport_size_changed() -> void:
 	## Re-sync HUD clearance, HiDPI 3D render scaling cap (incl. iPhone 15/16 Pro), and centered modals cleanly on resize / F11!
 	var vp: Viewport = get_viewport()
-	if vp != null and (quality_tier != PerfProfile.Tier.HIGH_PC or PerfProfile.is_native_mobile()):
+	if vp != null and (quality_tier != PerfProfile.Tier.HIGH or PerfProfile.is_native_mobile()):
 		var base_sc: float = float(perf_preset.get("scaling_3d", 0.88))
 		vp.scaling_3d_scale = PerfProfile.compute_mobile_3d_scale(quality_tier, base_sc)
 	_sync_mobile_ui_layout()
@@ -2475,7 +2475,7 @@ func _update_hero_3d_vfx_attachments(active_pack: Dictionary, show_mech_now: boo
 				_wep_star_mi.visible = false
 				_wep_pulse_ring_mi.visible = false
 			if _wep_charge_light != null:
-				_wep_charge_light.visible = (not OS.has_feature("web")) and (quality_tier != PerfProfile.Tier.LOW_MOBILE)
+				_wep_charge_light.visible = (not OS.has_feature("web")) and (quality_tier != PerfProfile.Tier.ULTRA_LOW)
 				if _wep_charge_light.visible:
 					_wep_charge_light.light_color = cur_col
 					_wep_charge_light.light_energy = clampf(0.25 + cr * 0.95 + fl_t * 1.4, 0.0, 1.6)
@@ -3497,7 +3497,7 @@ func _sync_mobile_ui_layout() -> void:
 	var safe_t: float = float(safe_ins["top"])
 	var safe_b: float = float(safe_ins["bottom"])
 	if mobile_rov != null:
-		mobile_rov.lite_draw_mode = (quality_tier == PerfProfile.Tier.LOW_MOBILE) or (PerfProfile.is_native_mobile() and quality_tier <= PerfProfile.Tier.MEDIUM)
+		mobile_rov.lite_draw_mode = (quality_tier <= PerfProfile.Tier.LOW) or (PerfProfile.is_native_mobile() and quality_tier <= PerfProfile.Tier.MEDIUM)
 		mobile_rov.set_safe_insets(safe_ins)
 		mobile_rov.set_mobile_mode(is_mob_ui)
 		mobile_rov.set_user_scales(1.22 if mobile_btn_large else 1.00, 1.15 if mobile_btn_large else 1.00)
@@ -3867,7 +3867,7 @@ func _draw_minimap() -> void:
 			minimap_ctrl.draw_circle(way_px, 3.2, Color(0.28, 0.96, 0.78))
 	var wf_px: Vector2 = _world_to_minimap_px(ChunkData.WATERFALL_POOL_POS, sz)
 	# Live Monster & PvP Team Blips on Minimap (Batched single-pass rects on LOW_MOBILE -> 40 blips = 1 Draw Call!)
-	var mm_lite: bool = (quality_tier == PerfProfile.Tier.LOW_MOBILE) or (PerfProfile.is_native_mobile() and quality_tier <= PerfProfile.Tier.MEDIUM)
+	var mm_lite: bool = (quality_tier <= PerfProfile.Tier.LOW) or (PerfProfile.is_native_mobile() and quality_tier <= PerfProfile.Tier.MEDIUM)
 	if combat != null:
 		for mb in combat.get_alive_monster_blips():
 			var mpx: Vector2 = _world_to_minimap_px(mb["pos"] as Vector2, sz)

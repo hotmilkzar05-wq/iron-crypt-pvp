@@ -1,7 +1,7 @@
-class_name GraphicsSettingsModal
 extends Control
 ## WATER IRON — Standalone Mobile-Legends-Style Graphics Settings Modal
 ## Shared 1:1 across BOTH Open-World & PvP 3D Arena (live zero-reload updates + unified SharedHeroProfile persistence!).
+## Loaded strictly via preload() (no global class_name) for 100% iOS/Android OTA .pck compatibility!
 
 const PerfProfile := preload("res://scripts/world_explore/world_perf_profile.gd")
 const SharedProfile := preload("res://scripts/data/shared_hero_profile.gd")

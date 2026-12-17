@@ -11,6 +11,7 @@ const AnimBank := preload("res://scripts/systems/kaykit_anim_bank.gd")
 const EquipReg := preload("res://scripts/data/equipment_registry.gd")
 const MechReg := preload("res://scripts/data/mech_registry.gd")
 const MonsterReg := preload("res://scripts/data/monster_registry.gd")
+const PerfProfile := preload("res://scripts/world_explore/world_perf_profile.gd")
 
 const HERO_ARCHETYPES: Dictionary = {
 	"knight":     "res://assets/models/characters/Knight.glb",
@@ -304,7 +305,7 @@ static func _apply_outline_to_meshes(meshes: Array, body_width: float = OUTLINE_
 	var col_hex: String = outline_col.to_html(false)
 	var width_scale: float = clampf(body_width / maxf(0.001, OUTLINE_WIDTH_BODY), 0.85, 1.45)
 	var lite_m: bool = _is_lite_platform()
-	var want_out_now: bool = WorldPerfProfile.char_outline_enabled
+	var want_out_now: bool = PerfProfile.char_outline_enabled
 	for m_obj in meshes:
 		var mi := m_obj as MeshInstance3D
 		if mi == null or not mi.visible or mi.mesh == null:
@@ -332,7 +333,7 @@ static func _apply_outline_to_meshes(meshes: Array, body_width: float = OUTLINE_
 			var okey: String = "with_out|%d|%.3f|%s" % [active_m.get_instance_id(), use_w, col_hex]
 			if _mat_cache.has(okey):
 				var cached_m: Material = _mat_cache[okey] as Material
-				WorldPerfProfile._toggle_mat_outline(cached_m, want_out_now, {})
+				PerfProfile._toggle_mat_outline(cached_m, want_out_now, {})
 				mi.set_surface_override_material(si, cached_m)
 				continue
 			var dup_m: Material = active_m.duplicate() as Material

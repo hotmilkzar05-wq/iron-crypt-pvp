@@ -127,8 +127,8 @@ func _ready() -> void:
 
 func _load_saved_profile() -> void:
 	_profile = SharedProfile.load_profile()
-	_quality_tier = int(_profile.get("quality_tier", PerfProfile.detect_default_tier()))
-	_quality_tier = clampi(_quality_tier, 0, 2)
+	var gcfg_b: Dictionary = PerfProfile.load_gfx_settings_from_profile(_profile)
+	_quality_tier = clampi(int(gcfg_b.get("quality_tier", PerfProfile.detect_default_tier())), 0, 4)
 	_audio_muted = bool(_profile.get("audio_muted", false))
 	_font_large = bool(_profile.get("font_large_mode", false))
 	# Demo 1-Click Start: auto-enter Ready panel as Guest on fresh launch so players jump straight into gameplay!
@@ -632,8 +632,7 @@ func _refresh_ui() -> void:
 	if _btn_mute != null:
 		_btn_mute.text = "× เสียง: ปิด" if _audio_muted else "◆ เสียง: เปิด"
 	if _btn_quality != null:
-		const Q_NAMES := ["มือถือ", "กลาง", "สูง"]
-		_btn_quality.text = "◆ ภาพ: %s" % Q_NAMES[clampi(_quality_tier, 0, 2)]
+		_btn_quality.text = "◆ ภาพ: %s" % PerfProfile.TIER_NAMES_TH[clampi(_quality_tier, 0, 4)]
 	if _btn_font != null:
 		_btn_font.text = "◆ ฟอนต์: ใหญ่ +20%" if _font_large else "◆ ฟอนต์: ปกติ"
 
@@ -668,9 +667,13 @@ func _refresh_ui() -> void:
 
 
 func _save_prefs() -> void:
+	var gcfg_s: Dictionary = PerfProfile.load_gfx_settings_from_profile(_profile)
+	gcfg_s["quality_tier"] = clampi(_quality_tier, 0, 4)
+	PerfProfile.sync_runtime_flags(gcfg_s)
 	_profile = SharedProfile.patch_profile({
 		"server_id": str(SharedProfile.SERVERS[_server_idx]["id"]),
 		"quality_tier": _quality_tier,
+		"gfx_settings": gcfg_s,
 		"audio_muted": _audio_muted,
 		"font_large_mode": _font_large,
 	})
@@ -683,7 +686,7 @@ func _on_toggle_mute() -> void:
 
 
 func _on_cycle_quality() -> void:
-	_quality_tier = (_quality_tier + 1) % 3
+	_quality_tier = (_quality_tier + 1) % 5
 	_save_prefs()
 	_refresh_ui()
 

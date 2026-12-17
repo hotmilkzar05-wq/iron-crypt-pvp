@@ -127,7 +127,7 @@ var _hero_revive_t: float = 0.0
 var _time_acc: float = 0.0
 var _hud_sync_acc: float = 0.0
 var _ov_redraw_acc: float = 0.0
-var _quality_tier: int = PerfProfile.Tier.HIGH_PC
+var _quality_tier: int = PerfProfile.Tier.HIGH
 var _last_class_swap_t: float = -10.0
 var armory_npc_unlocked: bool = false
 var armory_npc_pos: Vector2 = Vector2(1.4, 9.3)
@@ -2708,7 +2708,7 @@ func _ensure_pvp_node_3d(f: Dictionary, is_blue: bool) -> void:
 	var wid: String = str(f.get("weapon_id", "cutlass"))
 	var f_gender: String = str(f.get("gender", "m" if (uid % 2 == 0) else "f"))
 	var arch: String = RigLoader.get_hero_archetype(wid, f_gender)
-	var low_bot: bool = (_quality_tier == PerfProfile.Tier.LOW_MOBILE) or (pvp_mode >= 3)
+	var low_bot: bool = (_quality_tier == PerfProfile.Tier.ULTRA_LOW) or (pvp_mode >= 3)
 	# On LOW_MOBILE or 20v20+ Wars, skip decorative cosmetic gear sub-meshes + outlines + shadows on bots -> cuts ~1,400 Draw Calls while keeping Hero 100% sharp!
 	var rig: Dictionary = RigLoader.build_hero_rig(
 		arch, wid, 0,
@@ -3859,7 +3859,7 @@ func _sync_monsters_3d(hero_p: Vector2, dt: float) -> void:
 	var preset: Dictionary = PerfProfile.get_effective_preset(_quality_tier)
 	var aoi_r: float = float(preset.get("aoi_radius", 22.0))
 	var aoi_r2: float = aoi_r * aoi_r
-	var max_vis_mobs: int = int(preset.get("max_world_mobs", 10 if _quality_tier == PerfProfile.Tier.LOW_MOBILE else (18 if _quality_tier == PerfProfile.Tier.MEDIUM else 36)))
+	var max_vis_mobs: int = int(preset.get("max_world_mobs", 10 if _quality_tier == PerfProfile.Tier.ULTRA_LOW else (14 if _quality_tier <= PerfProfile.Tier.MEDIUM else 34)))
 
 	# Index Dying Mobs for 1:1 Main Arena 0.44s 3D Knock-Launch, Tumble, White Flash & Shrink-Dissolve!
 	var dying_by_uid: Dictionary = {}
@@ -3893,7 +3893,7 @@ func _sync_monsters_3d(hero_p: Vector2, dt: float) -> void:
 			if _mob_nodes.has(uid):
 				var anc_h: Node3D = _mob_nodes[uid].get("anchor") as Node3D
 				# On LOW_MOBILE & Native Mobile, pause hidden rigs and only evict far rigs (>1.9x AOI) so border kiting never thrashes!
-				if (_quality_tier == PerfProfile.Tier.LOW_MOBILE or PerfProfile.is_native_mobile()) and d2 > aoi_r2 * 3.60 and _mob_nodes.size() > max_vis_mobs + 8:
+				if (_quality_tier <= PerfProfile.Tier.LOW or PerfProfile.is_native_mobile()) and d2 > aoi_r2 * 3.60 and _mob_nodes.size() > max_vis_mobs + 8:
 					if anc_h != null and is_instance_valid(anc_h):
 						anc_h.queue_free()
 					_mob_nodes.erase(uid)
@@ -3905,7 +3905,7 @@ func _sync_monsters_3d(hero_p: Vector2, dt: float) -> void:
 			if not alive_m:
 				continue
 			# Cap lazy 3D monster rig instantiation to <=1/frame on mobile (<=2/frame on PC) so zone entry & Gauntlet waves stay silky!
-			var max_build_f: int = 1 if (PerfProfile.is_native_mobile() or _quality_tier == PerfProfile.Tier.LOW_MOBILE) else 2
+			var max_build_f: int = 1 if (PerfProfile.is_native_mobile() or _quality_tier <= PerfProfile.Tier.LOW) else 2
 			if mobs_built_frame >= max_build_f and not bool(m.get("is_portal_boss", false)):
 				continue
 			mobs_built_frame += 1
@@ -5726,7 +5726,7 @@ func _draw_combat_overlay() -> void:
 	var dmg_font: Font = Overlay._get_plump_dmg_font(font)
 	var sk_font: Font = Overlay._get_cool_skill_font(font)
 	var fast_web: bool = OS.has_feature("web") or PerfProfile.is_native_mobile()
-	var mob_lite: bool = _is_mobile_ui and (_quality_tier == PerfProfile.Tier.LOW_MOBILE or PerfProfile.is_native_mobile())
+	var mob_lite: bool = _is_mobile_ui and (_quality_tier <= PerfProfile.Tier.LOW or PerfProfile.is_native_mobile())
 	var dt_fx: float = clampf(_time_acc - _last_fx_time, 0.0, 0.08) if _last_fx_time >= 0.0 else 0.016
 	_last_fx_time = _time_acc
 	var hp_ctr: Vector2 = sim.hero["pos"] as Vector2

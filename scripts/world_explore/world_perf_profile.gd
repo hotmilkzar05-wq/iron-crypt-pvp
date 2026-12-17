@@ -12,9 +12,6 @@ enum Tier {
 	MEDIUM = 2,
 	HIGH = 3,
 	ULTRA = 4,
-	# Backward-compatible aliases for legacy tests/callers:
-	LOW_MOBILE = 0,
-	HIGH_PC = 3,
 }
 
 enum ShadowMode {
@@ -63,6 +60,7 @@ const PRESETS: Array[Dictionary] = [
 		"grass_ratio": 0.20,
 		"aoi_radius": 32.0,
 		"max_world_mobs": 20,
+		"max_world_mobs_mob": 10,
 		"max_full_fighters": 120,
 		"max_vfx_concurrent": 14,
 		"zvz_vfx_filter": true,
@@ -94,6 +92,7 @@ const PRESETS: Array[Dictionary] = [
 		"grass_ratio": 0.40,
 		"aoi_radius": 34.0,
 		"max_world_mobs": 24,
+		"max_world_mobs_mob": 12,
 		"max_full_fighters": 120,
 		"max_vfx_concurrent": 20,
 		"zvz_vfx_filter": true,
@@ -125,6 +124,7 @@ const PRESETS: Array[Dictionary] = [
 		"grass_ratio": 0.65,
 		"aoi_radius": 38.0,
 		"max_world_mobs": 28,
+		"max_world_mobs_mob": 14,
 		"max_full_fighters": 120,
 		"max_vfx_concurrent": 28,
 		"zvz_vfx_filter": false,
@@ -158,6 +158,7 @@ const PRESETS: Array[Dictionary] = [
 		"grass_ratio": 0.85,
 		"aoi_radius": 42.0,
 		"max_world_mobs": 34,
+		"max_world_mobs_mob": 16,
 		"max_full_fighters": 120,
 		"max_vfx_concurrent": 40,
 		"zvz_vfx_filter": false,
@@ -191,6 +192,7 @@ const PRESETS: Array[Dictionary] = [
 		"grass_ratio": 1.00,
 		"aoi_radius": 48.0,
 		"max_world_mobs": 40,
+		"max_world_mobs_mob": 20,
 		"max_full_fighters": 120,
 		"max_vfx_concurrent": 48,
 		"zvz_vfx_filter": false,
@@ -338,6 +340,8 @@ static func get_effective_preset(tier: int, gfx_cfg: Dictionary = {}) -> Diction
 	if hd_on:
 		p["scaling_3d"] = minf(0.92 if is_mob else 1.00, float(p["scaling_3d"]) + (0.08 if is_mob else 0.06))
 	p["max_omni_lights"] = int(p["max_omni_lights_mob"] if is_mob else p["max_omni_lights_pc"])
+	if is_mob and p.has("max_world_mobs_mob"):
+		p["max_world_mobs"] = int(p["max_world_mobs_mob"])
 	if p.has("world_outline_pass_mob"):
 		p["world_outline_pass"] = bool(p["world_outline_pass_mob"] if is_mob else p["world_outline_pass_pc"])
 	p["stochastic_terrain"] = bool(p["stochastic_terrain_mob"] if is_mob else p["stochastic_terrain_pc"])
@@ -602,10 +606,17 @@ static func _toggle_mat_outline(mat: Material, enable_outline: bool, touched: Di
 			mat.next_pass = bnp
 		elif enable_outline:
 			if live_xray != null and bnp != null:
-				bnp.next_pass = live_xray
-			elif bnp != null and _is_xray_pass(bnp.next_pass):
-				bnp.next_pass = null
-			mat.next_pass = bnp
+				# Never mutate a shared cached outline ShaderMaterial's next_pass in-place; cache a per-material X-Ray wrapper!
+				var bnp_x: Material = mat.get_meta("_base_np_xray") as Material if mat.has_meta("_base_np_xray") else null
+				if bnp_x == null:
+					bnp_x = bnp.duplicate() as Material
+					mat.set_meta("_base_np_xray", bnp_x)
+				bnp_x.next_pass = live_xray
+				mat.next_pass = bnp_x
+			else:
+				if bnp != null and _is_xray_pass(bnp.next_pass):
+					bnp.next_pass = null
+				mat.next_pass = bnp
 		else:
 			if bnp != null and _is_xray_pass(bnp.next_pass):
 				bnp.next_pass = null
