@@ -2148,6 +2148,8 @@ func sync_quality_tier(tier: int) -> void:
 		var r_nd: Node3D = r_m.get("root", null) as Node3D
 		if r_nd != null and is_instance_valid(r_nd):
 			_set_tree_cast_shadow(r_nd, mob_sh)
+			if allow_char_out:
+				RigLoader.ensure_subtree_char_outlines(r_nd)
 			PerfProfile.apply_outline_budget_to_subtree(r_nd, allow_char_out)
 		var sh_m: Node3D = ent.get("shadow", null) as Node3D
 		if sh_m != null and is_instance_valid(sh_m):
@@ -2160,6 +2162,8 @@ func sync_quality_tier(tier: int) -> void:
 			var p_nd: Node3D = r_p.get("root", null) as Node3D
 			if p_nd != null and is_instance_valid(p_nd):
 				_set_tree_cast_shadow(p_nd, pvp_sh)
+				if allow_char_out:
+					RigLoader.ensure_subtree_char_outlines(p_nd)
 				PerfProfile.apply_outline_budget_to_subtree(p_nd, allow_char_out)
 		var sh_p: Node3D = pent.get("shadow", null) as Node3D
 		if sh_p != null and is_instance_valid(sh_p):

@@ -4559,6 +4559,8 @@ func _apply_quality_tier(tier: int) -> void:
 	if terrain_mat != null:
 		terrain_mat.set_shader_parameter("u_stochastic_enabled", 1.0 if bool(perf_preset.get("stochastic_terrain", false)) else 0.0)
 	if hero_anchor != null and is_instance_valid(hero_anchor):
+		if PerfProfile.char_outline_enabled:
+			RigLoader.ensure_subtree_char_outlines(hero_anchor)
 		PerfProfile.apply_outline_budget_to_subtree(hero_anchor, PerfProfile.char_outline_enabled)
 		PerfProfile.apply_blob_shadows_to_subtree(hero_anchor, PerfProfile.shadow_mode_active >= PerfProfile.ShadowMode.BLOB)
 	if fps_hud_pill != null:

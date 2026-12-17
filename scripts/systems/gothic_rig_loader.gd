@@ -69,6 +69,7 @@ static var _tex_cache: Dictionary = {}
 static var _mat_cache: Dictionary = {}
 static var _smooth_mesh_cache: Dictionary = {}
 static var _selective_dye_shader: Shader
+static var _outline_shader_lite: Shader = null
 
 
 static func _is_lite_platform() -> bool:
@@ -286,26 +287,76 @@ void fragment() {
 	return _outline_shader
 
 
+static func _get_outline_shader_lite() -> Shader:
+	## iOS / Android Metal & GLES3-safe Toon Outline (pure NORMAL extrusion — ZERO COLOR vertex attribute reads!).
+	if _outline_shader_lite == null:
+		_outline_shader_lite = Shader.new()
+		_outline_shader_lite.code = """
+shader_type spatial;
+render_mode cull_front, unshaded, depth_draw_opaque, shadows_disabled;
+
+uniform float outline_width = 0.026;
+uniform vec4 outline_color : source_color = vec4(0.05, 0.06, 0.10, 1.0);
+
+void vertex() {
+	VERTEX += normalize(NORMAL) * outline_width;
+}
+
+void fragment() {
+	ALBEDO = outline_color.rgb;
+}
+"""
+	return _outline_shader_lite
+
+
 static func _get_outline_pass(width: float, outline_col: Color = Color(0.05, 0.06, 0.10, 1.0)) -> ShaderMaterial:
-	var key: String = "outline_pass|%.3f|%s" % [width, outline_col.to_html(false)]
+	var lite_p: bool = _is_lite_platform()
+	var key: String = "outline_pass|%d|%.3f|%s" % [1 if lite_p else 0, width, outline_col.to_html(false)]
 	if _mat_cache.has(key):
 		return _mat_cache[key] as ShaderMaterial
 	var om := ShaderMaterial.new()
-	om.shader = _get_outline_shader()
+	om.shader = _get_outline_shader_lite() if lite_p else _get_outline_shader()
 	om.set_shader_parameter("outline_width", width)
 	om.set_shader_parameter("outline_color", outline_col)
 	_mat_cache[key] = om
 	return om
 
 
+static func ensure_subtree_char_outlines(root_node: Node, body_width: float = OUTLINE_WIDTH_BODY, outline_col: Color = Color(0.05, 0.06, 0.10, 1.0)) -> void:
+	## Lazily attaches mobile-safe outlines to already-spawned character meshes when user flips 'เส้นขอบตัวละคร: เปิด' on iOS/Android!
+	if root_node == null or not is_instance_valid(root_node) or not PerfProfile.char_outline_enabled:
+		return
+	var meshes: Array = []
+	var stack: Array[Node] = [root_node]
+	while not stack.is_empty():
+		var cur: Node = stack.pop_back()
+		if cur is MeshInstance3D:
+			var mi := cur as MeshInstance3D
+			var ln: String = mi.name.to_lower()
+			if mi.visible and mi.mesh != null and ln.find("shadow") < 0 and ln.find("ring") < 0 and ln.find("cape") < 0 and ln.find("ghillie") < 0 and ln.find("facenet") < 0 and ln.find("glint") < 0 and ln.find("sparkle") < 0:
+				var needs_att: bool = false
+				for si in range(mi.mesh.get_surface_count()):
+					var am: Material = mi.get_active_material(si)
+					if am != null and not am.has_meta("_base_np"):
+						needs_att = true
+						break
+				if needs_att:
+					meshes.append(mi)
+		for ch in cur.get_children():
+			stack.append(ch)
+	if not meshes.is_empty():
+		_apply_outline_to_meshes(meshes, body_width, outline_col)
+
+
 static func _apply_outline_to_meshes(meshes: Array, body_width: float = OUTLINE_WIDTH_BODY, outline_col: Color = Color(0.05, 0.06, 0.10, 1.0)) -> void:
-	## Attaches lossless toggleable ink-outline next_pass (skips heavy smooth-normal welding on mobile to preserve Mesh LODs!).
-	if body_width <= 0.001:
+	## Attaches lossless toggleable ink-outline next_pass.
+	## On iOS/Android when char_outline is OFF (default), returns immediately (0 material dups, 0 extra passes -> 100% v2.11 boot stability!).
+	var lite_m: bool = _is_lite_platform()
+	var want_out_now: bool = PerfProfile.char_outline_enabled
+	if body_width <= 0.001 or (lite_m and not want_out_now):
 		return
 	var col_hex: String = outline_col.to_html(false)
 	var width_scale: float = clampf(body_width / maxf(0.001, OUTLINE_WIDTH_BODY), 0.85, 1.45)
-	var lite_m: bool = _is_lite_platform()
-	var want_out_now: bool = PerfProfile.char_outline_enabled
 	for m_obj in meshes:
 		var mi := m_obj as MeshInstance3D
 		if mi == null or not mi.visible or mi.mesh == null:
@@ -336,10 +387,17 @@ static func _apply_outline_to_meshes(meshes: Array, body_width: float = OUTLINE_
 				PerfProfile._toggle_mat_outline(cached_m, want_out_now, {})
 				mi.set_surface_override_material(si, cached_m)
 				continue
+			var prev_xr: Material = PerfProfile._find_xray_in_chain(active_m.next_pass)
 			var dup_m: Material = active_m.duplicate() as Material
 			dup_m.set_meta("_base_np", out_pass)
-			dup_m.next_pass = out_pass if want_out_now else null
-			_mat_cache[okey] = dup_m
+			if prev_xr != null:
+				var ox: Material = out_pass.duplicate() as Material
+				ox.next_pass = prev_xr
+				dup_m.set_meta("_base_np_xray", ox)
+				dup_m.next_pass = ox if want_out_now else prev_xr
+			else:
+				dup_m.next_pass = out_pass if want_out_now else null
+				_mat_cache[okey] = dup_m
 			mi.set_surface_override_material(si, dup_m)
 
 

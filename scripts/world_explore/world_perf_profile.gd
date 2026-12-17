@@ -40,7 +40,7 @@ const PRESETS: Array[Dictionary] = [
 		"tier": Tier.ULTRA_LOW,
 		"label_th": "ต่ำมาก",
 		"scaling_3d_pc": 0.70,
-		"scaling_3d_mob": 0.50,
+		"scaling_3d_mob": 0.48,
 		"scaling_3d": 0.70,
 		"target_fps": 30,
 		"glow_enabled": false,
@@ -72,7 +72,7 @@ const PRESETS: Array[Dictionary] = [
 		"tier": Tier.LOW,
 		"label_th": "ต่ำ",
 		"scaling_3d_pc": 0.80,
-		"scaling_3d_mob": 0.56,
+		"scaling_3d_mob": 0.52,
 		"scaling_3d": 0.80,
 		"target_fps": 60,
 		"glow_enabled": false,
@@ -104,7 +104,7 @@ const PRESETS: Array[Dictionary] = [
 		"tier": Tier.MEDIUM,
 		"label_th": "กลาง",
 		"scaling_3d_pc": 0.90,
-		"scaling_3d_mob": 0.64,
+		"scaling_3d_mob": 0.58,
 		"scaling_3d": 0.90,
 		"target_fps": 60,
 		"glow_enabled": false,
@@ -136,7 +136,7 @@ const PRESETS: Array[Dictionary] = [
 		"tier": Tier.HIGH,
 		"label_th": "สูง",
 		"scaling_3d_pc": 1.00,
-		"scaling_3d_mob": 0.74,
+		"scaling_3d_mob": 0.64,
 		"scaling_3d": 1.00,
 		"target_fps": 120,
 		"glow_enabled": true,
@@ -170,7 +170,7 @@ const PRESETS: Array[Dictionary] = [
 		"tier": Tier.ULTRA,
 		"label_th": "สูงสุด",
 		"scaling_3d_pc": 1.00,
-		"scaling_3d_mob": 0.85,
+		"scaling_3d_mob": 0.72,
 		"scaling_3d": 1.00,
 		"target_fps": 240,
 		"glow_enabled": true,
@@ -226,9 +226,10 @@ static func get_default_gfx_settings() -> Dictionary:
 	var is_mob: bool = is_native_mobile()
 	var def_tier: int = detect_default_tier()
 	return {
+		"gfx_ver": 2,
 		"quality_tier": def_tier,
 		"fps_cap": 30 if is_mob else 0, # Mobile default 30 FPS (cool), PC default 0 (monitor max)
-		"char_outline": true,
+		"char_outline": not is_mob, # Mobile starts OFF for rock-solid v2.11 boot stability (user can toggle ON live anytime!)
 		"shadow_mode": ShadowMode.BLOB, # Recommended grounded blob shadow (0 GPU shadow-map pass!)
 		"hd_mode": not is_mob,
 		"camera_high": false,
@@ -242,6 +243,7 @@ static func get_default_gfx_settings() -> Dictionary:
 static func normalize_gfx_settings(raw: Dictionary) -> Dictionary:
 	var def_c: Dictionary = get_default_gfx_settings()
 	var out: Dictionary = def_c.duplicate()
+	out["gfx_ver"] = 2
 	if raw.has("quality_tier"):
 		out["quality_tier"] = clampi(int(raw["quality_tier"]), 0, 4)
 	if raw.has("fps_cap"):
@@ -273,6 +275,10 @@ static func load_gfx_settings_from_profile(prof: Dictionary) -> Dictionary:
 	var raw_sub: Dictionary = prof.get("gfx_settings", {}) as Dictionary if (prof.get("gfx_settings") is Dictionary) else {}
 	if not raw_sub.is_empty():
 		var norm: Dictionary = normalize_gfx_settings(raw_sub)
+		# Rescue any v2.12/v2.13 mobile save that had char_outline=true before mobile-safe shader (v2.14)!
+		if is_native_mobile() and int(raw_sub.get("gfx_ver", 1)) < 2:
+			norm["char_outline"] = false
+			norm["hd_mode"] = false
 		sync_runtime_flags(norm)
 		return norm
 	# Auto-migrate legacy 3-tier keys cleanly (0 -> 0 ULTRA_LOW, 1 -> 2 MEDIUM, 2 -> 3 HIGH)
@@ -338,7 +344,10 @@ static func get_effective_preset(tier: int, gfx_cfg: Dictionary = {}) -> Diction
 
 	p["scaling_3d"] = float(p["scaling_3d_mob"] if is_mob else p["scaling_3d_pc"])
 	if hd_on:
-		p["scaling_3d"] = minf(0.92 if is_mob else 1.00, float(p["scaling_3d"]) + (0.08 if is_mob else 0.06))
+		p["scaling_3d"] = minf(0.78 if is_mob else 1.00, float(p["scaling_3d"]) + 0.06)
+	# Avoid HDR RGBA16F Bloom VRAM spike on iOS/Android Tiers 0..3 (reserve mobile Bloom strictly for Tier 4 Ultra!)
+	if is_mob and eff_t < Tier.ULTRA:
+		p["glow_enabled"] = false
 	p["max_omni_lights"] = int(p["max_omni_lights_mob"] if is_mob else p["max_omni_lights_pc"])
 	if is_mob and p.has("max_world_mobs_mob"):
 		p["max_world_mobs"] = int(p["max_world_mobs_mob"])
@@ -362,8 +371,8 @@ static func compute_mobile_3d_scale(tier: int, base_sc: float) -> float:
 		var long_px: int = maxi(win_sz_p.x, win_sz_p.y)
 		var short_px: int = mini(win_sz_p.x, win_sz_p.y)
 		if long_px >= 2400 or short_px >= 1200:
-			# 3x Retina (iPhone 12 Pro Max 2778x1284): directly respect tier + HD scale (0.50 .. 0.92)
-			return clampf(sc3d, 0.48, 0.92)
+			# 3x Retina (iPhone 12 Pro Max 2778x1284): proven safe VRAM envelope (0.48 .. 0.78)
+			return clampf(sc3d, 0.48, 0.78)
 		# Lower-res phones (720p-1080p) get a slight clarity boost so UI+3D stays crisp
 		return clampf(sc3d + 0.10, 0.58, 0.95)
 	elif DisplayServer.get_name() != "headless":

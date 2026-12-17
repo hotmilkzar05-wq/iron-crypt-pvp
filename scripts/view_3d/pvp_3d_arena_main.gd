@@ -1649,11 +1649,15 @@ func _apply_pvp_gfx_settings(new_cfg: Dictionary, update_zoom: bool = true) -> v
 			mobile_rov.set_font_scale(1.20 if bool(sp_f["font_large_mode"]) else 1.00)
 	var show_blobs: bool = (WorldPerfProfile.shadow_mode_active >= WorldPerfProfile.ShadowMode.BLOB)
 	if hero_anchor != null:
+		if WorldPerfProfile.char_outline_enabled:
+			RigLoader.ensure_subtree_char_outlines(hero_anchor)
 		WorldPerfProfile.apply_outline_budget_to_subtree(hero_anchor, WorldPerfProfile.char_outline_enabled)
 		WorldPerfProfile.apply_blob_shadows_to_subtree(hero_anchor, show_blobs)
 	for rn_d in _remote_player_nodes.values():
 		var ra: Node = (rn_d as Dictionary).get("anchor", null) as Node
 		if ra != null:
+			if WorldPerfProfile.char_outline_enabled:
+				RigLoader.ensure_subtree_char_outlines(ra)
 			WorldPerfProfile.apply_outline_budget_to_subtree(ra, WorldPerfProfile.char_outline_enabled)
 			WorldPerfProfile.apply_blob_shadows_to_subtree(ra, show_blobs)
 	if update_zoom and not (online_ws != null and online_ws.my_spectator):
