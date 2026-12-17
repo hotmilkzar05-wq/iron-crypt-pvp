@@ -119,6 +119,10 @@ var _vfx_budget_t: float = 0.0
 var _vfx_sent_window: int = 0
 var _sfx_sent_window: int = 0
 var _bot_tick_flip: bool = false
+var _room_bot_scale_t: float = 0.0
+var _room_bot_lv: int = 20
+var _room_bot_ref_mhp: float = 1250.0
+var _room_bot_ref_arm: float = 75.0
 
 # SRV-OPT-1: O(1) Spatial Hashing + Binary Delta Profile Caching (use preloaded `SpatialGrid`, NOT global `SpatialGrid2D` for fresh Docker/Render containers!)
 var _sim_grid: SpatialGrid = SpatialGrid.new(6.0)
@@ -370,7 +374,7 @@ func _sync_bot_profile_cache(b: Dictionary) -> void:
 		"bot": true,
 		"dev": "pc",
 		"rl": str(b["role"]),
-		"lv": PVP_LEVEL,
+		"lv": int(b.get("lv", _room_bot_lv)),
 		"pl": 0,
 		"arm": int(round(float(b["armor"]))),
 		"w": str(b["w"]),
@@ -570,6 +574,69 @@ func _sync_gvg_bot_roster() -> void:
 			_bots[cand_id] = b
 			_sync_bot_profile_cache(b)
 			cur_ids.append(cand_id)
+	_rescale_gvg_bots_to_room(true)
+
+
+func _compute_room_human_power_target() -> Dictionary:
+	## Computes the average active human's real Open-World power (Lv, MaxHP, Armor) so server bots
+	## dynamically scale 1:1 to the room's players (defaulting to a crisp Lv.20 Mid-Game baseline when 0 humans are fighting!).
+	var cnt: int = 0
+	var sum_lv: float = 0.0
+	var sum_mhp: float = 0.0
+	var sum_arm: float = 0.0
+	for pid_k in _players.keys():
+		var ipid: int = int(pid_k)
+		if bool(_player_spec.get(ipid, false)) or bool(_player_lobby.get(ipid, false)):
+			continue
+		var pd: Dictionary = _players[ipid] as Dictionary
+		var mhp_p: float = float(pd.get("mhp", 0))
+		if mhp_p < 200.0:
+			continue
+		cnt += 1
+		sum_lv += float(clampi(int(pd.get("lv", 20)), 1, 55))
+		sum_mhp += clampf(mhp_p, 320.0, 7500.0)
+		sum_arm += clampf(float(pd.get("arm", 65)), 25.0, 150.0)
+	if cnt <= 0:
+		return {"lv": 20, "mhp": 1250.0, "arm": 75.0}
+	return {
+		"lv": clampi(int(round(sum_lv / float(cnt))), 1, 55),
+		"mhp": clampf(sum_mhp / float(cnt), 320.0, 7500.0),
+		"arm": clampf(sum_arm / float(cnt), 25.0, 145.0),
+	}
+
+
+func _rescale_gvg_bots_to_room(force: bool = false) -> void:
+	if _bots.is_empty():
+		return
+	var tgt: Dictionary = _compute_room_human_power_target()
+	var want_lv: int = int(tgt["lv"])
+	var want_mhp: float = float(tgt["mhp"])
+	var want_arm: float = float(tgt["arm"])
+	if not force and want_lv == _room_bot_lv and absf(want_mhp - _room_bot_ref_mhp) / maxf(1.0, _room_bot_ref_mhp) < 0.10:
+		return
+	_room_bot_lv = want_lv
+	_room_bot_ref_mhp = want_mhp
+	_room_bot_ref_arm = want_arm
+	var ref_base: Dictionary = EquipReg.compute_loadout_stats("cutlass", "ghost_hood", "pirate_coat", "captain_boots", 1, 0, "clockwork_parrot")
+	var ref_hp0: float = maxf(1.0, float(ref_base["max_hp"]))
+	var ref_dmg0: float = maxf(1.0, float(ref_base["dmg"]))
+	var ref_arm0: float = maxf(1.0, float(ref_base["armor"]))
+	# Balanced PvP DMG target proportional to room HP (~0.095 * room_mhp -> ~118 at Lv.20 / ~285 at Lv.50, ~8-12 skills TTK!)
+	var target_dmg: float = clampf(want_mhp * 0.095, 32.0, 520.0)
+	for bid_v in _bots.keys():
+		var b: Dictionary = _bots[int(bid_v)] as Dictionary
+		var hp_r_keep: float = clampf(float(b["hp"]) / float(maxi(1, int(b["mhp"]))), 0.0, 1.0)
+		var b_base: Dictionary = EquipReg.compute_loadout_stats(str(b["w"]), str(b["hd"]), str(b["ch"]), str(b["bt"]), 1, 0, str(b.get("pt", "clockwork_parrot")))
+		var hp_ratio: float = clampf(float(b_base["max_hp"]) / ref_hp0, 0.80, 1.28)
+		var dmg_ratio: float = clampf(float(b_base["dmg"]) / ref_dmg0, 0.80, 1.24)
+		var arm_ratio: float = clampf(float(b_base["armor"]) / ref_arm0, 0.78, 1.28)
+		var new_mhp: int = clampi(int(round(want_mhp * hp_ratio)), 280, 9500)
+		b["lv"] = want_lv
+		b["mhp"] = new_mhp
+		b["hp"] = clampi(int(round(float(new_mhp) * hp_r_keep)), 1 if bool(b["al"]) else 0, new_mhp)
+		b["dmg"] = target_dmg * dmg_ratio
+		b["armor"] = clampf(want_arm * arm_ratio, 20.0, 150.0)
+		_sync_bot_profile_cache(b)
 
 
 func _make_bot(bid: int, tm: String, slot_idx: int) -> Dictionary:
@@ -657,8 +724,9 @@ func _relay_vfx_limited(from_id: int, vfx_kind: String, fp: Vector2, tp: Vector2
 func _apply_damage_to_unit(attacker_id: int, attacker_tm: String, target_id: int, raw_dmg: float, is_crit: bool, cc_type: String, cc_sec: float, pull_pos: Vector2 = Vector2(-999.0, -999.0), armor_pen: float = 0.0, skill_id: String = "", is_aoe: bool = false, shield_break: bool = false, anti_heal_sec: float = 0.0, armor_break_sec: float = 0.0) -> void:
 	if target_id == attacker_id or raw_dmg <= 0.0 or not _winner.is_empty():
 		return
-	# Server-side sanity clamp: prevents hacked/legacy clients from injecting impossible 9999+ damage!
-	var eff_raw_dmg: float = clampf(raw_dmg, 0.0, 260.0)
+	# Server-side sanity clamp: supports real Lv.1..55 Open-World builds while blocking 99999+ hack injections!
+	# Every target still enforces 32% Single-Hit Cap & 65%/0.5s Burst Gate -> zero 1-shots!
+	var eff_raw_dmg: float = clampf(raw_dmg, 0.0, 2200.0)
 	var has_pull: bool = (pull_pos.x > -500.0)
 	if target_id < 0:
 		if not _bots.has(target_id):
@@ -979,6 +1047,10 @@ func _step_gvg_simulation(dt: float) -> void:
 		_vfx_budget_t = 0.0
 		_vfx_sent_window = 0
 		_sfx_sent_window = 0
+	_room_bot_scale_t += dt
+	if _room_bot_scale_t >= 1.8:
+		_room_bot_scale_t = 0.0
+		_rescale_gvg_bots_to_room(false)
 
 	if not _winner.is_empty():
 		_restart_t -= dt
@@ -1721,7 +1793,7 @@ func _build_bot_wire_dict(b: Dictionary) -> Dictionary:
 	var p: Vector2 = b["pos"] as Vector2
 	return {
 		"nm": b["nm"], "tm": b["tm"], "bot": true, "spec": false, "rl": b["role"],
-		"lv": PVP_LEVEL, "pl": 0, "arm": int(round(float(b["armor"]))),
+		"lv": int(b.get("lv", _room_bot_lv)), "pl": 0, "arm": int(round(float(b["armor"]))),
 		"x": snappedf(p.x, 0.05), "y": snappedf(p.y, 0.05), "ey": 0.0,
 		"f": snappedf(float(b["f"]), 0.05), "mv": bool(b["mv"]),
 		"al": bool(b["al"]), "hp": int(b["hp"]), "mhp": int(b["mhp"]),
@@ -1814,7 +1886,7 @@ func _handle_binary_state_packet(sender_id: int, raw: PackedByteArray, pkt_now_m
 	dst["mv"] = bool(_bin_decode_scratch["mv"])
 	dst["al"] = bool(_bin_decode_scratch["al"])
 	var raw_mhp: int = int(_bin_decode_scratch["mhp"])
-	var mhp_v: int = clampi(raw_mhp, 250, 560) if _gvg_active else clampi(raw_mhp, 100, 65535)
+	var mhp_v: int = clampi(raw_mhp, 250, 9500) if _gvg_active else clampi(raw_mhp, 100, 65535)
 	dst["mhp"] = mhp_v
 	dst["hp"] = clampi(int(_bin_decode_scratch["hp"]), 0, mhp_v)
 	dst["sh"] = clampi(int(_bin_decode_scratch["sh"]), 0, int(round(float(mhp_v) * (0.35 if _gvg_active else 1.0))))
@@ -1883,7 +1955,7 @@ func _handle_client_packet(sender_id: int, raw: PackedByteArray, pkt_now_ms: int
 		pd_p["dev"] = dev_p
 		pd_p["lv"] = _safe_int(d.get("lv", PVP_LEVEL), PVP_LEVEL, 1, 99)
 		pd_p["pl"] = _safe_int(d.get("pl", 0), 0, 0, 15)
-		pd_p["arm"] = _safe_int(d.get("arm", 55), 55, 0, 145 if _gvg_active else 999)
+		pd_p["arm"] = _safe_int(d.get("arm", 55), 55, 0, 220 if _gvg_active else 999)
 		pd_p["w"] = _safe_str(d.get("w", "cutlass"), "cutlass", 24)
 		pd_p["gn"] = "f" if _safe_str(d.get("gn", "m"), "m", 4) == "f" else "m"
 		pd_p["hd"] = _safe_str(d.get("hd", "ghost_hood"), "ghost_hood", 24)
@@ -1965,10 +2037,10 @@ func _handle_client_packet(sender_id: int, raw: PackedByteArray, pkt_now_ms: int
 		clean["al"] = bool(d.get("al", true))
 		clean["lv"] = _safe_int(d.get("lv", PVP_LEVEL), PVP_LEVEL, 1, 99)
 		clean["pl"] = _safe_int(d.get("pl", 0), 0, 0, 15)
-		var mhp_v: int = _safe_int(d.get("mhp", 420), 420, 250, 560) if _gvg_active else _safe_int(d.get("mhp", 420), 420, 100, 99999)
+		var mhp_v: int = _safe_int(d.get("mhp", 420), 420, 250, 9500) if _gvg_active else _safe_int(d.get("mhp", 420), 420, 100, 99999)
 		clean["mhp"] = mhp_v
 		clean["hp"] = _safe_int(d.get("hp", mhp_v), mhp_v, 0, mhp_v)
-		clean["arm"] = _safe_int(d.get("arm", 55), 55, 0, 145 if _gvg_active else 999)
+		clean["arm"] = _safe_int(d.get("arm", 55), 55, 0, 220 if _gvg_active else 999)
 		clean["sh"] = _safe_int(d.get("sh", 0), 0, 0, int(round(float(mhp_v) * (0.35 if _gvg_active else 1.0))))
 		clean["msh"] = _safe_int(d.get("msh", 0), 0, 0, int(round(float(mhp_v) * 0.50)))
 		clean["mshm"] = _safe_int(d.get("mshm", 0), 0, 0, int(round(float(mhp_v) * 0.50)))
@@ -2153,7 +2225,7 @@ func _handle_client_packet(sender_id: int, raw: PackedByteArray, pkt_now_ms: int
 				if atk_pos.distance_to(tgt_pos) > 15.5:
 					return
 				var p_pull := Vector2(_safe_float(d.get("px", -999.0), -999.0, -2000.0, _world_x_hi()), _safe_float(d.get("py", -999.0), -999.0, -2000.0, _world_y_hi()))
-				var hit_dmg: float = _safe_float(d.get("d", 0.0), 0.0, 0.0, 260.0)
+				var hit_dmg: float = _safe_float(d.get("d", 0.0), 0.0, 0.0, 2200.0)
 				var hit_cc: String = _safe_str(d.get("cc", "none"), "none", 20)
 				var hit_cs: float = _safe_float(d.get("cs", 0.0), 0.0, 0.0, 4.0)
 				var hit_sid: String = _safe_str(d.get("sid", ""), "", 28)

@@ -694,35 +694,56 @@ func forge_upgrade(kind: String) -> Dictionary:
 	return {"ok": true, "kind": kind, "plus": weapon_plus if is_wp else armor_plus, "gold": hero_gold, "used_stone": uses_st}
 
 
-func _apply_pvp_equalization(u: Dictionary) -> void:
-	## Unified PvP & PvE Standard (x0.35 Scale): Lv.1 / ALL RO Stats = 1 / Starter Gear Tier 1 +0!
-	u["lv"] = 1
-	u["pvp_eq_lv"] = 1
-	u["pvp_equalized"] = true
-	u["gear_tier"] = 1
-	u["gear_plus"] = 0
-	u["forge_lv"] = 0
+func _apply_pvp_hero_matched_bot_stats(u: Dictionary) -> void:
+	## Hero-Matched Open-World PvP Bot Scaling:
+	## Keeps the Hero's REAL Level, RO Stats, Gear Tier/+Plus, Mastery & Vault build 100% intact,
+	## and scales every PvP test bot 1:1 to the Hero's real power using exact Tier-1 class ratios (zero double-scaling!).
+	var h_lv: int = maxi(1, hero_lv)
+	var h_tier: int = clampi(int(sim.hero.get("gear_tier", 1)) if sim != null else 1, 1, 6)
+	var h_plus: int = clampi(int(sim.hero.get("gear_plus", 0)) if sim != null else 0, 0, 10)
+	u["lv"] = h_lv
+	u["pvp_eq_lv"] = h_lv
+	u["pvp_equalized"] = false
+	u["gear_tier"] = h_tier
+	u["gear_plus"] = h_plus
+	u["forge_lv"] = weapon_plus
 	var wid: String = str(u.get("weapon_id", "cutlass"))
 	var hid: String = str(u.get("head_id", "ghost_hood"))
 	var cid: String = str(u.get("chest_id", "pirate_coat"))
 	var bid: String = str(u.get("boots_id", "captain_boots"))
 	var pid: String = str(u.get("pet_id", "clockwork_parrot"))
-	var st: Dictionary = EquipReg.compute_loadout_stats(wid, hid, cid, bid, 1, 0, pid)
-	var eq_mhp: int = int(st.get("max_hp", int(u.get("max_hp", 400))))
+	var b_base: Dictionary = EquipReg.compute_loadout_stats(wid, hid, cid, bid, 1, 0, pid)
+	var h_wid: String = str(sim.hero.get("weapon_id", "cutlass")) if sim != null else "cutlass"
+	var h_hid: String = str(sim.hero.get("head_id", "ghost_hood")) if sim != null else "ghost_hood"
+	var h_cid: String = str(sim.hero.get("chest_id", "pirate_coat")) if sim != null else "pirate_coat"
+	var h_bid: String = str(sim.hero.get("boots_id", "captain_boots")) if sim != null else "captain_boots"
+	var h_pid: String = str(sim.hero.get("pet_id", "clockwork_parrot")) if sim != null else "clockwork_parrot"
+	var h_base: Dictionary = EquipReg.compute_loadout_stats(h_wid, h_hid, h_cid, h_bid, 1, 0, h_pid)
+	var hp_ratio: float = clampf(float(b_base["max_hp"]) / maxf(1.0, float(h_base["max_hp"])), 0.78, 1.28)
+	var dmg_ratio: float = clampf(float(b_base["dmg"]) / maxf(1.0, float(h_base["dmg"])), 0.78, 1.25)
+	var arm_ratio: float = clampf(float(b_base["armor"]) / maxf(1.0, float(h_base["armor"])), 0.75, 1.30)
+	var h_mhp: float = float(maxi(100, int(sim.hero.get("max_hp", 400)))) if sim != null else 400.0
+	var h_dmg: float = maxf(10.0, float(sim.hero.get("dmg", 30.0))) if sim != null else 30.0
+	var h_arm: float = maxf(10.0, float(sim.hero.get("armor", 40.0))) if sim != null else 40.0
+	var vm_b: Dictionary = get_vault_milestone_bonuses()
+	var m_tot: Dictionary = get_active_mastery_totals()
+	var mast_aspd: float = 1.0 + float(m_tot["aspd_pct"])
+	var eq_mhp: int = maxi(100, int(round(h_mhp * hp_ratio)))
 	u["max_hp"] = eq_mhp
 	u["hp"] = eq_mhp
-	u["dmg"] = float(st.get("dmg", float(u.get("dmg", 30.0))))
-	u["armor"] = float(st.get("armor", float(u.get("armor", 40.0))))
-	u["atk_cd_base"] = float(st.get("atk_cd", float(u.get("atk_cd_base", 0.55))))
-	u["aspd_mult"] = 1.0
-	u["stand_time"] = float(st.get("stand_time", float(u.get("stand_time", 0.22))))
-	u["move_spd"] = float(st.get("move_spd", float(u.get("move_spd", 2.0))))
-	u["vault_mech_dur_pct"] = 0.0
+	u["dmg"] = h_dmg * dmg_ratio
+	u["armor"] = clampf(h_arm * arm_ratio, 20.0, 140.0)
+	u["atk_cd_base"] = maxf(0.34, float(b_base.get("atk_cd", 0.55)) / mast_aspd)
+	u["aspd_mult"] = mast_aspd
+	u["stand_time"] = float(b_base.get("stand_time", 0.22))
+	u["move_spd"] = float(b_base.get("move_spd", 2.0)) * (1.0 + float(vm_b["move_pct"]) + float(m_tot["move_pct"]))
+	u["crit_chance"] = minf(0.65, float(b_base.get("crit_chance", 0.16)) + float(m_tot["crit_add"]))
+	u["vault_mech_dur_pct"] = float(vm_b["mech_dur_pct"])
 	u["vault_gold_aura"] = false
-	u["mastery_crit_add"] = 0.0
-	u["mastery_cdr_add"] = 0.0
-	u["mastery_mech_gain_pct"] = 0.0
-	u["mastery_mech_dur_pct"] = 0.0
+	u["mastery_crit_add"] = float(m_tot["crit_add"])
+	u["mastery_cdr_add"] = float(m_tot["cdr_add"])
+	u["mastery_mech_gain_pct"] = float(m_tot["mech_gain_pct"])
+	u["mastery_mech_dur_pct"] = float(m_tot["mastery_mech_dur_pct"] if m_tot.has("mastery_mech_dur_pct") else m_tot["mech_dur_pct"])
 
 
 func get_active_mastery_totals() -> Dictionary:
@@ -907,9 +928,6 @@ func cycle_camp_companion() -> String:
 
 func _apply_level_stat_bonus() -> void:
 	if sim == null:
-		return
-	if pvp_mode > 0:
-		_apply_pvp_equalization(sim.hero)
 		return
 	var bonus_lvs: int = maxi(0, hero_lv - 1)
 	sim.hero["lv"] = hero_lv
@@ -2450,7 +2468,7 @@ func set_pvp_mode(mode: int, hero_cur_pos: Vector2) -> Dictionary:
 		_refresh_slot_tooltips()
 		return {"mode": pvp_mode, "label": PVP_MODE_NAMES[pvp_mode], "teleport": teleport_hero}
 
-	# Entering PvP Clash Mode -> activate 1:1 CombatSim PvP rules & STRICT 0% Mech Gauge start for ALL players!
+	# Entering PvP Clash Mode -> keep Hero's REAL Level/RO/Gear/Mastery build & scale PvP Bots to match Hero! (0% Mech Gauge start for ALL!)
 	if gauntlet_active:
 		cancel_rift_gauntlet("")
 	ChunkData.pvp_active_flag = true
@@ -2461,11 +2479,12 @@ func set_pvp_mode(mode: int, hero_cur_pos: Vector2) -> Dictionary:
 	sim.gvg_sim.winner = ""
 	sim.island_mode = false
 	sim.safe_zone_rect = Rect2()
-	sim.hero["pvp_equalized"] = true
+	sim.hero["pvp_equalized"] = false
 	if sim.ro_stats != null:
-		sim.ro_stats.force_all_ones = true
+		sim.ro_stats.force_all_ones = false
 	sim.sync_hero_stats_from_gear(true)
-	_apply_pvp_equalization(sim.hero)
+	_apply_level_stat_bonus()
+	sim.hero["hp"] = int(sim.hero["max_hp"])
 	_reset_fighter_respawn_state(sim.hero)
 	sim.hero["mech_gauge"] = 0.0
 	sim.hero["mech_overheat_t"] = 0.0
@@ -2583,7 +2602,7 @@ func set_pvp_mode(mode: int, hero_cur_pos: Vector2) -> Dictionary:
 		f["is_gvg_fighter"] = false; f["is_player_fighter"] = true; f["is_test_bot"] = true; f["guild_side"] = "blue"
 		f["home_pos"] = clash_mid; f["retreat_anchor"] = _pvp_anchor_blue; f["elev_y"] = ChunkData.sample_walkable_y(bp.x, bp.y)
 		f["respawn_t"] = 0.0
-		_apply_pvp_equalization(f)
+		_apply_pvp_hero_matched_bot_stats(f)
 		sim.party_allies.append(f)
 
 	for ri in range(per_side):
@@ -2595,7 +2614,7 @@ func set_pvp_mode(mode: int, hero_cur_pos: Vector2) -> Dictionary:
 		fr["is_gvg_fighter"] = false; fr["is_player_fighter"] = true; fr["is_test_bot"] = true; fr["guild_side"] = "red"
 		fr["home_pos"] = clash_mid; fr["retreat_anchor"] = _pvp_anchor_red; fr["elev_y"] = ChunkData.sample_walkable_y(rp.x, rp.y)
 		fr["respawn_t"] = 0.0
-		_apply_pvp_equalization(fr)
+		_apply_pvp_hero_matched_bot_stats(fr)
 		sim.monsters.append(fr)
 
 	if _pvp_score_panel != null:
@@ -2608,7 +2627,7 @@ func set_pvp_mode(mode: int, hero_cur_pos: Vector2) -> Dictionary:
 		_mob_quest_expanded = false
 		_mob_quest_card.visible = false
 	_refresh_toast_anchor()
-	sim._spawn_dmg_num(sim.hero["pos"] as Vector2, "◆ เปิดศึก PvP %s (เป้า %d คิล · เกจหุ่น 0%%)!" % [PVP_MODE_NAMES[pvp_mode], get_pvp_win_score()], Color(0.42, 0.94, 1.0), true)
+	sim._spawn_dmg_num(sim.hero["pos"] as Vector2, "◆ เปิดศึก PvP %s (พลังจริง Lv.%d · เป้า %d คิล · เกจหุ่น 0%%)!" % [PVP_MODE_NAMES[pvp_mode], hero_lv, get_pvp_win_score()], Color(0.42, 0.94, 1.0), true)
 	# Friendly transparency notice if player's team stacks too many duplicate weapons in 5v5/20v20!
 	if per_side >= 5 and sim != null and sim.gvg_sim != null:
 		sim.gvg_sim.rebuild_mono_weapon_cache(sim)

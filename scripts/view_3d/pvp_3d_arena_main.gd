@@ -6,6 +6,7 @@ extends Node3D
 
 const CombatSimScript := preload("res://scripts/sim/combat_sim.gd")
 const EquipReg := preload("res://scripts/data/equipment_registry.gd")
+const MasteryData := preload("res://scripts/data/equipment_mastery_data.gd")
 const SharedProfile := preload("res://scripts/data/shared_hero_profile.gd")
 const MechReg := preload("res://scripts/data/mech_registry.gd")
 const OnlineWsScript := preload("res://scripts/net/online_ws_session.gd")
@@ -154,6 +155,11 @@ var _ws_wait_overlay: PanelContainer = null
 var _ws_wait_lbl: Label = null
 var _ws_wait_sec: float = 0.0
 var _spec_exit_btn: Button = null
+var _prof_lv: int = 1
+var _prof_wplus: int = 0
+var _prof_aplus: int = 0
+var _prof_gear_mastery: Dictionary = {}
+var _prof_ro_stats: Dictionary = {}
 var _lbl_online_hud: Label
 var _btn_team: Button
 var _btn_mute: Button
@@ -300,18 +306,27 @@ func _ready() -> void:
 	AnimeSkillVfx3DScript.force_lite_vfx = false
 	AnimeSkillVfx3DScript.mobile_cool_vfx = is_mobile_device
 
-	# Load Unified Shared Hero Profile (prefer dedicated pvp_loadout so PvP 3D free gear NEVER exploits Open-World crafting unlocks!)
+	# Load Unified Shared Hero Profile (Real Open-World Level, RO Stats, Forge +Plus & Mastery + Loadout!)
 	var shared_prof: Dictionary = SharedProfile.load_profile()
 	if not shared_prof.is_empty():
 		var src_gear: Dictionary = {}
-		if shared_prof.has("pvp_loadout") and shared_prof["pvp_loadout"] is Dictionary and not (shared_prof["pvp_loadout"] as Dictionary).is_empty():
-			src_gear = shared_prof["pvp_loadout"] as Dictionary
-		elif shared_prof.has("equipped_gear") and shared_prof["equipped_gear"] is Dictionary:
+		if shared_prof.has("equipped_gear") and shared_prof["equipped_gear"] is Dictionary and not (shared_prof["equipped_gear"] as Dictionary).is_empty():
 			src_gear = shared_prof["equipped_gear"] as Dictionary
+		elif shared_prof.has("pvp_loadout") and shared_prof["pvp_loadout"] is Dictionary:
+			src_gear = shared_prof["pvp_loadout"] as Dictionary
 		for sl_sh in ["weapon", "head", "chest", "boots", "pet"]:
 			var cand_sh: String = str(src_gear.get(sl_sh, ""))
 			if _is_valid_pvp_gear(sl_sh, cand_sh):
 				loadout[sl_sh] = cand_sh
+		if shared_prof.has("hero_gender") and str(shared_prof["hero_gender"]) in ["m", "f"]:
+			loadout["gender"] = str(shared_prof["hero_gender"])
+		_prof_lv = clampi(int(shared_prof.get("hero_lv", 1)), 1, 55)
+		_prof_wplus = clampi(int(shared_prof.get("weapon_plus", 0)), 0, 10)
+		_prof_aplus = clampi(int(shared_prof.get("armor_plus", 0)), 0, 10)
+		if shared_prof.get("gear_mastery") is Dictionary:
+			_prof_gear_mastery = (shared_prof["gear_mastery"] as Dictionary).duplicate(true)
+		if shared_prof.get("ro_stats") is Dictionary:
+			_prof_ro_stats = (shared_prof["ro_stats"] as Dictionary).duplicate()
 		if shared_prof.has("hero_name") and not str(shared_prof["hero_name"]).is_empty():
 			settings_state["nick"] = SharedProfile.sanitize_name(str(shared_prof["hero_name"]))
 		var sh_sch: String = str(shared_prof.get("pc_scheme", ""))
@@ -320,15 +335,18 @@ func _ready() -> void:
 		if shared_prof.has("audio_muted"):
 			settings_state["muted"] = bool(shared_prof["audio_muted"])
 
-	# 1. Core Simulation (100% Equalized Lv.20 / +0 / ALL RO Stats = 1 & Full 104x104 Arena Bounds!)
+	# 1. Core Simulation (Real Open-World Build + Full Competitive PvP Balance Guardrails!)
 	sim = CombatSimScript.new()
 	if sim.ro_stats != null:
 		sim.ro_stats.auto_persist = false
-		sim.ro_stats.hero_level = 1
+		sim.ro_stats.hero_level = _prof_lv
 		sim.ro_stats.reset_to_all_ones(false)
-		sim.ro_stats.force_all_ones = true
-	sim.hero["pvp_equalized"] = true
-	sim.online_arena_mode = true # Locks ALL PvP/GvG guardrails 100% permanently (zero PvE 1.65x crit / +35% charge / 4s OOC regen leak!)
+		sim.ro_stats.force_all_ones = false
+		for rk in _prof_ro_stats.keys():
+			if sim.ro_stats.stats.has(rk):
+				sim.ro_stats.stats[rk] = clampi(int(_prof_ro_stats[rk]), 1, 99)
+	sim.hero["pvp_equalized"] = false
+	sim.online_arena_mode = true # Locks ALL PvP/GvG guardrails 100% permanently (PVP_DMG_SCALE, 1.40x Crit, 32% Single-Hit Cap, 65% Burst Gate, Same-Skill DR, Focus-Fire DR!)
 	sim.arena_w = 104.0
 	sim.arena_h = 104.0
 	sim.use_pillars = false
@@ -1162,39 +1180,57 @@ func _apply_loadout(ld: Dictionary) -> void:
 	sim.hero["pet_id"] = pid
 	sim.hero["mech_id"] = mid
 	sim.sync_hero_stats_from_gear(true)
-	_apply_equalized_pvp_stats()
+	_apply_real_profile_pvp_stats()
 	_rebuild_local_hero_3d(wid, hid, cid, bid, mid, gn)
 	_refresh_hotbar_labels()
 
 
-func _apply_equalized_pvp_stats() -> void:
-	## Unified PvP & PvE Standard (x0.35 Scale): Lv.1 / ALL RO Stats = 1 / Starter Gear Tier 1 +0!
+func _apply_real_profile_pvp_stats() -> void:
+	## Unified Open-World + Online PvP Power Scale:
+	## Uses the player's REAL Level, RO Stats, Forge +Plus & Weapon Mastery while keeping ALL PvP balance guardrails active!
 	var wid: String = str(loadout.get("weapon", "cutlass"))
 	var hid: String = str(loadout.get("head", "ghost_hood"))
 	var cid: String = str(loadout.get("chest", "pirate_coat"))
 	var bid: String = str(loadout.get("boots", "captain_boots"))
 	var pid: String = str(loadout.get("pet", "clockwork_parrot"))
 	var st: Dictionary = EquipReg.compute_loadout_stats(wid, hid, cid, bid, 1, 0, pid)
-	var eq_mhp: int = int(st["max_hp"])
-	sim.hero["lv"] = 1
-	sim.hero["pvp_eq_lv"] = 1
-	sim.hero["pvp_equalized"] = true
+	var bonus_lvs: int = maxi(0, _prof_lv - 1)
+	var rb: Dictionary = sim.get_hero_ro_bonuses()
+	var ro_dmg_m: float = float(rb["magic_dmg_mult"]) if wid == "tide_staff" else (float(rb["ranged_dmg_mult"]) if wid == "steam_rifle" else (maxf(float(rb["melee_dmg_mult"]), float(rb["ranged_dmg_mult"])) if wid == "harpoon" else float(rb["melee_dmg_mult"])))
+	var ro_hp_m: float = float(rb["hp_mult"])
+	var eq_map: Dictionary = {"weapon": wid, "head": hid, "chest": cid, "boots": bid, "pet": pid}
+	var m_tot: Dictionary = MasteryData.compute_loadout_totals(_prof_gear_mastery, eq_map)
+	var extra_hp_lv: int = int(round(float(bonus_lvs * 26 + _prof_aplus * 55) * EquipReg.GLOBAL_STAT_SCALE * ro_hp_m))
+	var base_hp_ro: int = int(round(float(int(st["max_hp"])) * ro_hp_m))
+	var real_mhp: int = clampi(int(round(float(base_hp_ro + extra_hp_lv) * (1.0 + float(m_tot["hp_pct"])))), 250, 9500)
+	var base_dmg: float = float(st["dmg"]) * ro_dmg_m + float(bonus_lvs) * 2.8 * EquipReg.GLOBAL_STAT_SCALE * ro_dmg_m
+	var real_dmg: float = base_dmg * (1.0 + float(_prof_wplus) * 0.10) * (1.0 + float(m_tot["dmg_pct"]))
+	var real_arm: float = clampf(float(st["armor"]) + float(rb["armor_add"]) + float(bonus_lvs) * 0.75 + float(_prof_aplus) * 4.0 + float(m_tot["armor_add"]), 10.0, 180.0)
+	var aspd_m: float = float(rb["aspd_mult"]) * (1.0 + float(m_tot["aspd_pct"]))
+	sim.hero["lv"] = _prof_lv
+	sim.hero["pvp_eq_lv"] = _prof_lv
+	sim.hero["pvp_equalized"] = false
 	sim.hero["gear_tier"] = 1
-	sim.hero["gear_plus"] = 0
-	sim.hero["forge_lv"] = 0
+	sim.hero["gear_plus"] = _prof_wplus
+	sim.hero["plus_lv"] = _prof_wplus
+	sim.hero["forge_lv"] = _prof_wplus
 	sim.hero["tier"] = 1
-	sim.hero["max_hp"] = eq_mhp
-	sim.hero["hp"] = eq_mhp
-	sim.hero["dmg"] = float(st["dmg"])
-	sim.hero["armor"] = float(st["armor"])
-	sim.hero["move_spd"] = float(st.get("move_spd", 5.8)) * PVP_MOVE_SPD_MULT
+	sim.hero["max_hp"] = real_mhp
+	sim.hero["hp"] = real_mhp
+	sim.hero["dmg"] = real_dmg
+	sim.hero["armor"] = real_arm
+	sim.hero["move_spd"] = float(st.get("move_spd", 5.8)) * float(rb["move_spd_mult"]) * (1.0 + float(m_tot["move_pct"])) * PVP_MOVE_SPD_MULT
 	sim.hero["crit_chance"] = float(st.get("crit_chance", 0.12))
 	sim.hero["cdr"] = float(st.get("cdr", 0.0))
-	sim.hero["atk_cd_base"] = float(st["atk_cd"])
-	sim.hero["aspd_mult"] = 1.0
+	sim.hero["aspd_mult"] = aspd_m
+	sim.hero["atk_cd_base"] = maxf(0.34, float(st["atk_cd"]) / maxf(0.5, aspd_m))
 	sim.hero["atk_range"] = float(st["atk_range"])
 	sim.hero["is_ranged"] = bool(st["is_ranged"])
-	sim.hero["stand_time"] = float(st["stand_time"])
+	sim.hero["stand_time"] = float(st["stand_time"]) * float(rb["stand_trim_mult"])
+	sim.hero["mastery_crit_add"] = float(m_tot["crit_add"])
+	sim.hero["mastery_cdr_add"] = float(m_tot["cdr_add"])
+	sim.hero["mastery_mech_gain_pct"] = float(m_tot["mech_gain_pct"])
+	sim.hero["mastery_mech_dur_pct"] = float(m_tot["mech_dur_pct"])
 
 
 func _rebuild_local_hero_3d(wid: String, hid: String, cid: String, bid: String, mid: String, gn: String = "m") -> void:
@@ -1490,7 +1526,7 @@ func _on_lobby_enter_pvp(nick: String, ld: Dictionary = {}) -> void:
 		sim.hero["pos"] = online_ws.get_my_gvg_base()
 		sim.hero["iframe_t"] = 2.5
 	_sync_spectator_hud()
-	_show_toast("» เข้าสู่สนามรบ 3D PvP 10v10 (สเตตัส 1 / +0 เท่ากันทั้งสนาม)!", 3.2)
+	_show_toast("» เข้าสู่สนามรบ 3D PvP 10v10 (พลังจริง Lv.%d · กติกาสมดุล PvP เต็มรูปแบบ)!" % _prof_lv, 3.2)
 
 
 func _on_lobby_watch_bots(nick: String, ld: Dictionary = {}) -> void:
