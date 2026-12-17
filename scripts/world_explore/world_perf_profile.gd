@@ -1,94 +1,215 @@
 class_name WorldPerfProfile
 extends RefCounted
-## IRON CRYPT — Reusable Mobile / iPhone 8 & 200v200 ZvZ Performance Budget Engine
-## Shared across ALL Open-World Chunks (Part 1, 2, 3, 4+) & CombatSim integrations:
-##   1. 3 Hardware Presets: LOW_MOBILE (iPhone 8 / 2GB RAM), MEDIUM (Mid Mobile), HIGH_PC (Desktop / Flagship)
-##   2. Zero-Reload Live Quality Application (scaling_3d, FPS cap, Bloom, Shadow distance/casters, OmniLight cap, MultiMesh density)
-##   3. O(N) Camera-Frustum / AOI Crowd Priority Selector for 400-player (200v200) ZvZ battles
-##   4. ZvZ VFX Overdraw Filter (keeps self + lethal red telegraphs + ally heals 100% readable!)
+## WATER IRON — Unified 5-Tier MLBB-Style Graphics & Mobile Thermal Budget Engine
+## Shared 1:1 across BOTH Open-World & PvP 3D Arena (persisted via SharedHeroProfile["gfx_settings"]):
+##   1. 5 Clear Graphics Tiers: 0=ต่ำมาก, 1=ต่ำ, 2=กลาง, 3=สูง, 4=สูงสุด (ALL tiers show 100% of players & PvP bots: max_full_fighters = 120!)
+##   2. Fully Independent FPS Cap (Mobile: 30 / 60 / 120 | PC: 30 / 60 / 120 / จอสูงสุด) — NEVER overridden by Graphics Tier!
+##   3. Live MLBB Switches: Character Outline, Shadow Mode (OFF / Blob / Real Sun), HD Mode, Camera Height, Screen Shake, Damage Text, Bot VFX Dim, Show FPS
 
-enum Tier { LOW_MOBILE = 0, MEDIUM = 1, HIGH_PC = 2 }
+enum Tier {
+	ULTRA_LOW = 0,
+	LOW = 1,
+	MEDIUM = 2,
+	HIGH = 3,
+	ULTRA = 4,
+	# Backward-compatible aliases for legacy tests/callers:
+	LOW_MOBILE = 0,
+	HIGH_PC = 3,
+}
+
+enum ShadowMode {
+	OFF = 0,       # ปิดทั้งหมด
+	BLOB = 1,      # เงาใต้เท้า (แนะนำ · 0% GPU Shadow Pass!)
+	REAL_SUN = 2,  # เงาจริง (Directional Shadow Map + เงาใต้เท้า)
+}
 
 const TIER_NAMES_TH: Array[String] = [
-	"มือถือ (iPhone 8)",
+	"ต่ำมาก",
+	"ต่ำ",
 	"กลาง",
-	"สูง (PC)",
+	"สูง",
+	"สูงสุด",
+]
+
+const SHADOW_MODE_NAMES_TH: Array[String] = [
+	"ปิด",
+	"ใต้เท้า",
+	"เงาจริง",
 ]
 
 const PRESETS: Array[Dictionary] = [
-	# 0: LOW_MOBILE (iPhone 8 / A11 / 2GB RAM target: 30 FPS rock-solid, <=260 Draw Calls, <=250MB VRAM)
-	# Uses pre-baked Contact Blob Shadow MultiMeshes + Terrain/Bridge AO instead of 230+ dynamic shadow-map draw calls!
+	# 0: ULTRA_LOW (ต่ำมาก — มือถือรุ่นเก่า / ประหยัดแบตสุด, แต่ยังเห็นตัวละคร+บอทครบทุกตัว!)
 	{
-		"tier": Tier.LOW_MOBILE,
-		"label_th": "มือถือ (iPhone 8)",
-		"scaling_3d": 0.75,
+		"tier": Tier.ULTRA_LOW,
+		"label_th": "ต่ำมาก",
+		"scaling_3d_pc": 0.70,
+		"scaling_3d_mob": 0.50,
+		"scaling_3d": 0.70,
 		"target_fps": 30,
 		"glow_enabled": false,
+		"glow_intensity": 0.0,
 		"shadow_enabled": false,
 		"shadow_max_distance": 48.0,
 		"shadow_cast_foliage": false,
 		"shadow_cast_mobs": false,
 		"world_outline_pass": false,
+		"stochastic_terrain_pc": false,
+		"stochastic_terrain_mob": false,
+		"msaa_pc": Viewport.MSAA_DISABLED,
+		"max_omni_lights_pc": 0,
+		"max_omni_lights_mob": 0,
+		"max_omni_lights": 0,
+		"particle_ratio": 0.15,
+		"grass_ratio": 0.20,
+		"aoi_radius": 32.0,
+		"max_world_mobs": 20,
+		"max_full_fighters": 120,
+		"max_vfx_concurrent": 14,
+		"zvz_vfx_filter": true,
+		"draw_call_budget": 240,
+		"vram_budget_mb": 220.0,
+	},
+	# 1: LOW (ต่ำ — มือถือทั่วไป เน้นลื่น/เย็น)
+	{
+		"tier": Tier.LOW,
+		"label_th": "ต่ำ",
+		"scaling_3d_pc": 0.80,
+		"scaling_3d_mob": 0.56,
+		"scaling_3d": 0.80,
+		"target_fps": 60,
+		"glow_enabled": false,
+		"glow_intensity": 0.0,
+		"shadow_enabled": false,
+		"shadow_max_distance": 56.0,
+		"shadow_cast_foliage": false,
+		"shadow_cast_mobs": false,
+		"world_outline_pass": false,
+		"stochastic_terrain_pc": false,
+		"stochastic_terrain_mob": false,
+		"msaa_pc": Viewport.MSAA_DISABLED,
+		"max_omni_lights_pc": 2,
+		"max_omni_lights_mob": 0,
 		"max_omni_lights": 2,
 		"particle_ratio": 0.35,
-		"grass_ratio": 0.45,
-		"aoi_radius": 22.0,
-		"max_world_mobs": 10,
-		"max_full_fighters": 9,
-		"max_vfx_concurrent": 15,
+		"grass_ratio": 0.40,
+		"aoi_radius": 34.0,
+		"max_world_mobs": 24,
+		"max_full_fighters": 120,
+		"max_vfx_concurrent": 20,
 		"zvz_vfx_filter": true,
-		"draw_call_budget": 260,
-		"vram_budget_mb": 250.0,
+		"draw_call_budget": 300,
+		"vram_budget_mb": 300.0,
 	},
-	# 1: MEDIUM (Modern Mobile / Integrated GPU target: 60 FPS, <=380 Draw Calls — contact blob shadows, streamlined prop outlines!)
+	# 2: MEDIUM (กลาง — ค่าเริ่มต้น iPhone/มือถือเรือธง คมชัด+สมดุล+ไม่ร้อน)
 	{
 		"tier": Tier.MEDIUM,
 		"label_th": "กลาง",
-		"scaling_3d": 0.88,
+		"scaling_3d_pc": 0.90,
+		"scaling_3d_mob": 0.64,
+		"scaling_3d": 0.90,
 		"target_fps": 60,
 		"glow_enabled": false,
+		"glow_intensity": 0.0,
 		"shadow_enabled": false,
 		"shadow_max_distance": 64.0,
 		"shadow_cast_foliage": false,
 		"shadow_cast_mobs": false,
 		"world_outline_pass": false,
+		"stochastic_terrain_pc": false,
+		"stochastic_terrain_mob": false,
+		"msaa_pc": Viewport.MSAA_DISABLED,
+		"max_omni_lights_pc": 4,
+		"max_omni_lights_mob": 2,
 		"max_omni_lights": 4,
-		"particle_ratio": 0.65,
-		"grass_ratio": 0.75,
-		"aoi_radius": 36.0,
-		"max_world_mobs": 18,
-		"max_full_fighters": 18,
+		"particle_ratio": 0.60,
+		"grass_ratio": 0.65,
+		"aoi_radius": 38.0,
+		"max_world_mobs": 28,
+		"max_full_fighters": 120,
 		"max_vfx_concurrent": 28,
 		"zvz_vfx_filter": false,
 		"draw_call_budget": 380,
 		"vram_budget_mb": 420.0,
 	},
-	# 2: HIGH_PC (Desktop / Flagship target: Full 100% Ghibli Visuals + Ink Outlines + Contact Blob Shadows, zero expensive real-time shadow-map double-render!)
+	# 3: HIGH (สูง — ภาพสวยคมชัด Bloom นุ่ม + หญ้า/พาร์ติเคิล 85% + VFX เต็ม แต่เลี่ยงกับดักความร้อนบนมือถือ!)
 	{
-		"tier": Tier.HIGH_PC,
-		"label_th": "สูง (PC)",
+		"tier": Tier.HIGH,
+		"label_th": "สูง",
+		"scaling_3d_pc": 1.00,
+		"scaling_3d_mob": 0.74,
+		"scaling_3d": 1.00,
+		"target_fps": 120,
+		"glow_enabled": true,
+		"glow_intensity": 0.28,
+		"shadow_enabled": false,
+		"shadow_max_distance": 84.0,
+		"shadow_cast_foliage": false,
+		"shadow_cast_mobs": true,
+		"world_outline_pass_pc": true,
+		"world_outline_pass_mob": false,
+		"world_outline_pass": true,
+		"stochastic_terrain_pc": true,
+		"stochastic_terrain_mob": false,
+		"msaa_pc": Viewport.MSAA_2X,
+		"max_omni_lights_pc": 6,
+		"max_omni_lights_mob": 4,
+		"max_omni_lights": 6,
+		"particle_ratio": 0.85,
+		"grass_ratio": 0.85,
+		"aoi_radius": 42.0,
+		"max_world_mobs": 34,
+		"max_full_fighters": 120,
+		"max_vfx_concurrent": 40,
+		"zvz_vfx_filter": false,
+		"draw_call_budget": 520,
+		"vram_budget_mb": 720.0,
+	},
+	# 4: ULTRA (สูงสุด — ปลดล็อกเต็มทุกอย่างไม่กั๊กทั้งมือถือและ PC!)
+	{
+		"tier": Tier.ULTRA,
+		"label_th": "สูงสุด",
+		"scaling_3d_pc": 1.00,
+		"scaling_3d_mob": 0.85,
 		"scaling_3d": 1.00,
 		"target_fps": 240,
 		"glow_enabled": true,
+		"glow_intensity": 0.42,
 		"shadow_enabled": false,
-		"shadow_max_distance": 92.0,
-		"shadow_cast_foliage": false,
-		"shadow_cast_mobs": false,
+		"shadow_max_distance": 96.0,
+		"shadow_cast_foliage": true,
+		"shadow_cast_mobs": true,
+		"world_outline_pass_pc": true,
+		"world_outline_pass_mob": true,
 		"world_outline_pass": true,
+		"stochastic_terrain_pc": true,
+		"stochastic_terrain_mob": true,
+		"msaa_pc": Viewport.MSAA_4X,
+		"max_omni_lights_pc": 8,
+		"max_omni_lights_mob": 6,
 		"max_omni_lights": 8,
 		"particle_ratio": 1.00,
 		"grass_ratio": 1.00,
-		"aoi_radius": 44.0,
+		"aoi_radius": 48.0,
+		"max_world_mobs": 40,
 		"max_full_fighters": 120,
 		"max_vfx_concurrent": 48,
 		"zvz_vfx_filter": false,
-		"draw_call_budget": 650,
-		"vram_budget_mb": 900.0,
+		"draw_call_budget": 700,
+		"vram_budget_mb": 950.0,
 	},
 ]
 
-
-static var mobile_fps_override: int = 0 # 0 = Cool 30 FPS default on iOS/Android, 60 = Opt-in 60 FPS!
+# Legacy + Unified Global Runtime Flags (O(1) hot-path reads, zero dict lookup per frame!)
+static var mobile_fps_override: int = 0 # Synced with active_cfg["fps_cap"] for backward compatibility
+static var active_cfg: Dictionary = {}
+static var char_outline_enabled: bool = true
+static var shadow_mode_active: int = ShadowMode.BLOB
+static var hd_mode_enabled: bool = false
+static var camera_high_enabled: bool = false
+static var screen_shake_enabled: bool = true
+static var damage_text_enabled: bool = true
+static var vfx_dim_others_enabled: bool = false
+static var show_fps_enabled: bool = false
 
 
 static func is_native_mobile() -> bool:
@@ -99,45 +220,152 @@ static func get_preset(tier: int) -> Dictionary:
 	return PRESETS[clampi(tier, 0, PRESETS.size() - 1)]
 
 
-static func get_effective_preset(tier: int) -> Dictionary:
-	var p: Dictionary = get_preset(tier).duplicate()
-	if is_native_mobile() and tier <= Tier.MEDIUM:
-		# iPhone / Android Thermal Budget: contact blob shadows instead of 1024px real-time shadow pass,
-		# cool 30 FPS default (opt-in 60 FPS via toggle), tighter AOI & mob/light caps!
-		p["target_fps"] = 60 if mobile_fps_override == 60 else 30
-		p["shadow_enabled"] = false
-		p["shadow_cast_foliage"] = false
-		p["shadow_cast_mobs"] = false
-		p["glow_enabled"] = false
-		p["world_outline_pass"] = false
-		p["max_omni_lights"] = mini(int(p.get("max_omni_lights", 2)), 2)
-		p["particle_ratio"] = minf(float(p.get("particle_ratio", 0.35)), 0.32)
-		p["grass_ratio"] = minf(float(p.get("grass_ratio", 0.45)), 0.42)
-		p["aoi_radius"] = minf(float(p.get("aoi_radius", 24.0)), 24.0 if tier == Tier.MEDIUM else 20.0)
-		p["max_world_mobs"] = mini(int(p.get("max_world_mobs", 10)), 10)
-		p["max_full_fighters"] = mini(int(p.get("max_full_fighters", 10)), 10)
-		p["max_vfx_concurrent"] = mini(int(p.get("max_vfx_concurrent", 15)), 15)
-		p["zvz_vfx_filter"] = true
+static func get_default_gfx_settings() -> Dictionary:
+	var is_mob: bool = is_native_mobile()
+	var def_tier: int = detect_default_tier()
+	return {
+		"quality_tier": def_tier,
+		"fps_cap": 30 if is_mob else 0, # Mobile default 30 FPS (cool), PC default 0 (monitor max)
+		"char_outline": true,
+		"shadow_mode": ShadowMode.BLOB, # Recommended grounded blob shadow (0 GPU shadow-map pass!)
+		"hd_mode": not is_mob,
+		"camera_high": false,
+		"screen_shake": true,
+		"damage_text": true,
+		"vfx_dim_others": is_mob,
+		"show_fps": false,
+	}
+
+
+static func normalize_gfx_settings(raw: Dictionary) -> Dictionary:
+	var def_c: Dictionary = get_default_gfx_settings()
+	var out: Dictionary = def_c.duplicate()
+	if raw.has("quality_tier"):
+		out["quality_tier"] = clampi(int(raw["quality_tier"]), 0, 4)
+	if raw.has("fps_cap"):
+		var fc: int = int(raw["fps_cap"])
+		if fc in [0, 30, 60, 120]:
+			out["fps_cap"] = fc
+		else:
+			out["fps_cap"] = 60 if fc >= 50 else 30
+	if raw.has("char_outline"):
+		out["char_outline"] = bool(raw["char_outline"])
+	if raw.has("shadow_mode"):
+		out["shadow_mode"] = clampi(int(raw["shadow_mode"]), 0, 2)
+	if raw.has("hd_mode"):
+		out["hd_mode"] = bool(raw["hd_mode"])
+	if raw.has("camera_high"):
+		out["camera_high"] = bool(raw["camera_high"])
+	if raw.has("screen_shake"):
+		out["screen_shake"] = bool(raw["screen_shake"])
+	if raw.has("damage_text"):
+		out["damage_text"] = bool(raw["damage_text"])
+	if raw.has("vfx_dim_others"):
+		out["vfx_dim_others"] = bool(raw["vfx_dim_others"])
+	if raw.has("show_fps"):
+		out["show_fps"] = bool(raw["show_fps"])
+	return out
+
+
+static func load_gfx_settings_from_profile(prof: Dictionary) -> Dictionary:
+	var raw_sub: Dictionary = prof.get("gfx_settings", {}) as Dictionary if (prof.get("gfx_settings") is Dictionary) else {}
+	if not raw_sub.is_empty():
+		var norm: Dictionary = normalize_gfx_settings(raw_sub)
+		sync_runtime_flags(norm)
+		return norm
+	# Auto-migrate legacy 3-tier keys cleanly (0 -> 0 ULTRA_LOW, 1 -> 2 MEDIUM, 2 -> 3 HIGH)
+	var mig: Dictionary = get_default_gfx_settings()
+	if prof.has("quality_tier"):
+		var old_q: int = int(prof["quality_tier"])
+		if old_q <= 0: mig["quality_tier"] = Tier.ULTRA_LOW
+		elif old_q == 1: mig["quality_tier"] = Tier.MEDIUM
+		elif old_q == 2: mig["quality_tier"] = Tier.HIGH
+		else: mig["quality_tier"] = clampi(old_q, 0, 4)
+	if prof.has("mobile_fps_60") and is_native_mobile():
+		mig["fps_cap"] = 60 if bool(prof["mobile_fps_60"]) else 30
+	if prof.has("reduce_motion"):
+		mig["screen_shake"] = not bool(prof["reduce_motion"])
+	sync_runtime_flags(mig)
+	return mig
+
+
+static func sync_runtime_flags(cfg: Dictionary) -> void:
+	active_cfg = normalize_gfx_settings(cfg)
+	char_outline_enabled = bool(active_cfg["char_outline"])
+	shadow_mode_active = int(active_cfg["shadow_mode"])
+	hd_mode_enabled = bool(active_cfg["hd_mode"])
+	camera_high_enabled = bool(active_cfg["camera_high"])
+	screen_shake_enabled = bool(active_cfg["screen_shake"])
+	damage_text_enabled = bool(active_cfg["damage_text"])
+	vfx_dim_others_enabled = bool(active_cfg["vfx_dim_others"])
+	show_fps_enabled = bool(active_cfg["show_fps"])
+	var fc: int = int(active_cfg["fps_cap"])
+	mobile_fps_override = fc
+
+
+static func apply_fps_cap(fps_cap: int) -> int:
+	## 100% independent FPS limiter — NEVER overridden by Graphics Tier!
+	var is_mob: bool = is_native_mobile()
+	var eff: int = fps_cap
+	if is_mob:
+		if eff <= 0:
+			eff = 60
+		eff = clampi(eff, 30, 120)
+	else:
+		if eff <= 0:
+			# 0 = Match monitor refresh rate on PC (up to 240 Hz)
+			eff = 240
+			if DisplayServer.get_name() != "headless":
+				var hz: float = DisplayServer.screen_get_refresh_rate()
+				if hz >= 30.0 and hz <= 500.0:
+					eff = int(ceil(hz))
+	Engine.max_fps = eff
+	return eff
+
+
+static func get_effective_preset(tier: int, gfx_cfg: Dictionary = {}) -> Dictionary:
+	var eff_t: int = clampi(tier, 0, PRESETS.size() - 1)
+	var p: Dictionary = get_preset(eff_t).duplicate()
+	var cfg: Dictionary = active_cfg if gfx_cfg.is_empty() else normalize_gfx_settings(gfx_cfg)
+	if cfg.is_empty():
+		cfg = get_default_gfx_settings()
+	var is_mob: bool = is_native_mobile()
+	var sh_mode: int = int(cfg.get("shadow_mode", ShadowMode.BLOB))
+	var hd_on: bool = bool(cfg.get("hd_mode", not is_mob))
+	var dim_vfx: bool = bool(cfg.get("vfx_dim_others", is_mob))
+
+	p["scaling_3d"] = float(p["scaling_3d_mob"] if is_mob else p["scaling_3d_pc"])
+	if hd_on:
+		p["scaling_3d"] = minf(0.92 if is_mob else 1.00, float(p["scaling_3d"]) + (0.08 if is_mob else 0.06))
+	p["max_omni_lights"] = int(p["max_omni_lights_mob"] if is_mob else p["max_omni_lights_pc"])
+	if p.has("world_outline_pass_mob"):
+		p["world_outline_pass"] = bool(p["world_outline_pass_mob"] if is_mob else p["world_outline_pass_pc"])
+	p["stochastic_terrain"] = bool(p["stochastic_terrain_mob"] if is_mob else p["stochastic_terrain_pc"])
+	p["shadow_enabled"] = (sh_mode == ShadowMode.REAL_SUN)
+	p["blob_shadows_enabled"] = (sh_mode >= ShadowMode.BLOB)
+	p["shadow_cast_mobs"] = (sh_mode == ShadowMode.REAL_SUN) and (eff_t >= Tier.HIGH)
+	p["shadow_cast_foliage"] = (sh_mode == ShadowMode.REAL_SUN) and (eff_t >= Tier.ULTRA)
+	p["zvz_vfx_filter"] = dim_vfx or (eff_t <= Tier.LOW)
+	p["target_fps"] = int(cfg.get("fps_cap", 30 if is_mob else 0))
 	return p
 
 
 static func compute_mobile_3d_scale(tier: int, base_sc: float) -> float:
 	var is_mob: bool = is_native_mobile()
-	var sc3d: float = base_sc
-	if tier != Tier.HIGH_PC or is_mob:
+	var sc3d: float = clampf(base_sc, 0.45, 1.00)
+	if is_mob:
 		var win_sz_p: Vector2i = DisplayServer.window_get_size()
 		var long_px: int = maxi(win_sz_p.x, win_sz_p.y)
 		var short_px: int = mini(win_sz_p.x, win_sz_p.y)
-		if is_mob:
-			if long_px >= 2400 or short_px >= 1200:
-				# 3x Retina (e.g., iPhone 12 Pro Max 2778x1284): 0.56 -> ~1555x719 (sharp on 6.7", -40% GPU pixels!)
-				var cap_hi: float = 0.52 if tier == Tier.LOW_MOBILE else (0.56 if tier == Tier.MEDIUM else 0.62)
-				sc3d = minf(sc3d, cap_hi)
-			else:
-				var cap_std: float = 0.72 if tier == Tier.LOW_MOBILE else (0.78 if tier == Tier.MEDIUM else 0.85)
-				sc3d = minf(sc3d, cap_std)
-		elif long_px >= 2400 or short_px >= 1400:
-			sc3d = minf(sc3d, 0.72)
+		if long_px >= 2400 or short_px >= 1200:
+			# 3x Retina (iPhone 12 Pro Max 2778x1284): directly respect tier + HD scale (0.50 .. 0.92)
+			return clampf(sc3d, 0.48, 0.92)
+		# Lower-res phones (720p-1080p) get a slight clarity boost so UI+3D stays crisp
+		return clampf(sc3d + 0.10, 0.58, 0.95)
+	elif DisplayServer.get_name() != "headless":
+		var win_sz_d: Vector2i = DisplayServer.window_get_size()
+		if (maxi(win_sz_d.x, win_sz_d.y) >= 2400 or mini(win_sz_d.x, win_sz_d.y) >= 1400) and tier <= Tier.MEDIUM:
+			sc3d = minf(sc3d, 0.80)
 	return sc3d
 
 
@@ -159,38 +387,33 @@ static func is_budget_mobile_gpu(gpu_low: String) -> bool:
 
 
 static func detect_default_tier() -> int:
-	## Hardware-accurate detection using GPU adapter + Physical RAM + resolution (never promotes 8-core budget Androids over 6-core Flagship iPhones!)
-	if OS.has_feature("ios") or OS.has_feature("android") or OS.has_feature("mobile"):
+	## Hardware-accurate 5-tier auto-detection (0=ULTRA_LOW .. 4=ULTRA)
+	if is_native_mobile():
 		var scr_sz: Vector2i = DisplayServer.screen_get_size()
 		var short_px: int = mini(scr_sz.x, scr_sz.y)
 		var ram_gb: float = get_physical_ram_gb()
 		var gpu_m: String = RenderingServer.get_video_adapter_name().to_lower()
 		if is_budget_mobile_gpu(gpu_m):
-			return Tier.LOW_MOBILE
+			return Tier.LOW
 		if OS.has_feature("ios"):
-			# iPhone 8/SE2/X (2-3GB RAM) -> LOW_MOBILE; iPhone 11/12/13/14/15/16 Pro & iPad (>=3.5GB RAM or >=1080p) -> MEDIUM (cool 30 FPS profile!)
 			if ram_gb > 0.1 and ram_gb < 3.5:
-				return Tier.LOW_MOBILE
-			return Tier.MEDIUM if (ram_gb >= 3.5 or short_px >= 828) else Tier.LOW_MOBILE
-		# Android: require >=4.5GB RAM (if reported) AND non-budget GPU + >=1080p for MEDIUM!
+				return Tier.LOW
+			return Tier.MEDIUM if (ram_gb >= 3.5 or short_px >= 828) else Tier.LOW
 		if ram_gb > 0.1 and ram_gb < 4.5:
-			return Tier.LOW_MOBILE
+			return Tier.LOW
 		if short_px >= 1080 and OS.get_processor_count() >= 6:
 			return Tier.MEDIUM
-		return Tier.LOW_MOBILE
-	if OS.has_feature("web"):
-		var is_mob: bool = bool(JavaScriptBridge.eval("Boolean(window.__icIsMob || /iPhone|iPad|Android/i.test(navigator.userAgent))", true))
-		return Tier.LOW_MOBILE if is_mob else Tier.MEDIUM
+		return Tier.LOW
 	var gpu: String = RenderingServer.get_video_adapter_name().to_lower()
 	if gpu.contains("hd graphics 2") or gpu.contains("hd graphics 3") or gpu.contains("hd graphics 4") or gpu.contains("gma") or gpu.contains("llvmpipe") or gpu.contains("swiftshader") or gpu.contains("microsoft basic"):
-		return Tier.LOW_MOBILE
+		return Tier.ULTRA_LOW
 	if gpu.contains("intel") or gpu.contains("uhd graphics") or gpu.contains("hd graphics") or gpu.contains("iris") or gpu.contains("geforce gt ") or gpu.contains("mx1") or gpu.contains("mx2") or gpu.contains("mx3"):
 		return Tier.MEDIUM
 	if gpu.contains("gtx 6") or gpu.contains("gtx 7") or gpu.contains("gtx 8") or gpu.contains("gtx 95") or gpu.contains("gtx 96") or gpu.contains("gtx 105") or gpu.contains("rx 460") or gpu.contains("rx 550") or gpu.contains("rx 560") or gpu.contains("vega"):
 		return Tier.MEDIUM
-	if gpu.contains("radeon(tm) graphics") and not (gpu.contains("rx ") or gpu.contains("pro ") or gpu.contains("xt")):
-		return Tier.MEDIUM
-	return Tier.HIGH_PC
+	if gpu.contains("rtx 40") or gpu.contains("rtx 50") or gpu.contains("rtx 308") or gpu.contains("rtx 309") or gpu.contains("rx 78") or gpu.contains("rx 79"):
+		return Tier.ULTRA
+	return Tier.HIGH
 
 
 static func apply_to_world(
@@ -202,56 +425,66 @@ static func apply_to_world(
 	rain_node: MultiMeshInstance3D = null,
 	wildlife_pack: Dictionary = {},
 	atmo_pack: Dictionary = {},
-	alt_mist_pack: Dictionary = {}
+	alt_mist_pack: Dictionary = {},
+	gfx_cfg: Dictionary = {}
 ) -> Dictionary:
-	## Zero-Reload Live Application of Hardware Quality Preset (100% lossless round-trip between LOW <-> HIGH!).
-	var p: Dictionary = get_effective_preset(tier)
+	## Zero-Reload Live Application of 5-Tier MLBB Graphics Settings (100% lossless round-trip!)
+	var cfg: Dictionary = active_cfg.duplicate() if gfx_cfg.is_empty() else normalize_gfx_settings(gfx_cfg)
+	if cfg.is_empty():
+		cfg = get_default_gfx_settings()
+	cfg["quality_tier"] = clampi(tier, 0, 4)
+	sync_runtime_flags(cfg)
 
-	# 1. Viewport 3D Render Scale + Reset any leaked PvP MSAA/FXAA/TAA & Directional Shadow Atlas!
+	var p: Dictionary = get_effective_preset(tier, cfg)
 	var is_native_mob: bool = is_native_mobile()
+	var use_shadows: bool = bool(p["shadow_enabled"])
+	var show_blobs: bool = bool(p["blob_shadows_enabled"])
+	var hd_on: bool = bool(cfg["hd_mode"])
+
+	# 1. Viewport 3D Render Scale + PC MSAA + Shadow Atlas Size
 	if viewport != null:
-		viewport.msaa_3d = Viewport.MSAA_2X if (tier == Tier.HIGH_PC and not is_native_mob and not OS.has_feature("web")) else Viewport.MSAA_DISABLED
+		viewport.msaa_3d = Viewport.MSAA_DISABLED if is_native_mob else (p["msaa_pc"] as Viewport.MSAA)
 		viewport.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
 		viewport.use_taa = false
 		viewport.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
 		viewport.scaling_3d_scale = compute_mobile_3d_scale(tier, float(p["scaling_3d"]))
-	var use_shadows: bool = bool(p["shadow_enabled"])
-	# 2nd arg is `is_16bits`: use 16-bit depth when shadows are OFF or on mobile/medium to save half the shadow-atlas VRAM!
-	var shadow_16bit: bool = (not use_shadows) or is_native_mob or (tier < Tier.HIGH_PC)
-	RenderingServer.directional_shadow_atlas_set_size(2048 if (tier == Tier.HIGH_PC and use_shadows) else (1024 if use_shadows else 256), shadow_16bit)
+	if DisplayServer.get_name() != "headless":
+		var shadow_16bit: bool = (not use_shadows) or is_native_mob or (tier < Tier.ULTRA)
+		var atlas_sz: int = (2048 if tier >= Tier.HIGH else 1024) if use_shadows else 256
+		RenderingServer.directional_shadow_atlas_set_size(atlas_sz, shadow_16bit)
 
-	# 2. Thermal FPS Cap (30 FPS cool default on iOS/Android with 60 FPS opt-in toggle, monitor-Hz up to 240 on PC!)
-	var eff_fps: int = int(p["target_fps"])
-	if is_native_mob:
-		eff_fps = 60 if mobile_fps_override == 60 else (30 if tier <= Tier.MEDIUM else 60)
-	Engine.max_fps = eff_fps
-	if OS.has_feature("web"):
-		var web_fps: int = eff_fps if eff_fps > 0 else 60
-		JavaScriptBridge.eval("if (window.__icSetFps) window.__icSetFps(%d);" % web_fps, true)
+	# 2. Independent FPS Cap (NEVER overridden by Graphics Tier!)
+	apply_fps_cap(int(cfg["fps_cap"]))
 
-	# 3. Post-Process Glow/Bloom, Invisible Mobile Depth Fog, Color Grading & Directional Shadow Budget
+	# 3. Post-Process Glow/Bloom, Fog, Color Grading & Real Sun Shadow Toggle
 	if env_res != null:
 		env_res.glow_enabled = bool(p["glow_enabled"])
+		if env_res.glow_enabled:
+			env_res.glow_intensity = float(p.get("glow_intensity", 0.28))
 		env_res.fog_enabled = (not is_native_mob) and (tier >= Tier.MEDIUM)
-		env_res.adjustment_enabled = (tier != Tier.LOW_MOBILE) and (not (is_native_mob and tier <= Tier.MEDIUM))
-		env_res.tonemap_mode = Environment.TONE_MAPPER_FILMIC if (is_native_mob and tier <= Tier.MEDIUM) else Environment.TONE_MAPPER_ACES
+		env_res.adjustment_enabled = hd_on or (tier >= Tier.HIGH)
+		env_res.tonemap_mode = Environment.TONE_MAPPER_ACES if (hd_on or tier >= Tier.HIGH) else Environment.TONE_MAPPER_FILMIC
 	if sun_light != null:
 		sun_light.shadow_enabled = use_shadows
-		sun_light.directional_shadow_max_distance = float(p["shadow_max_distance"])
+		if use_shadows:
+			sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
+			sun_light.directional_shadow_max_distance = float(p["shadow_max_distance"])
+			sun_light.shadow_bias = 0.05
+			sun_light.shadow_normal_bias = 1.6
 
 	# 4. Particle MultiMeshes (Rain, Butterflies, Birds, Pollen, Altitude Mist, Falling Leaves)
 	var pr: float = float(p["particle_ratio"])
-	_scale_mm_visible(rain_node, pr, 48)
+	_scale_mm_visible(rain_node, pr, 24)
 	for pack in [wildlife_pack, atmo_pack, alt_mist_pack]:
 		for k in pack.keys():
 			if pack[k] is MultiMeshInstance3D:
-				_scale_mm_visible(pack[k] as MultiMeshInstance3D, pr, 4)
+				_scale_mm_visible(pack[k] as MultiMeshInstance3D, pr, 2)
 
-	# 5. Scene-Wide Batched MultiMeshes + Lossless World Ink-Outline Pass Toggle (saves 150+ Draw Calls on Mobile!)
+	# 5. Scene-Wide Batched MultiMeshes, World Outlines, Blob Shadow Toggle & Safe Distance Culling
 	if world_root != null:
 		var gr: float = float(p["grass_ratio"])
 		var allow_fol_sh: bool = bool(p["shadow_cast_foliage"])
-		var allow_outline: bool = bool(p.get("world_outline_pass", true))
+		var allow_world_out: bool = bool(p.get("world_outline_pass", false))
 		var touched_mats: Dictionary = {}
 		var stack: Array[Node] = [world_root]
 		while not stack.is_empty():
@@ -260,9 +493,10 @@ static func apply_to_world(
 				var mmi := cur as MultiMeshInstance3D
 				var nm: String = mmi.name.to_lower()
 				var want_mm_cull: bool = is_native_mob and tier <= Tier.MEDIUM
+				if nm.contains("contact_shadow") or nm.contains("root_ao"):
+					mmi.visible = show_blobs
 				if nm.contains("grass") or nm.contains("flower") or nm.contains("tuft") or nm.contains("spray") or nm.contains("mist"):
 					_scale_mm_visible(mmi, gr if (nm.contains("grass") or nm.contains("flower") or nm.contains("tuft")) else pr, 1)
-					# Only distance-cull compact 32x32m cells at >=98m (NEVER pop visible on-screen wide batches or High Mode!)
 					mmi.visibility_range_end = 98.0 if (want_mm_cull and mmi.get_aabb().size.length() < 55.0) else 0.0
 				elif nm.contains("shrub") or nm.contains("water_ring") or nm.contains("litter") or nm.contains("contact_shadow"):
 					mmi.visibility_range_end = 98.0 if (want_mm_cull and mmi.get_aabb().size.length() < 55.0) else 0.0
@@ -276,39 +510,54 @@ static func apply_to_world(
 						mmi.cast_shadow = base_sh
 				else:
 					mmi.cast_shadow = base_sh
-				_toggle_mat_outline(mmi.material_override, allow_outline, touched_mats)
+				_toggle_mat_outline(mmi.material_override, allow_world_out, touched_mats)
 			elif cur is MeshInstance3D:
 				var mi := cur as MeshInstance3D
-				_toggle_mat_outline(mi.material_override, allow_outline, touched_mats)
-				if mi.mesh != null:
-					for surf_i in range(mi.mesh.get_surface_count()):
-						_toggle_mat_outline(mi.get_surface_override_material(surf_i), allow_outline, touched_mats)
-						_toggle_mat_outline(mi.mesh.surface_get_material(surf_i), allow_outline, touched_mats)
-				else:
-					for surf_i in range(mi.get_surface_override_material_count()):
-						_toggle_mat_outline(mi.get_surface_override_material(surf_i), allow_outline, touched_mats)
-				# Safe Distance Culling on LOW_MOBILE & Native Mobile: camera sits ~46-52m away, NEVER cull rigged/core surfaces!
 				var pnm: String = mi.name.to_lower()
 				var par_node: Node = mi.get_parent()
 				var par_nm: String = par_node.name.to_lower() if par_node != null else ""
+				if pnm.contains("blobshadow") or pnm.contains("blob_shadow"):
+					mi.visible = show_blobs
 				var is_rigged_char: bool = (par_node is Skeleton3D) or (par_node != null and par_node.get_parent() is Skeleton3D)
-				var is_core_surf: bool = is_rigged_char or (
-					pnm.contains("terrain") or pnm.contains("batchedbark") or pnm.contains("water") or pnm.contains("stream") or pnm.contains("hero")
-					or pnm.contains("bridge") or pnm.contains("stair") or pnm.contains("vfx") or pnm.contains("mech")
+				var is_char_node: bool = is_rigged_char or pnm.contains("hero") or pnm.contains("mech") or pnm.contains("npc") or pnm.contains("mob") or pnm.contains("monster") or pnm.contains("pvp") or par_nm.contains("hero") or par_nm.contains("mech") or par_nm.contains("npc") or par_nm.contains("monster") or par_nm.contains("pvp")
+				var use_out: bool = char_outline_enabled if is_char_node else allow_world_out
+				_toggle_mat_outline(mi.material_override, use_out, touched_mats)
+				if mi.mesh != null:
+					for surf_i in range(mi.mesh.get_surface_count()):
+						_toggle_mat_outline(mi.get_surface_override_material(surf_i), use_out, touched_mats)
+						_toggle_mat_outline(mi.mesh.surface_get_material(surf_i), use_out, touched_mats)
+				else:
+					for surf_i in range(mi.get_surface_override_material_count()):
+						_toggle_mat_outline(mi.get_surface_override_material(surf_i), use_out, touched_mats)
+				var is_core_surf: bool = is_char_node or (
+					pnm.contains("terrain") or pnm.contains("batchedbark") or pnm.contains("water") or pnm.contains("stream")
+					or pnm.contains("bridge") or pnm.contains("stair") or pnm.contains("vfx")
 					or pnm.contains("pet") or pnm.contains("cavern") or pnm.contains("waystone") or pnm.contains("gate")
 					or pnm.contains("deck") or pnm.contains("orb") or pnm.contains("ring") or pnm.contains("shadow")
 					or pnm.contains("tent") or pnm.contains("camp") or pnm.contains("fire") or pnm.contains("anvil")
-					or pnm.contains("npc") or pnm.contains("mob") or pnm.contains("monster") or pnm.contains("pvp")
-					or par_nm.contains("hero") or par_nm.contains("vfx") or par_nm.contains("mech") or par_nm.contains("pet")
-					or par_nm.contains("camp") or par_nm.contains("npc") or par_nm.contains("monster") or par_nm.contains("pvp")
+					or par_nm.contains("vfx") or par_nm.contains("pet") or par_nm.contains("camp")
 				)
 				if not is_core_surf:
-					mi.visibility_range_end = 82.0 if (is_native_mob and tier <= Tier.MEDIUM) else (96.0 if tier == Tier.LOW_MOBILE else 0.0)
+					mi.visibility_range_end = 82.0 if (is_native_mob and tier <= Tier.MEDIUM) else (96.0 if tier <= Tier.LOW else 0.0)
 				else:
 					mi.visibility_range_end = 0.0
 			for ch in cur.get_children():
 				stack.append(ch)
 	return p
+
+
+static func apply_blob_shadows_to_subtree(root_n: Node, show_blobs: bool) -> void:
+	if root_n == null or not is_instance_valid(root_n):
+		return
+	var stack: Array[Node] = [root_n]
+	while not stack.is_empty():
+		var cur: Node = stack.pop_back()
+		if cur is Node3D:
+			var nm: String = cur.name.to_lower()
+			if nm.contains("blobshadow") or nm.contains("blob_shadow") or nm.contains("contact_shadow") or nm.contains("root_ao"):
+				(cur as Node3D).visible = show_blobs
+		for ch in cur.get_children():
+			stack.append(ch)
 
 
 static func _is_xray_pass(np: Material) -> bool:
@@ -364,7 +613,7 @@ static func _toggle_mat_outline(mat: Material, enable_outline: bool, touched: Di
 
 
 static func apply_outline_budget_to_subtree(root_n: Node, allow_outline: bool) -> void:
-	## Strips or restores next_pass ink outlines on lazily spawned 3D rigs (PvP bots, monsters, mechs) cleanly!
+	## Strips or restores next_pass ink outlines on 3D rigs (Hero, PvP bots, monsters, mechs, weapons) cleanly!
 	if root_n == null or not is_instance_valid(root_n):
 		return
 	var touched: Dictionary = {}
@@ -396,14 +645,10 @@ static func _scale_mm_visible(mmi: MultiMeshInstance3D, ratio: float, min_cnt: i
 
 
 static func select_aoi_crowd(fighters: Array[Dictionary], cam_center_xz: Vector2, local_uid: int, preset: Dictionary) -> Dictionary:
-	## Camera-Frustum / AOI Priority Crowd Selector for 200v200 (400+ fighters) on Mobile & PC:
-	##   - Drops every fighter outside `aoi_radius` immediately (0 Draw Calls, 0 animation CPU!)
-	##   - Ranks visible fighters: Local Player > Party > Attacking Me > Boss/Elite > Nearest to Camera
-	##   - Splits cleanly into `full_rig` (<= max_full_fighters) + `proxy` (1-Draw-Call MultiMesh markers) + `culled_count`
-	var aoi_r: float = float(preset.get("aoi_radius", 28.0))
+	var aoi_r: float = float(preset.get("aoi_radius", 32.0))
 	var aoi_r2: float = aoi_r * aoi_r
-	var max_full: int = int(preset.get("max_full_fighters", 32))
-	var scored: Array = [] # [[score, fighter_idx], ...]
+	var max_full: int = int(preset.get("max_full_fighters", 120))
+	var scored: Array = []
 	var culled: int = 0
 
 	for i in range(fighters.size()):
@@ -450,11 +695,9 @@ static func select_aoi_crowd(fighters: Array[Dictionary], cam_center_xz: Vector2
 
 
 static func should_spawn_vfx(is_mine: bool, is_enemy_telegraph: bool, is_ally_heal: bool, active_vfx_count: int, preset: Dictionary) -> bool:
-	## ZvZ GPU Overdraw Shield: ALWAYS allows player's own skills & lethal red telegraphs,
-	## caps ally/ambient filler VFX strictly within hardware budget so iPhone 8 never freezes in 200v200!
 	if is_mine or is_enemy_telegraph:
 		return true
-	var max_vfx: int = int(preset.get("max_vfx_concurrent", 15))
+	var max_vfx: int = int(preset.get("max_vfx_concurrent", 20))
 	if active_vfx_count >= max_vfx:
 		return false
 	if bool(preset.get("zvz_vfx_filter", false)):

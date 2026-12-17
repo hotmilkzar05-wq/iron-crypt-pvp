@@ -1181,7 +1181,7 @@ static func draw_all(ci: CanvasItem, g: Node3D) -> void:
 	#    LOCKED TO 3 FIXED FONT SIZES ONLY (28, 34, 42) + 100% GPU Transform Pop Scaling -> ZERO FreeType glyph rasterization spikes!
 	var is_flat_pvp: bool = ("_web_pvp_mode" in g and bool(g._web_pvp_mode)) or gvg_on_ov
 	var dmg_font: Font = _get_plump_dmg_font(font)
-	var dn_total: int = sim.damage_numbers.size()
+	var dn_total: int = sim.damage_numbers.size() if WorldPerfProfile.damage_text_enabled else 0
 	var max_dn_vis: int = 14 if mob_cool_ov else (22 if fast_web_ov else 30)
 	var dn_start: int = maxi(0, dn_total - max_dn_vis)
 	for di in range(dn_start, dn_total):

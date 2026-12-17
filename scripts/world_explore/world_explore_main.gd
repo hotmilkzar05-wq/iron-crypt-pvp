@@ -21,6 +21,7 @@ const MechReg := preload("res://scripts/data/mech_registry.gd")
 const AnimeSkillVfx3DScript := preload("res://scripts/view_3d/anime_skill_vfx_3d.gd")
 const GvgClassHud := preload("res://scripts/ui/gvg_class_hud.gd")
 const MobileRovScript := preload("res://scripts/ui/mobile_rov_controls.gd")
+const GfxModalScript := preload("res://scripts/ui/graphics_settings_modal.gd")
 const RuneTheme := preload("res://scripts/ui/rune_ui_theme.gd")
 const JuiceFX := preload("res://scripts/ui/ui_juice_fx.gd")
 
@@ -177,8 +178,14 @@ var _prev_boss_bar_vis: bool = false
 var time_acc: float = 0.0
 var rain_wetness: float = 0.0
 var show_monster_zones: bool = false
-var quality_tier: int = PerfProfile.Tier.HIGH_PC
+var quality_tier: int = PerfProfile.Tier.HIGH
+var gfx_cfg: Dictionary = {}
 var perf_preset: Dictionary = {}
+var gfx_modal = null # GraphicsSettingsModal
+var btn_gfx_modal: Button = null
+var fps_hud_pill: PanelContainer = null
+var lbl_fps_hud: Label = null
+var _fps_hud_acc: float = 0.0
 
 var overlay_layer: CanvasLayer
 var ui_layer: CanvasLayer
@@ -271,18 +278,14 @@ func _ready() -> void:
 
 
 func _init_world_preferences() -> void:
-	quality_tier = PerfProfile.detect_default_tier()
 	var pref: Dictionary = SharedProfile.load_profile()
-	if pref.has("quality_tier"):
-		var q_s: int = int(pref["quality_tier"])
-		if q_s >= 0 and q_s <= 2:
-			quality_tier = q_s
+	gfx_cfg = PerfProfile.load_gfx_settings_from_profile(pref)
+	quality_tier = clampi(int(gfx_cfg.get("quality_tier", PerfProfile.Tier.MEDIUM)), 0, 4)
+	reduce_motion = not bool(gfx_cfg.get("screen_shake", true))
+	mobile_fps_60 = (int(gfx_cfg.get("fps_cap", 30)) >= 60 or int(gfx_cfg.get("fps_cap", 30)) == 0)
 	if pref.has("font_large_mode"):
 		font_large_mode = bool(pref["font_large_mode"])
-	if pref.has("mobile_fps_60"):
-		mobile_fps_60 = bool(pref["mobile_fps_60"])
-	PerfProfile.mobile_fps_override = 60 if mobile_fps_60 else 0
-	BiomeKit.max_runtime_tex_dim = 512 if (quality_tier == PerfProfile.Tier.LOW_MOBILE or OS.has_feature("web") or OS.has_feature("ios") or OS.has_feature("android")) else 1024
+	BiomeKit.max_runtime_tex_dim = 512 if (quality_tier <= PerfProfile.Tier.LOW or OS.has_feature("web") or PerfProfile.is_native_mobile()) else 1024
 
 
 func _finish_world_boot_common(skip_bg_prewarm: bool = false) -> void:
@@ -356,7 +359,7 @@ func _build_world_sync() -> void:
 	var pref_t1: Dictionary = SharedProfile.load_profile()
 	var ov_t1: String = str(pref_t1.get("touch_ui_override", ""))
 	touch_ui_mode = (ov_t1 == "touch") if (ov_t1 == "touch" or ov_t1 == "pc") else MobileRovScript.detect_mobile_device()
-	target_zoom = CAM_ZOOM_MOB_DEF if touch_ui_mode else CAM_ZOOM_PC_DEF
+	target_zoom = (CAM_ZOOM_MOB_DEF if touch_ui_mode else CAM_ZOOM_PC_DEF) + (1.40 if PerfProfile.camera_high_enabled else 0.0)
 	if cam != null:
 		cam.size = target_zoom
 	_setup_mobile_rov_controls()
@@ -429,7 +432,7 @@ func build_world_async(progress_cb: Callable = Callable()) -> void:
 	var pref_t2: Dictionary = SharedProfile.load_profile()
 	var ov_t2: String = str(pref_t2.get("touch_ui_override", ""))
 	touch_ui_mode = (ov_t2 == "touch") if (ov_t2 == "touch" or ov_t2 == "pc") else MobileRovScript.detect_mobile_device()
-	target_zoom = CAM_ZOOM_MOB_DEF if touch_ui_mode else CAM_ZOOM_PC_DEF
+	target_zoom = (CAM_ZOOM_MOB_DEF if touch_ui_mode else CAM_ZOOM_PC_DEF) + (1.40 if PerfProfile.camera_high_enabled else 0.0)
 	if cam != null:
 		cam.size = target_zoom
 	_setup_mobile_rov_controls()
@@ -2752,10 +2755,9 @@ func _rebuild_hero_rigs(ld: Dictionary) -> void:
 		_hero_xray_mat = RigLoader.apply_hero_xray_silhouette(hr_nd)
 		if _hero_xray_mat != null:
 			_hero_xray_mat.set_meta("_is_hero_xray", true)
-		if quality_tier == PerfProfile.Tier.LOW_MOBILE and combat != null:
+		if quality_tier <= PerfProfile.Tier.LOW and combat != null:
 			combat._set_tree_cast_shadow(hr_nd, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
-		if not bool(perf_preset.get("world_outline_pass", quality_tier > PerfProfile.Tier.MEDIUM)):
-			PerfProfile.apply_outline_budget_to_subtree(hr_nd, false)
+		PerfProfile.apply_outline_budget_to_subtree(hr_nd, PerfProfile.char_outline_enabled)
 	hero_mech_rig = RigLoader.build_mech_rig(mid, 0, w_plus, true)
 	if hero_mech_rig.has("root"):
 		var mr_nd: Node3D = hero_mech_rig["root"] as Node3D
@@ -2766,10 +2768,9 @@ func _rebuild_hero_rigs(ld: Dictionary) -> void:
 		_hero_mech_xray_mat = RigLoader.apply_hero_xray_silhouette(mr_nd)
 		if _hero_mech_xray_mat != null:
 			_hero_mech_xray_mat.set_meta("_is_hero_xray", true)
-		if quality_tier == PerfProfile.Tier.LOW_MOBILE and combat != null:
+		if quality_tier <= PerfProfile.Tier.LOW and combat != null:
 			combat._set_tree_cast_shadow(mr_nd, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
-		if not bool(perf_preset.get("world_outline_pass", quality_tier > PerfProfile.Tier.MEDIUM)):
-			PerfProfile.apply_outline_budget_to_subtree(mr_nd, false)
+		PerfProfile.apply_outline_budget_to_subtree(mr_nd, PerfProfile.char_outline_enabled)
 		_mech_gpu_prewarm_f = 3
 		_xray_post_prewarm_synced = false
 		_last_xray_hpos = Vector3(-9999.0, -9999.0, -9999.0)
@@ -2908,7 +2909,7 @@ func _on_title_enter_world() -> void:
 
 
 func _is_char_modal_open() -> bool:
-	return (char_modal != null and char_modal.is_open()) or (starter_wizard != null and starter_wizard.is_open()) or (craft_modal != null and craft_modal.is_open())
+	return (char_modal != null and char_modal.is_open()) or (starter_wizard != null and starter_wizard.is_open()) or (craft_modal != null and craft_modal.is_open()) or (gfx_modal != null and gfx_modal.visible)
 
 
 func _close_all_overlay_modals() -> void:
@@ -2918,6 +2919,8 @@ func _close_all_overlay_modals() -> void:
 		starter_wizard.set_open(false)
 	if craft_modal != null and craft_modal.is_open():
 		craft_modal.set_open(false)
+	if gfx_modal != null and gfx_modal.visible:
+		gfx_modal.close_modal()
 
 
 func _open_starter_wizard(preview_only: bool = false) -> void:
@@ -3598,7 +3601,7 @@ func _apply_font_scale() -> void:
 		lbl_modal_title.add_theme_font_size_override("font_size", int(round(19.0 * s)))
 	if lbl_modal_desc != null:
 		lbl_modal_desc.add_theme_font_size_override("font_size", int(round(15.0 * s)))
-	for b_ctrl in [btn_menu_toggle, btn_char_modal, btn_recall_camp, btn_zones, btn_rain, btn_audio, btn_quality, btn_fps_cap, btn_pvp, btn_pvp_arena_scene, btn_touch_mode, btn_btn_size, btn_reduce_motion, btn_font_size, btn_pc_scheme, btn_modal_action, btn_modal_action2, btn_modal_craft, btn_modal_close]:
+	for b_ctrl in [btn_menu_toggle, btn_char_modal, btn_gfx_modal, btn_recall_camp, btn_zones, btn_rain, btn_audio, btn_pvp, btn_pvp_arena_scene, btn_touch_mode, btn_btn_size, btn_font_size, btn_pc_scheme, btn_modal_action, btn_modal_action2, btn_modal_craft, btn_modal_close]:
 		if b_ctrl != null:
 			(b_ctrl as Button).add_theme_font_size_override("font_size", int(round(14.0 * s)))
 	var safe_s: Dictionary = _get_hud_safe_insets(touch_ui_mode)
@@ -4061,12 +4064,8 @@ func _sync_hud_buttons() -> void:
 	if btn_audio != null:
 		var is_m: bool = (audio_mgr != null and audio_mgr.muted)
 		btn_audio.text = "[N] เสียง: %s" % ("ปิด" if is_m else "เปิด")
-	if btn_quality != null:
-		var q_short: Array[String] = ["มือถือ", "กลาง", "สูง"]
-		btn_quality.text = "[F3] ภาพ: %s" % q_short[clampi(quality_tier, 0, 2)]
-	if btn_fps_cap != null:
-		btn_fps_cap.visible = PerfProfile.is_native_mobile() or touch_ui_mode
-		btn_fps_cap.text = "FPS: 60 (ลื่น)" if mobile_fps_60 else "FPS: 30 (เย็น)"
+	if btn_gfx_modal != null:
+		btn_gfx_modal.text = "⚙ กราฟิก" if touch_ui_mode else "[F3] กราฟิก"
 	if btn_pvp != null:
 		var pm: int = combat.pvp_mode if combat != null else 0
 		btn_pvp.text = "PvP บอท: %s" % ("ปิด" if pm == 0 else CombatBridge.PVP_MODE_NAMES[pm])
@@ -4074,8 +4073,6 @@ func _sync_hud_buttons() -> void:
 		btn_touch_mode.text = "ปุ่มสัมผัส: %s" % ("เปิด" if touch_ui_mode else "ปิด")
 	if btn_btn_size != null:
 		btn_btn_size.text = "ขนาดปุ่ม: %s" % ("ใหญ่" if mobile_btn_large else "ปกติ")
-	if btn_reduce_motion != null:
-		btn_reduce_motion.text = "ลดสั่นจอ: %s" % ("เปิด" if reduce_motion else "ปิด")
 	if btn_font_size != null:
 		btn_font_size.text = "ตัวหนังสือ: %s" % ("ใหญ่ (+20%)" if font_large_mode else "ปกติ")
 	if btn_char_modal != null:
@@ -4526,15 +4523,46 @@ func _on_modal_action3_pressed() -> void:
 		return
 
 
+func _open_gfx_modal() -> void:
+	if gfx_modal == null:
+		return
+	if gfx_modal.visible:
+		gfx_modal.close_modal()
+		return
+	if dungeon_modal_open:
+		_set_dungeon_modal(false)
+	_close_all_overlay_modals()
+	mobile_menu_expanded = false
+	_sync_mobile_ui_layout()
+	gfx_modal.open_modal(gfx_cfg)
+
+
+func _on_gfx_settings_changed(new_cfg: Dictionary) -> void:
+	gfx_cfg = PerfProfile.normalize_gfx_settings(new_cfg)
+	quality_tier = clampi(int(gfx_cfg["quality_tier"]), 0, 4)
+	reduce_motion = not bool(gfx_cfg["screen_shake"])
+	mobile_fps_60 = (int(gfx_cfg["fps_cap"]) >= 60 or int(gfx_cfg["fps_cap"]) == 0)
+	if not is_vista_mode:
+		target_zoom = (CAM_ZOOM_MOB_DEF if touch_ui_mode else CAM_ZOOM_PC_DEF) + (1.40 if bool(gfx_cfg["camera_high"]) else 0.0)
+	_apply_quality_tier(quality_tier)
+
+
 func _apply_quality_tier(tier: int) -> void:
-	quality_tier = clampi(tier, 0, 2)
+	quality_tier = clampi(tier, 0, 4)
+	if gfx_cfg.is_empty():
+		gfx_cfg = PerfProfile.get_default_gfx_settings()
+	gfx_cfg["quality_tier"] = quality_tier
 	perf_preset = PerfProfile.apply_to_world(
 		quality_tier, get_viewport(), env_res, sun_light, world_root,
-		rain_node, wildlife_pack, atmo_pack, alt_mist_pack
+		rain_node, wildlife_pack, atmo_pack, alt_mist_pack, gfx_cfg
 	)
 	if terrain_mat != null:
-		# Disable 2x2 Stochastic hex splat on LOW_MOBILE & MEDIUM (saves 4x terrain texture reads on Intel iGPU, GTX 750 Ti & phones!)
-		terrain_mat.set_shader_parameter("u_stochastic_enabled", 0.0 if quality_tier <= PerfProfile.Tier.MEDIUM else 1.0)
+		terrain_mat.set_shader_parameter("u_stochastic_enabled", 1.0 if bool(perf_preset.get("stochastic_terrain", false)) else 0.0)
+	if hero_anchor != null and is_instance_valid(hero_anchor):
+		PerfProfile.apply_outline_budget_to_subtree(hero_anchor, PerfProfile.char_outline_enabled)
+		PerfProfile.apply_blob_shadows_to_subtree(hero_anchor, PerfProfile.shadow_mode_active >= PerfProfile.ShadowMode.BLOB)
+	if fps_hud_pill != null:
+		fps_hud_pill.visible = PerfProfile.show_fps_enabled
 	if combat != null:
 		combat.sync_quality_tier(quality_tier)
 	_update_nearest_omni_lights(hero_pos)
@@ -4543,8 +4571,7 @@ func _apply_quality_tier(tier: int) -> void:
 
 
 func _cycle_quality_tier() -> void:
-	_apply_quality_tier((quality_tier + 1) % 3)
-	SharedProfile.patch_profile({"quality_tier": quality_tier})
+	_open_gfx_modal()
 
 
 func _draw_npc_nameplates() -> void:
@@ -4728,6 +4755,14 @@ func _build_hud() -> void:
 	)
 	top_btn_hb.add_child(btn_char_modal)
 
+	# Standalone MLBB-Style Graphics Settings Button (opens dedicated modal with all 10 live controls!)
+	btn_gfx_modal = _make_hud_pill_btn("⚙ กราฟิก")
+	btn_gfx_modal.name = "TopLeftGfxModalBtn"
+	btn_gfx_modal.custom_minimum_size = Vector2(96, 40)
+	btn_gfx_modal.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	btn_gfx_modal.pressed.connect(_open_gfx_modal)
+	top_btn_hb.add_child(btn_gfx_modal)
+
 	btn_recall_camp = _make_hud_pill_btn("↩ กลับค่าย")
 	btn_recall_camp.name = "TopLeftRecallCampBtn"
 	btn_recall_camp.custom_minimum_size = Vector2(84, 40)
@@ -4766,22 +4801,6 @@ func _build_hud() -> void:
 	btn_audio.pressed.connect(_toggle_audio)
 	btn_hb.add_child(btn_audio)
 
-	btn_quality = _make_hud_pill_btn("[F3] ภาพ: สูง")
-	btn_quality.pressed.connect(_cycle_quality_tier)
-	btn_hb.add_child(btn_quality)
-
-	btn_fps_cap = _make_hud_pill_btn("FPS: 30 (เย็น)")
-	btn_fps_cap.visible = PerfProfile.is_native_mobile() or touch_ui_mode
-	btn_fps_cap.pressed.connect(func() -> void:
-		mobile_fps_60 = not mobile_fps_60
-		PerfProfile.mobile_fps_override = 60 if mobile_fps_60 else 0
-		SharedProfile.patch_profile({"mobile_fps_60": mobile_fps_60})
-		_apply_quality_tier(quality_tier)
-		if combat != null:
-			combat.show_toast("◆ ล็อกเฟรมเรต: %s" % ("60 FPS (ลื่นสุด · ใช้แบตเพิ่ม)" if mobile_fps_60 else "30 FPS (เย็นนิ่ง · ประหยัดแบต)"), Color(0.56, 1.00, 0.84), 2.2)
-	)
-	btn_hb.add_child(btn_fps_cap)
-
 	# [TEST_BOT] Test PvP Bot Toggle — auto-hidden when EquipmentRegistry.TEST_BOTS_ENABLED is set false!
 	btn_pvp = _make_hud_pill_btn("PvP บอทเทส: ปิด")
 	btn_pvp.visible = EquipmentRegistry.TEST_BOTS_ENABLED
@@ -4807,13 +4826,6 @@ func _build_hud() -> void:
 	)
 	btn_hb.add_child(btn_btn_size)
 
-	btn_reduce_motion = _make_hud_pill_btn("ลดสั่นจอ: ปิด")
-	btn_reduce_motion.pressed.connect(func() -> void:
-		reduce_motion = not reduce_motion
-		_sync_hud_buttons()
-	)
-	btn_hb.add_child(btn_reduce_motion)
-
 	btn_font_size = _make_hud_pill_btn("ตัวหนังสือ: ปกติ")
 	btn_font_size.pressed.connect(func() -> void:
 		font_large_mode = not font_large_mode
@@ -4837,6 +4849,34 @@ func _build_hud() -> void:
 	var btn_cover_ret := _make_hud_pill_btn("« หน้าปก / Login")
 	btn_cover_ret.pressed.connect(_return_to_boot_cover_scene)
 	btn_hb.add_child(btn_cover_ret)
+
+	# Standalone MLBB Graphics Settings Modal + Live Corner FPS Badge
+	gfx_modal = GfxModalScript.new()
+	gfx_modal.setup(gfx_cfg, _on_gfx_settings_changed)
+	modal_layer.add_child(gfx_modal)
+
+	fps_hud_pill = PanelContainer.new()
+	fps_hud_pill.name = "LiveFpsHudBadge"
+	fps_hud_pill.anchor_left = 0.5; fps_hud_pill.anchor_right = 0.5
+	fps_hud_pill.offset_left = -46; fps_hud_pill.offset_right = 46
+	fps_hud_pill.offset_top = 64; fps_hud_pill.offset_bottom = 90
+	fps_hud_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	fps_hud_pill.visible = PerfProfile.show_fps_enabled
+	var fps_sb := StyleBoxFlat.new()
+	fps_sb.bg_color = Color(0.03, 0.05, 0.10, 0.80)
+	fps_sb.border_color = Color(0.42, 0.96, 0.66, 0.85)
+	fps_sb.set_border_width_all(1)
+	fps_sb.set_corner_radius_all(8)
+	fps_sb.content_margin_left = 8; fps_sb.content_margin_right = 8
+	fps_sb.content_margin_top = 2; fps_sb.content_margin_bottom = 2
+	fps_hud_pill.add_theme_stylebox_override("panel", fps_sb)
+	lbl_fps_hud = Label.new()
+	lbl_fps_hud.text = "FPS: 60"
+	lbl_fps_hud.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	lbl_fps_hud.add_theme_font_size_override("font_size", 13)
+	lbl_fps_hud.add_theme_color_override("font_color", Color(0.48, 1.00, 0.70))
+	fps_hud_pill.add_child(lbl_fps_hud)
+	ui_layer.add_child(fps_hud_pill)
 
 	var hint_p := PanelContainer.new()
 	hint_p.name = "PCKeybindHintPanel"
@@ -5498,7 +5538,7 @@ func _unhandled_input(event: InputEvent) -> void:
 					get_viewport().set_input_as_handled()
 				elif pk == KEY_HOME or pk == KEY_0:
 					if not is_vista_mode:
-						target_zoom = CAM_ZOOM_MOB_DEF if touch_ui_mode else CAM_ZOOM_PC_DEF
+						target_zoom = (CAM_ZOOM_MOB_DEF if touch_ui_mode else CAM_ZOOM_PC_DEF) + (1.40 if PerfProfile.camera_high_enabled else 0.0)
 				elif pk == KEY_M:
 					_toggle_zones()
 				elif pk == KEY_G:
@@ -6366,6 +6406,14 @@ func _process(raw_dt: float) -> void:
 		minimap_ctrl.queue_redraw()
 	if show_monster_zones and (hero_is_moving or is_vista_mode or do_npc_tick):
 		zone_overlay.queue_redraw()
+	if fps_hud_pill != null and fps_hud_pill.visible:
+		_fps_hud_acc += dt
+		if _fps_hud_acc >= 0.50:
+			_fps_hud_acc = 0.0
+			if lbl_fps_hud != null:
+				var cur_fps: int = Engine.get_frames_per_second()
+				lbl_fps_hud.text = "FPS: %d" % cur_fps
+				lbl_fps_hud.add_theme_color_override("font_color", Color(0.48, 1.00, 0.70) if cur_fps >= 28 else Color(1.00, 0.48, 0.36))
 
 
 func _sync_rain_visuals(force: bool = false) -> void:

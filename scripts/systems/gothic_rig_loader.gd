@@ -298,11 +298,13 @@ static func _get_outline_pass(width: float, outline_col: Color = Color(0.05, 0.0
 
 
 static func _apply_outline_to_meshes(meshes: Array, body_width: float = OUTLINE_WIDTH_BODY, outline_col: Color = Color(0.05, 0.06, 0.10, 1.0)) -> void:
-	# Skip 2nd-pass inverted-hull outlines & GDScript vertex-welding on Native Mobile/Web (preserves Godot Mesh LODs & halves skinned draw calls!)
-	if _is_lite_platform() or body_width <= 0.001:
+	## Attaches lossless toggleable ink-outline next_pass (skips heavy smooth-normal welding on mobile to preserve Mesh LODs!).
+	if body_width <= 0.001:
 		return
 	var col_hex: String = outline_col.to_html(false)
 	var width_scale: float = clampf(body_width / maxf(0.001, OUTLINE_WIDTH_BODY), 0.85, 1.45)
+	var lite_m: bool = _is_lite_platform()
+	var want_out_now: bool = WorldPerfProfile.char_outline_enabled
 	for m_obj in meshes:
 		var mi := m_obj as MeshInstance3D
 		if mi == null or not mi.visible or mi.mesh == null:
@@ -311,7 +313,7 @@ static func _apply_outline_to_meshes(meshes: Array, body_width: float = OUTLINE_
 		var orig_surf_mats: Array[Material] = []
 		for si_r in range(mi.mesh.get_surface_count()):
 			orig_surf_mats.append(mi.get_active_material(si_r))
-		if mi.mesh is ArrayMesh:
+		if (not lite_m) and (mi.mesh is ArrayMesh):
 			var sm_baked: ArrayMesh = _bake_smooth_normals_cached(mi.mesh)
 			if sm_baked != null:
 				mi.mesh = sm_baked
@@ -329,10 +331,13 @@ static func _apply_outline_to_meshes(meshes: Array, body_width: float = OUTLINE_
 					continue
 			var okey: String = "with_out|%d|%.3f|%s" % [active_m.get_instance_id(), use_w, col_hex]
 			if _mat_cache.has(okey):
-				mi.set_surface_override_material(si, _mat_cache[okey] as Material)
+				var cached_m: Material = _mat_cache[okey] as Material
+				WorldPerfProfile._toggle_mat_outline(cached_m, want_out_now, {})
+				mi.set_surface_override_material(si, cached_m)
 				continue
 			var dup_m: Material = active_m.duplicate() as Material
-			dup_m.next_pass = out_pass
+			dup_m.set_meta("_base_np", out_pass)
+			dup_m.next_pass = out_pass if want_out_now else null
 			_mat_cache[okey] = dup_m
 			mi.set_surface_override_material(si, dup_m)
 
@@ -1566,8 +1571,7 @@ static func build_hero_rig(archetype_id: String, weapon_id: String, gear_plus: i
 	var is_self_out: bool = is_local_hero and not is_enemy_outline
 	var out_col: Color = Color(0.78, 0.12, 0.18, 1.0) if is_enemy_outline else (Color(0.08, 0.07, 0.10, 1.0) if is_self_out else Color(0.05, 0.06, 0.10, 1.0))
 	var out_w: float = (OUTLINE_WIDTH_BODY * 1.08) if is_self_out else ((OUTLINE_WIDTH_BODY * 1.16) if is_enemy_outline else OUTLINE_WIDTH_BODY)
-	if is_local_hero or not _is_lite_platform():
-		_apply_outline_to_meshes(out_meshes, out_w, out_col)
+	_apply_outline_to_meshes(out_meshes, out_w, out_col)
 
 	var skel: Skeleton3D = found["skeleton"] as Skeleton3D
 	var w_def: Dictionary = EquipReg.get_item_def("weapon", weapon_id)
@@ -1661,10 +1665,9 @@ static func build_mech_rig(mech_id: String, skin_idx: int = 0, gear_plus: int = 
 	var ac: Color = mdef.get("aura_col", Color(1.0, 0.68, 0.20)) as Color
 	var body_tint: Color = (mdef.get("body_tint", Color.WHITE) as Color) if skin_idx == 0 else Color.WHITE
 	_apply_toon_rim_and_optional_tex(found["meshes"], ov_tex, body_tint, Color(ac.r, ac.g, ac.b, 0.14))
-	if is_local_hero or not _is_lite_platform():
-		var m_out_col: Color = Color(0.14, 1.00, 0.42, 1.0) if is_local_hero else Color(0.05, 0.06, 0.10, 1.0)
-		var m_out_w: float = (OUTLINE_WIDTH_LARGE if is_large_rig else OUTLINE_WIDTH_BODY) * (1.36 if is_local_hero else 1.0)
-		_apply_outline_to_meshes(found["meshes"], m_out_w, m_out_col)
+	var m_out_col: Color = Color(0.14, 1.00, 0.42, 1.0) if is_local_hero else Color(0.05, 0.06, 0.10, 1.0)
+	var m_out_w: float = (OUTLINE_WIDTH_LARGE if is_large_rig else OUTLINE_WIDTH_BODY) * (1.36 if is_local_hero else 1.0)
+	_apply_outline_to_meshes(found["meshes"], m_out_w, m_out_col)
 
 	var wr_p: String = str(mdef.get("weapon_r_gltf", ""))
 	var wl_p: String = str(mdef.get("weapon_l_gltf", ""))

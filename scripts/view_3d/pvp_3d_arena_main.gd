@@ -23,6 +23,7 @@ const LobbyUI := preload("res://scripts/ui/playtest_lobby_ui.gd")
 const SettingsUI := preload("res://scripts/ui/playtest_settings_modal.gd")
 const Gfx5Tier := preload("res://scripts/systems/graphics_5tier_manager.gd")
 const WorldPerfProfile := preload("res://scripts/world_explore/world_perf_profile.gd")
+const GfxModalScript := preload("res://scripts/ui/graphics_settings_modal.gd")
 
 const PROD_RENDER_WS_URL: String = "wss://iron-crypt-pvp.onrender.com/ws"
 const SIM_OFFSET := Vector2(52.0, 52.0)
@@ -269,6 +270,12 @@ func _sb(bg: Color, bd: Color, bw: int = 2, r: int = 8) -> StyleBoxFlat:
 	return s
 
 
+var _gfx_cfg: Dictionary = {}
+var _gfx_modal = null # GraphicsSettingsModal
+var _fps_hud_pill: PanelContainer = null
+var _lbl_fps_hud: Label = null
+var _fps_hud_acc: float = 0.0
+
 func _make_blob_shadow_disc() -> MeshInstance3D:
 	if _blob_shadow_mesh == null:
 		_blob_shadow_mesh = QuadMesh.new()
@@ -277,11 +284,10 @@ func _make_blob_shadow_disc() -> MeshInstance3D:
 		var sh := Shader.new()
 		sh.code = """
 shader_type spatial;
-render_mode unshaded, blend_mix, depth_draw_never, cull_disabled, shadows_disabled;
+render_mode unshaded, blend_mix, depth_draw_never, shadows_disabled;
 void fragment() {
 	float d = length((UV - vec2(0.5)) * 2.0);
 	float a = smoothstep(1.0, 0.16, d) * 0.44;
-	if (a < 0.01) discard;
 	ALBEDO = vec3(0.02, 0.03, 0.06);
 	ALPHA = a;
 }
@@ -289,10 +295,12 @@ void fragment() {
 		_blob_shadow_mat = ShaderMaterial.new()
 		_blob_shadow_mat.shader = sh
 	var mi := MeshInstance3D.new()
+	mi.name = "BlobShadowDisc"
 	mi.mesh = _blob_shadow_mesh
 	mi.material_override = _blob_shadow_mat
 	mi.rotation_degrees.x = -90.0
 	mi.position.y = 0.045
+	mi.visible = (WorldPerfProfile.shadow_mode_active >= WorldPerfProfile.ShadowMode.BLOB)
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	return mi
 
@@ -424,19 +432,12 @@ func _ready() -> void:
 	_build_weapon_charge_glint_3d()
 	_build_pve_hero_extras_3d()
 
-	# Resolve saved Graphics Tier BEFORE _apply_loadout / _precache_core_3d_models so Tier 0 skips 15-GLB sync precache!
-	var saved_tier: int = Gfx5Tier.load_saved_tier()
-	if shared_prof.has("quality_tier"):
-		var sh_q: int = int(shared_prof["quality_tier"])
-		if sh_q == 0:
-			saved_tier = 0
-		elif sh_q == 1 and is_mobile_device:
-			saved_tier = mini(saved_tier, 1)
-	if shared_prof.has("mobile_fps_60"):
-		WorldPerfProfile.mobile_fps_override = 60 if bool(shared_prof["mobile_fps_60"]) else 0
-	if is_mobile_device and saved_tier > 1:
-		saved_tier = 1
+	# Resolve unified 5-Tier MLBB Graphics Settings BEFORE _apply_loadout / _precache_core_3d_models!
+	_gfx_cfg = WorldPerfProfile.load_gfx_settings_from_profile(shared_prof)
+	var saved_tier: int = clampi(int(_gfx_cfg.get("quality_tier", 2)), 0, 4)
 	Gfx5Tier.current_tier = saved_tier
+	if bool(_gfx_cfg.get("camera_high", false)):
+		target_zoom = clampf(target_zoom + 1.25, CAM_ZOOM_MIN, CAM_ZOOM_MAX)
 
 	_apply_loadout(loadout)
 	_precache_core_3d_models()
@@ -494,12 +495,17 @@ func _ready() -> void:
 	)
 	if _lobby_refs.has("hdr"):
 		# Dock cleanly inside Lobby header HBox right before online_pill -> NEVER overlaps on any phone, iPad or Foldable!
+		var btn_lobby_gfx: Button = _make_hud_btn("⚙ กราฟิก", Color(0.42, 0.86, 1.0), _open_gfx_modal)
+		btn_lobby_gfx.custom_minimum_size = Vector2(96, 34)
 		_btn_lobby_mute = _make_hud_btn("◆ เสียง", Color(0.46, 0.96, 0.72), _on_toggle_mute)
 		_btn_lobby_mute.custom_minimum_size = Vector2(92, 34)
 		var l_hdr: HBoxContainer = _lobby_refs["hdr"] as HBoxContainer
+		l_hdr.add_child(btn_lobby_gfx)
 		l_hdr.add_child(_btn_lobby_mute)
 		if _lobby_refs.has("online_pill"):
-			l_hdr.move_child(_btn_lobby_mute, (_lobby_refs["online_pill"] as Control).get_index())
+			var op_idx: int = (_lobby_refs["online_pill"] as Control).get_index()
+			l_hdr.move_child(btn_lobby_gfx, op_idx)
+			l_hdr.move_child(_btn_lobby_mute, op_idx + 1)
 	elif _lobby_refs.has("root"):
 		_btn_lobby_mute = _make_hud_btn("◆ เสียง", Color(0.46, 0.96, 0.72), _on_toggle_mute)
 		(_lobby_refs["root"] as Control).add_child(_btn_lobby_mute)
@@ -516,22 +522,35 @@ func _ready() -> void:
 		_on_toggle_mobile_controls
 	)
 	_build_pc_keys_modal()
+	_gfx_modal = GfxModalScript.new()
+	_gfx_modal.setup(_gfx_cfg, _on_gfx_settings_changed)
+	ui_layer.add_child(_gfx_modal)
 
-	# 7. Apply Graphics Tier (saved_tier already resolved above before _precache_core_3d_models!)
-	Gfx5Tier.apply_tier(get_tree(), world_env, sun_light, saved_tier)
-	settings_state["gfx_hq"] = (saved_tier >= 1)
-	var pvp_mob_cool: bool = (saved_tier == 0) or (is_mobile_device and saved_tier <= 1)
-	if skill_vfx_3d != null:
-		skill_vfx_3d.force_lite_vfx = pvp_mob_cool
-		skill_vfx_3d.mobile_cool_vfx = pvp_mob_cool
-	if mobile_rov != null:
-		mobile_rov.lite_draw_mode = pvp_mob_cool
-		if shared_prof.has("font_large_mode") and mobile_rov.has_method("set_font_scale"):
-			mobile_rov.set_font_scale(1.20 if bool(shared_prof["font_large_mode"]) else 1.00)
-	if world_root != null and pvp_mob_cool:
-		WorldPerfProfile.apply_outline_budget_to_subtree(world_root, false)
-	elif hero_anchor != null:
-		WorldPerfProfile.apply_outline_budget_to_subtree(hero_anchor, saved_tier > 0)
+	_fps_hud_pill = PanelContainer.new()
+	_fps_hud_pill.name = "LiveFpsHudBadge"
+	_fps_hud_pill.anchor_left = 1.0; _fps_hud_pill.anchor_right = 1.0
+	_fps_hud_pill.offset_left = -104; _fps_hud_pill.offset_right = -14
+	_fps_hud_pill.offset_top = 64; _fps_hud_pill.offset_bottom = 90
+	_fps_hud_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_fps_hud_pill.visible = WorldPerfProfile.show_fps_enabled
+	var fps_sb_p := StyleBoxFlat.new()
+	fps_sb_p.bg_color = Color(0.03, 0.05, 0.10, 0.80)
+	fps_sb_p.border_color = Color(0.42, 0.96, 0.66, 0.85)
+	fps_sb_p.set_border_width_all(1)
+	fps_sb_p.set_corner_radius_all(8)
+	fps_sb_p.content_margin_left = 8; fps_sb_p.content_margin_right = 8
+	fps_sb_p.content_margin_top = 2; fps_sb_p.content_margin_bottom = 2
+	_fps_hud_pill.add_theme_stylebox_override("panel", fps_sb_p)
+	_lbl_fps_hud = Label.new()
+	_lbl_fps_hud.text = "FPS: 60"
+	_lbl_fps_hud.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_lbl_fps_hud.add_theme_font_size_override("font_size", 13)
+	_lbl_fps_hud.add_theme_color_override("font_color", Color(0.48, 1.00, 0.70))
+	_fps_hud_pill.add_child(_lbl_fps_hud)
+	ui_layer.add_child(_fps_hud_pill)
+
+	# 7. Apply Unified 5-Tier MLBB Graphics Settings!
+	_apply_pvp_gfx_settings(_gfx_cfg, false)
 	var ota_a: Node = get_node_or_null("/root/OtaPatchManager")
 	if ota_a != null and ota_a.has_method("mark_boot_healthy"):
 		ota_a.call_deferred("mark_boot_healthy")
@@ -761,7 +780,11 @@ func _build_hud() -> void:
 	))
 	_btn_mute = _make_hud_btn("◆ เสียง", Color(0.46, 0.96, 0.72), _on_toggle_mute)
 	dr_vb.add_child(_btn_mute)
-	dr_vb.add_child(_make_hud_btn("◆ กราฟิก", Color(0.42, 0.86, 1.0), _on_cycle_graphics_tier))
+	dr_vb.add_child(_make_hud_btn("⚙ กราฟิก", Color(0.42, 0.86, 1.0), func():
+		_tr_menu_open = false
+		if _tr_menu_drawer != null: _tr_menu_drawer.visible = false
+		_open_gfx_modal()
+	))
 	dr_vb.add_child(_make_hud_btn("◆ ตั้งค่า", Color(0.78, 0.86, 1.0), func():
 		_tr_menu_open = false
 		if _tr_menu_drawer != null: _tr_menu_drawer.visible = false
@@ -1269,8 +1292,7 @@ func _rebuild_local_hero_3d(wid: String, hid: String, cid: String, bid: String, 
 			hero_anchor.add_child(mr)
 			_hero_xray_mat = RigLoader.apply_hero_xray_silhouette(mr)
 			_last_arena_xray_attached = -1
-			if Gfx5Tier.current_tier == 0:
-				WorldPerfProfile.apply_outline_budget_to_subtree(mr, false)
+			WorldPerfProfile.apply_outline_budget_to_subtree(mr, WorldPerfProfile.char_outline_enabled)
 			_mech_gpu_prewarm_f = 3
 			if hero_transform_pillar != null and is_instance_valid(hero_transform_pillar) and _transform_pillar_mat != null:
 				_transform_pillar_mat.albedo_color = Color(0.40, 0.92, 1.0, 0.002)
@@ -1579,24 +1601,6 @@ func _on_settings_applied(st: Dictionary) -> void:
 	settings_state = st.duplicate()
 	SettingsUI.save_settings(settings_state)
 	_apply_audio_settings()
-	if st.has("gfx_hq"):
-		var want_hq: bool = bool(st.get("gfx_hq", true))
-		var target_t: int = Gfx5Tier.current_tier
-		if not want_hq:
-			target_t = 0
-		elif target_t == 0:
-			target_t = 1 if is_mobile_device else 2
-		if target_t != Gfx5Tier.current_tier:
-			Gfx5Tier.apply_tier(get_tree(), world_env, sun_light, target_t)
-			if world_env != null and world_env.environment != null:
-				world_env.environment.fog_enabled = false
-				world_env.environment.tonemap_mode = Environment.TONE_MAPPER_LINEAR
-				world_env.environment.tonemap_exposure = 1.00
-		if skill_vfx_3d != null:
-			skill_vfx_3d.force_lite_vfx = (target_t == 0)
-			skill_vfx_3d.mobile_cool_vfx = (target_t == 0)
-		if mobile_rov != null:
-			mobile_rov.lite_draw_mode = (target_t == 0)
 	if mobile_rov != null:
 		mobile_rov.set_user_scales(float(settings_state.get("btn_scale", 1.0)), float(settings_state.get("joy_scale", 1.0)))
 
@@ -1616,26 +1620,54 @@ func _on_toggle_mobile_controls(want_mob: Variant = null) -> void:
 	_show_toast("เปิดปุ่มมือถือ RoV (7 ปุ่ม)" if en else "สลับเป็นแถบปุ่ม PC (7 ปุ่ม)", 2.2)
 
 
-func _on_cycle_graphics_tier() -> void:
-	var max_tiers: int = 3 if is_mobile_device else 5
-	var nxt: int = (Gfx5Tier.current_tier + 1) % max_tiers
-	var cfg: Dictionary = Gfx5Tier.apply_tier(get_tree(), world_env, sun_light, nxt)
+func _open_gfx_modal() -> void:
+	if _gfx_modal == null:
+		return
+	if _gfx_modal.visible:
+		_gfx_modal.close_modal()
+	else:
+		_gfx_modal.open_modal(_gfx_cfg)
+
+
+func _on_gfx_settings_changed(new_cfg: Dictionary) -> void:
+	_apply_pvp_gfx_settings(new_cfg, true)
+
+
+func _apply_pvp_gfx_settings(new_cfg: Dictionary, update_zoom: bool = true) -> void:
+	_gfx_cfg = WorldPerfProfile.normalize_gfx_settings(new_cfg)
+	var qt: int = clampi(int(_gfx_cfg["quality_tier"]), 0, 4)
+	Gfx5Tier.apply_tier(get_tree(), world_env, sun_light, qt, _gfx_cfg)
+	settings_state["gfx_hq"] = (qt >= 2)
+	var lite_vfx: bool = (qt <= 1) or WorldPerfProfile.vfx_dim_others_enabled
 	if skill_vfx_3d != null:
-		skill_vfx_3d.force_lite_vfx = (nxt == 0)
-		skill_vfx_3d.mobile_cool_vfx = (nxt == 0)
+		skill_vfx_3d.force_lite_vfx = lite_vfx
+		skill_vfx_3d.mobile_cool_vfx = lite_vfx
 	if mobile_rov != null:
-		mobile_rov.lite_draw_mode = (nxt == 0)
+		mobile_rov.lite_draw_mode = (qt <= 1)
+		var sp_f: Dictionary = SharedProfile.load_profile()
+		if sp_f.has("font_large_mode") and mobile_rov.has_method("set_font_scale"):
+			mobile_rov.set_font_scale(1.20 if bool(sp_f["font_large_mode"]) else 1.00)
+	var show_blobs: bool = (WorldPerfProfile.shadow_mode_active >= WorldPerfProfile.ShadowMode.BLOB)
 	if hero_anchor != null:
-		WorldPerfProfile.apply_outline_budget_to_subtree(hero_anchor, nxt > 0)
+		WorldPerfProfile.apply_outline_budget_to_subtree(hero_anchor, WorldPerfProfile.char_outline_enabled)
+		WorldPerfProfile.apply_blob_shadows_to_subtree(hero_anchor, show_blobs)
 	for rn_d in _remote_player_nodes.values():
 		var ra: Node = (rn_d as Dictionary).get("anchor", null) as Node
 		if ra != null:
-			WorldPerfProfile.apply_outline_budget_to_subtree(ra, nxt > 0)
+			WorldPerfProfile.apply_outline_budget_to_subtree(ra, WorldPerfProfile.char_outline_enabled)
+			WorldPerfProfile.apply_blob_shadows_to_subtree(ra, show_blobs)
+	if update_zoom and not (online_ws != null and online_ws.my_spectator):
+		target_zoom = clampf((6.50 if is_mobile_device else 6.80) + (1.25 if bool(_gfx_cfg["camera_high"]) else 0.0), CAM_ZOOM_MIN, CAM_ZOOM_MAX)
+	if _fps_hud_pill != null:
+		_fps_hud_pill.visible = WorldPerfProfile.show_fps_enabled
 	if world_env != null and world_env.environment != null:
 		world_env.environment.fog_enabled = false
 		world_env.environment.tonemap_mode = Environment.TONE_MAPPER_LINEAR
 		world_env.environment.tonemap_exposure = 1.00
-	_show_toast("◆ กราฟิก: %s" % str(cfg.get("short_th", "")), 2.6)
+
+
+func _on_cycle_graphics_tier() -> void:
+	_open_gfx_modal()
 
 
 func _on_pinch_zoom(scale_ratio: float) -> void:
@@ -2125,6 +2157,14 @@ func _process(dt: float) -> void:
 			_lbl_toast.modulate.a = clampf(_toast_t * 1.5, 0.0, 1.0)
 	elif _lbl_toast != null:
 		_lbl_toast.modulate.a = 0.0
+	if _fps_hud_pill != null and _fps_hud_pill.visible:
+		_fps_hud_acc += eff_dt
+		if _fps_hud_acc >= 0.50:
+			_fps_hud_acc = 0.0
+			if _lbl_fps_hud != null:
+				var cf_p: int = Engine.get_frames_per_second()
+				_lbl_fps_hud.text = "FPS: %d" % cf_p
+				_lbl_fps_hud.add_theme_color_override("font_color", Color(0.48, 1.00, 0.70) if cf_p >= 28 else Color(1.00, 0.48, 0.36))
 
 	if online_ws != null:
 		if in_lobby:

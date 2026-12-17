@@ -2132,15 +2132,15 @@ func _sync_equipped_gear_to_sim(is_init: bool) -> void:
 
 
 func sync_quality_tier(tier: int) -> void:
-	## Automatically enforces iPhone / Mobile VFX, outline & shadow budgets inside AnimeSkillVfx3D & 3D Monster/PvP Rigs!
-	_quality_tier = tier
-	var preset_q: Dictionary = PerfProfile.get_effective_preset(tier)
-	var is_mob_q: bool = PerfProfile.is_native_mobile()
-	var lite_vfx: bool = (tier == PerfProfile.Tier.LOW_MOBILE) or (is_mob_q and tier <= PerfProfile.Tier.MEDIUM)
-	var allow_out: bool = bool(preset_q.get("world_outline_pass", true))
-	var allow_mob_sh: bool = bool(preset_q.get("shadow_cast_mobs", tier == PerfProfile.Tier.HIGH_PC))
+	## Enforces 5-Tier MLBB VFX, independent Character Outline & Shadow Mode budgets inside AnimeSkillVfx3D & 3D Monster/PvP Rigs!
+	_quality_tier = clampi(tier, 0, 4)
+	var preset_q: Dictionary = PerfProfile.get_effective_preset(_quality_tier)
+	var lite_vfx: bool = (_quality_tier <= PerfProfile.Tier.LOW) or PerfProfile.vfx_dim_others_enabled
+	var allow_char_out: bool = PerfProfile.char_outline_enabled
+	var allow_mob_sh: bool = bool(preset_q.get("shadow_cast_mobs", false))
+	var show_blobs: bool = (PerfProfile.shadow_mode_active >= PerfProfile.ShadowMode.BLOB)
 	AnimeSkillVfx3DScript.force_lite_vfx = lite_vfx
-	AnimeSkillVfx3DScript.mobile_cool_vfx = lite_vfx # Enables 13.5m 3D debuff culling (cap 6) on Mobile!
+	AnimeSkillVfx3DScript.mobile_cool_vfx = lite_vfx
 	var mob_sh: int = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if allow_mob_sh else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	for uid in _mob_nodes.keys():
 		var ent: Dictionary = _mob_nodes[uid]
@@ -2148,8 +2148,11 @@ func sync_quality_tier(tier: int) -> void:
 		var r_nd: Node3D = r_m.get("root", null) as Node3D
 		if r_nd != null and is_instance_valid(r_nd):
 			_set_tree_cast_shadow(r_nd, mob_sh)
-			PerfProfile.apply_outline_budget_to_subtree(r_nd, allow_out)
-	var pvp_sh: int = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if (tier == PerfProfile.Tier.LOW_MOBILE or pvp_mode >= 3) else mob_sh
+			PerfProfile.apply_outline_budget_to_subtree(r_nd, allow_char_out)
+		var sh_m: Node3D = ent.get("shadow", null) as Node3D
+		if sh_m != null and is_instance_valid(sh_m):
+			sh_m.visible = show_blobs
+	var pvp_sh: int = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if (_quality_tier <= PerfProfile.Tier.LOW or pvp_mode >= 3) else mob_sh
 	for puid in _pvp_nodes.keys():
 		var pent: Dictionary = _pvp_nodes[puid]
 		for rk in ["rig", "mech_rig"]:
@@ -2157,10 +2160,10 @@ func sync_quality_tier(tier: int) -> void:
 			var p_nd: Node3D = r_p.get("root", null) as Node3D
 			if p_nd != null and is_instance_valid(p_nd):
 				_set_tree_cast_shadow(p_nd, pvp_sh)
-				PerfProfile.apply_outline_budget_to_subtree(p_nd, allow_out)
+				PerfProfile.apply_outline_budget_to_subtree(p_nd, allow_char_out)
 		var sh_p: Node3D = pent.get("shadow", null) as Node3D
-		if sh_p != null and is_instance_valid(sh_p) and tier == PerfProfile.Tier.LOW_MOBILE:
-			sh_p.visible = false
+		if sh_p != null and is_instance_valid(sh_p):
+			sh_p.visible = show_blobs and (pvp_mode < 3)
 
 
 func _build_chibi_proxy_mesh() -> ArrayMesh:
@@ -2720,8 +2723,7 @@ func _ensure_pvp_node_3d(f: Dictionary, is_blue: bool) -> void:
 		var eff_p_bot: Dictionary = PerfProfile.get_effective_preset(_quality_tier)
 		if low_bot or not bool(eff_p_bot.get("shadow_cast_mobs", false)):
 			_set_tree_cast_shadow(r_nd, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
-		if low_bot or not bool(eff_p_bot.get("world_outline_pass", true)):
-			PerfProfile.apply_outline_budget_to_subtree(r_nd, false)
+		PerfProfile.apply_outline_budget_to_subtree(r_nd, PerfProfile.char_outline_enabled)
 
 	var ring: Node3D = GvgClassHud.create_team_ring_3d("blue" if is_blue else "red")
 	ring.scale = Vector3(1.52, 1.0, 1.52)
@@ -3151,8 +3153,7 @@ func _ensure_monster_node_3d(m: Dictionary) -> void:
 		var eff_p_mob: Dictionary = PerfProfile.get_effective_preset(_quality_tier)
 		if not bool(eff_p_mob.get("shadow_cast_mobs", false)):
 			_set_tree_cast_shadow(r_nd, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
-		if not bool(eff_p_mob.get("world_outline_pass", true)):
-			PerfProfile.apply_outline_budget_to_subtree(r_nd, false)
+		PerfProfile.apply_outline_budget_to_subtree(r_nd, PerfProfile.char_outline_enabled)
 
 	var is_gold_m: bool = bool(m.get("is_golden_rare", false))
 	var init_ring_k: String = "gold" if is_gold_m else ("passive" if bool(m.get("passive", false)) else "red")
@@ -3754,7 +3755,7 @@ func _sync_pvp_fighters_3d(hero_p: Vector2, dt: float) -> void:
 			ring_u.visible = alive_u and ((not mass_war) or ((not is_blue_u) and d2_u <= 100.0))
 		var sh_u: Node3D = ent.get("shadow") as Node3D
 		if sh_u != null and is_instance_valid(sh_u):
-			sh_u.visible = alive_u and (not mass_war) and (_quality_tier != PerfProfile.Tier.LOW_MOBILE)
+			sh_u.visible = alive_u and (not mass_war) and (PerfProfile.shadow_mode_active >= PerfProfile.ShadowMode.BLOB)
 		var uy: float = ChunkData.sample_walkable_y(up.x, up.y)
 		u["elev_y"] = uy
 		anc.position = Vector3(up.x, uy, up.y)
@@ -3774,8 +3775,7 @@ func _sync_pvp_fighters_3d(hero_p: Vector2, dt: float) -> void:
 				var eff_p_mr: Dictionary = PerfProfile.get_effective_preset(_quality_tier)
 				if mass_war or not bool(eff_p_mr.get("shadow_cast_mobs", false)):
 					_set_tree_cast_shadow(mr_nd, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
-				if mass_war or not bool(eff_p_mr.get("world_outline_pass", true)):
-					PerfProfile.apply_outline_budget_to_subtree(mr_nd, false)
+				PerfProfile.apply_outline_budget_to_subtree(mr_nd, PerfProfile.char_outline_enabled)
 			ent["mech_rig"] = m_rig
 		# ONLY flip in_mech_vis when m_rig actually exists — fixes dual-active AnimationPlayer leak on concurrent transforms!
 		var eff_show_mech: bool = want_mech and not m_rig.is_empty()
@@ -3936,8 +3936,7 @@ func _sync_monsters_3d(hero_p: Vector2, dt: float) -> void:
 						var eff_p_m2: Dictionary = PerfProfile.get_effective_preset(_quality_tier)
 						if not bool(eff_p_m2.get("shadow_cast_mobs", false)):
 							_set_tree_cast_shadow(nr_nd, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
-						if not bool(eff_p_m2.get("world_outline_pass", true)):
-							PerfProfile.apply_outline_budget_to_subtree(nr_nd, false)
+						PerfProfile.apply_outline_budget_to_subtree(nr_nd, PerfProfile.char_outline_enabled)
 						ent["rig"] = new_rig
 						rig = new_rig
 			var mp: Vector2 = m["pos"] as Vector2
@@ -6222,7 +6221,7 @@ func _draw_combat_overlay() -> void:
 			Overlay._draw_fast_text(ci, font, pin_p - dir_e * 24.0 + Vector2(-etw * 0.5, 4.0), elbl, efs, ecol.lightened(0.25), 2, fast_txt_u)
 
 	# 7. 1:1 PvP / RO Plump High-Contrast Damage & Heal Numbers + RO Crit Starburst + Gold Coin + Batched Pop Scaling!
-	var dn_total: int = sim.damage_numbers.size()
+	var dn_total: int = sim.damage_numbers.size() if PerfProfile.damage_text_enabled else 0
 	var max_dn_vis: int = (10 if pvp_mode >= 2 else 14) if mob_lite else 30
 	var dn_start: int = maxi(0, dn_total - max_dn_vis)
 	for di in range(dn_start, dn_total):
