@@ -19,6 +19,7 @@ static func load_settings() -> Dictionary:
 	var out: Dictionary = {
 		"bgm_vol": 0.75,
 		"sfx_vol": 0.85,
+		"muted": false,
 		"btn_scale": 1.00,
 		"joy_scale": 1.00,
 		"gfx_hq": false,
@@ -27,6 +28,7 @@ static func load_settings() -> Dictionary:
 	if cfg.load(CFG_PATH) == OK:
 		out["bgm_vol"] = clampf(float(cfg.get_value("audio", "bgm_vol", 0.75)), 0.0, 1.0)
 		out["sfx_vol"] = clampf(float(cfg.get_value("audio", "sfx_vol", 0.85)), 0.0, 1.0)
+		out["muted"] = bool(cfg.get_value("audio", "muted", false))
 		out["btn_scale"] = clampf(float(cfg.get_value("mobile", "btn_scale", 1.00)), 0.70, 1.30)
 		out["joy_scale"] = clampf(float(cfg.get_value("mobile", "joy_scale", 1.00)), 0.75, 1.25)
 		out["gfx_hq"] = bool(cfg.get_value("video", "gfx_hq", false))
@@ -37,6 +39,7 @@ static func save_settings(st: Dictionary) -> void:
 	var cfg := ConfigFile.new()
 	cfg.set_value("audio", "bgm_vol", float(st.get("bgm_vol", 0.75)))
 	cfg.set_value("audio", "sfx_vol", float(st.get("sfx_vol", 0.85)))
+	cfg.set_value("audio", "muted", bool(st.get("muted", false)))
 	cfg.set_value("mobile", "btn_scale", float(st.get("btn_scale", 1.00)))
 	cfg.set_value("mobile", "joy_scale", float(st.get("joy_scale", 1.00)))
 	cfg.set_value("video", "gfx_hq", bool(st.get("gfx_hq", false)))
@@ -206,20 +209,20 @@ static func build_modal(
 			on_apply.call(st)
 		)
 		vb.add_child(sl_js)
-	else:
-		# PC-Only Control Preset Button!
-		var b_pck := Button.new()
-		b_pck.text = "ปุ่มคีย์บอร์ด & เมาส์"
-		b_pck.focus_mode = Control.FOCUS_NONE
-		b_pck.custom_minimum_size = Vector2(0, 48)
-		b_pck.add_theme_font_size_override("font_size", 17)
-		b_pck.add_theme_color_override("font_color", Color(1.0, 0.94, 0.62))
-		b_pck.add_theme_stylebox_override("normal", _sb(Color(0.14, 0.12, 0.26, 0.96), Color(0.76, 0.56, 1.0), 2, 10))
-		b_pck.pressed.connect(func():
-			overlay.visible = false
-			on_open_pc_keys.call()
-		)
-		vb.add_child(b_pck)
+
+	# PC / iPad Hardware Keyboard Control Preset Button (always reachable when using PC / Keyboard mode!)
+	var b_pck := Button.new()
+	b_pck.text = "ปุ่มคีย์บอร์ด & เมาส์"
+	b_pck.focus_mode = Control.FOCUS_NONE
+	b_pck.custom_minimum_size = Vector2(0, 44 if not is_pc else 48)
+	b_pck.add_theme_font_size_override("font_size", 16 if not is_pc else 17)
+	b_pck.add_theme_color_override("font_color", Color(1.0, 0.94, 0.62))
+	b_pck.add_theme_stylebox_override("normal", _sb(Color(0.14, 0.12, 0.26, 0.96), Color(0.76, 0.56, 1.0), 2, 10))
+	b_pck.pressed.connect(func():
+		overlay.visible = false
+		on_open_pc_keys.call()
+	)
+	vb.add_child(b_pck)
 
 	# --- 4. Graphics Clarity Toggle ---
 	var b_gfx := Button.new()

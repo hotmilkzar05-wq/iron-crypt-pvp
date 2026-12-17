@@ -94,9 +94,11 @@ static func batch_hub_into_chunks(hub_root: Node3D, exclude_nodes: Array = []) -
 							break
 						var m_chk: Material = mi.get_active_material(si)
 						if m_chk is ShaderMaterial:
-							# Skip wind-foliage & custom landmark ShaderMaterials (must keep local origin / custom uniforms!)
-							can_batch_all = false
-							break
+							# Skip wind-foliage & custom landmark ShaderMaterials (must keep local origin / custom uniforms!).
+							# Allow ONLY pure world-space building detail ShaderMaterials explicitly tagged `batch_safe_world_shader`.
+							if not bool(m_chk.get_meta("batch_safe_world_shader", false)):
+								can_batch_all = false
+								break
 						if m_chk is StandardMaterial3D:
 							var sm_chk := m_chk as StandardMaterial3D
 							if sm_chk.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED or sm_chk.next_pass != null or sm_chk.cull_mode != BaseMaterial3D.CULL_BACK:

@@ -12,7 +12,7 @@ const CELL_H: float = 52.0
 const ICON_SZ: float = 28.0
 
 const REEL_SYMS: Array[Dictionary] = [
-	{"id": "atk_fury",     "icon": "cutlass_q",       "txt": "โจมตี+",   "col": Color(1.0, 0.56, 0.24)},
+	{"id": "atk_fury",     "icon": "cutlass_q",       "txt": "โจมตี",    "col": Color(1.0, 0.56, 0.24)},
 	{"id": "wind_haste",   "icon": "buff_haste",      "txt": "วิ่ง/ตีไว", "col": Color(0.36, 0.94, 1.0)},
 	{"id": "gear_cdr",     "icon": "head_focus",      "txt": "ลด CD",    "col": Color(0.42, 0.88, 1.0)},
 	{"id": "blood_pirate", "icon": "chest_lifesteal", "txt": "ดูดเลือด", "col": Color(1.0, 0.36, 0.40)},

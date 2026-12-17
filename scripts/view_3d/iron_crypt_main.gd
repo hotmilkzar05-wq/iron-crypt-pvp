@@ -34,17 +34,17 @@ const WebLoadingScript := preload("res://scripts/ui/web_loading_overlay.gd")
 
 const CAM_ORTHO_MIN: float = 5.40
 const CAM_ORTHO_NORMAL_MIN: float = 5.40
-const CAM_ORTHO_NORMAL_MAX: float = 16.80
+const CAM_ORTHO_NORMAL_MAX: float = 10.50
 const CAM_ORTHO_DEFAULT: float = 7.40
 const CAM_ORTHO_MOBILE_DEFAULT: float = 6.80
-const CAM_ORTHO_MAX: float = 24.48
+const CAM_ORTHO_MAX: float = 19.50
 const CAM_ORTHO_GM_MAX: float = 42.0
-# Web Playtest Locked 2.5D Zoom Range (tight & crisp -> characters read clearly & zero off-screen waste!)
-const WEB_CAM_ZOOM_MIN: float = 5.60
-const WEB_CAM_ZOOM_MAX: float = 8.20
-const WEB_CAM_ZOOM_PC_DEF: float = 7.00
-const WEB_CAM_ZOOM_MOB_DEF: float = 6.50
-const WEB_CAM_ZOOM_SPEC_MAX: float = 11.80
+# Unified 2.5D Zoom Range matching Play_PvP_3D_Arena across ALL modes (min=5.40, def=7.40/6.80, max=13.80, spec=19.50)!
+const WEB_CAM_ZOOM_MIN: float = 5.40
+const WEB_CAM_ZOOM_MAX: float = 10.50
+const WEB_CAM_ZOOM_PC_DEF: float = 7.40
+const WEB_CAM_ZOOM_MOB_DEF: float = 6.80
+const WEB_CAM_ZOOM_SPEC_MAX: float = 19.50
 const ENTITY_SCALE_3D: float = 0.45
 const CHARGE_MAX_SEC: float = 1.30
 const DASH_CHARGE_MAX_SEC: float = 0.65
@@ -142,6 +142,7 @@ var mob_packs_3d: Dictionary = {} # uid -> Dictionary
 var _remote_player_nodes: Dictionary = {} # peer_id -> {anchor, human_pack, mech_pack, hkey, mkey}
 var _mobile_aim_active: bool = false
 var _mobile_aim_dir: Vector2 = Vector2.RIGHT
+var _mobile_aim_dist: float = 4.5
 var _mobile_manual_drag: bool = false
 var _mobile_drag_mag: float = 0.0
 var _mobile_atk_held: bool = false
@@ -156,6 +157,10 @@ var _batch_stats: Dictionary = {}
 var _cull_acc: float = 0.0
 var _atmo_acc: float = 0.0
 var _frame_tick: int = 0
+var _hud_prev_time_txt: String = ""
+var _hud_prev_hp_key: String = ""
+var _hud_prev_mech_mode: int = -1
+var _hud_prev_mech_pct: int = -1
 
 # Controls & Aiming State (1:1 Combat Lab Parity!)
 var pc_scheme: String = "action" # "action" | "moba" | "hybrid"
@@ -438,13 +443,23 @@ func _ready() -> void:
 		_cache_cullable_world_nodes()
 		_cached_torch_lights.clear()
 		for grp_t in ["tier_torch_primary", "tier_torch_secondary"]:
+			var is_sec_t: bool = (grp_t == "tier_torch_secondary")
 			for nd_t in get_tree().get_nodes_in_group(grp_t):
 				if nd_t is OmniLight3D:
-					_cached_torch_lights.append(nd_t as OmniLight3D)
-		atmo_mgr = AtmoMgrScript.new()
-		atmo_mgr.name = "AtmosphereTimeManager"
-		add_child(atmo_mgr)
-		atmo_mgr.setup(world_env, sun_light, world_root, hub_pack)
+					var ol_t := nd_t as OmniLight3D
+					ol_t.set_meta("is_secondary_torch", is_sec_t)
+					var gpos_t: Vector3 = ol_t.global_position
+					ol_t.set_meta("pos2_xz", Vector2(gpos_t.x, gpos_t.z))
+					_cached_torch_lights.append(ol_t)
+		# Day-Night cycle disabled in Main Game per design (locked crisp sunlit Day -> cleaner visuals & lower CPU!)
+		atmo_mgr = null
+		if sun_light != null:
+			sun_light.rotation_degrees = Vector3(-46.0, 30.0, 0.0)
+			sun_light.light_color = Color(1.00, 0.93, 0.80)
+			sun_light.light_energy = 0.68
+		for gn_d in get_tree().get_nodes_in_group("tier_night_glow"):
+			if gn_d is Node3D:
+				(gn_d as Node3D).visible = false
 	else:
 		# ZERO-HUB WEB PLAYTEST: Skips 100% of Town Hub 3D buildings/trees/monsters -> saves ~126 MB RAM for iPhone 8!
 		hub_pack = {}
@@ -493,6 +508,7 @@ func _ready() -> void:
 	online_ws.gvg_state_changed.connect(_on_gvg_state_changed)
 	online_ws.gvg_warp_requested.connect(_on_gvg_warp_requested)
 	online_ws.ally_heal_received.connect(_on_ally_heal_received)
+	online_ws.party_aura_received.connect(_on_party_aura_received)
 	online_ws.peer_left.connect(_on_remote_peer_left)
 	online_ws.auto_connect_if_web()
 	_gvg_arena_pack = GvgArenaBuilderScript.build_gvg_arena(world_root)
@@ -529,11 +545,11 @@ func _ready() -> void:
 			cam_pivot.rotation_degrees = Vector3(cam_pitch_deg, cam_yaw_deg, 0.0)
 	var saved_tier: int = (1 if _is_flagship_mobile else (0 if (_is_low_end_gpu or is_mob_env) else 1)) if is_web_env else Gfx5Tier.load_saved_tier()
 	_apply_graphics_tier(saved_tier, false)
+	# Disable unused 2D/3D Physics Servers on BOTH Desktop & Web (100% pure analytical CombatSim -> 0.00ms physics tick!)
+	Engine.physics_ticks_per_second = 15
+	PhysicsServer3D.set_active(false)
+	PhysicsServer2D.set_active(false)
 	if _web_pvp_mode:
-		# Disable unused 2D/3D Physics Servers (100% pure analytical CombatSim -> 0.00ms physics tick!)
-		Engine.physics_ticks_per_second = 15
-		PhysicsServer3D.set_active(false)
-		PhysicsServer2D.set_active(false)
 		# Single-FBO Direct Render on WebGL2 (JS DPR handles 0.78/0.85/1.0 canvas sizing -> zero 2nd upscale FBO pass!)
 		if get_viewport() != null:
 			get_viewport().scaling_3d_scale = 1.00
@@ -711,7 +727,38 @@ func _update_hero_xray_occlusion(hpos3: Vector3, in_mech_now: bool, dt: float) -
 				break
 		if occluded:
 			break
-	var target_a: float = 1.0 if occluded else 0.0
+	var crowd_occ: bool = false
+	if not occluded and bool(sim.hero.get("alive", true)):
+		var hp2: Vector2 = sim.hero["pos"] as Vector2
+		var cam_fwd_2d := Vector2(cam_back_dir.x, cam_back_dir.z).normalized()
+		var close_cnt: int = 0
+		if online_ws != null:
+			for rp_v in online_ws.remote_players.values():
+				if rp_v is Dictionary:
+					var rp_d: Dictionary = rp_v as Dictionary
+					if not bool(rp_d.get("alive", true)):
+						continue
+					var dv: Vector2 = (rp_d["pos"] as Vector2) - hp2
+					var d2: float = dv.length_squared()
+					if float(rp_d.get("mech_active_t", 0.0)) > 0.0 and d2 <= 4.8 and dv.dot(cam_fwd_2d) > -0.15:
+						crowd_occ = true
+						break
+					if d2 <= 3.6 and dv.dot(cam_fwd_2d) > -0.18:
+						crowd_occ = true
+						break
+		if not crowd_occ:
+			for m in sim.monsters:
+				if not bool(m.get("alive", false)):
+					continue
+				var dv_m: Vector2 = (m["pos"] as Vector2) - hp2
+				var d2_m: float = dv_m.length_squared()
+				if str(m.get("category", "")) == "boss" and d2_m <= 4.8 and dv_m.dot(cam_fwd_2d) > -0.15:
+					crowd_occ = true
+					break
+				if d2_m <= 3.24 and dv_m.dot(cam_fwd_2d) > -0.15:
+					crowd_occ = true
+					break
+	var target_a: float = 1.0 if occluded else (0.94 if crowd_occ else 0.0)
 	_hero_xray_alpha = lerpf(_hero_xray_alpha, target_a, minf(1.0, dt * 14.0))
 	if _hero_xray_alpha < 0.01:
 		_hero_xray_alpha = 0.0
@@ -1341,33 +1388,29 @@ void fragment() {
 	// UV.x -> X (-1..1), UV.y -> Z (-1..1), forward is +Z (p.y > 0)
 	vec2 p = UV * 2.0 - 1.0;
 	float r = length(p);
-	if (r > 1.0 || r < 0.02) {
-		discard;
-	}
+	if (r > 1.0 || r < 0.02) { discard; }
 	float ang = abs(atan(p.x, p.y));
-	if (ang > half_arc + 0.04) {
-		discard;
-	}
-	float in_cone = smoothstep(half_arc + 0.02, half_arc - 0.015, ang);
-	float arc_edge = smoothstep(0.055, 0.0, abs(r - 0.96)) * in_cone;
-	float side_dist = abs(ang - half_arc) * max(r, 0.15);
-	float side_edge = smoothstep(0.042, 0.0, side_dist) * smoothstep(1.0, 0.96, r);
-	float rim = max(arc_edge, side_edge);
-	float wave_r = 0.22 + wave_u * 0.74;
-	float wave = smoothstep(0.045, 0.0, abs(r - wave_r)) * in_cone * (1.0 - wave_u) * 0.55;
-	float center_l = smoothstep(0.020, 0.0, abs(p.x)) * step(0.0, p.y) * smoothstep(1.0, 0.96, r) * 0.34;
-	float fill = in_cone * smoothstep(1.0, 0.96, r) * 0.17;
-	float al = clamp(fill + rim * 0.74 + wave + center_l, 0.0, 0.85);
-	if (al <= 0.004) {
-		discard;
-	}
-	vec3 rgb = mix(col_line.rgb, vec3(1.0, 0.98, 0.90), clamp(rim * 0.45 + wave * 0.75 + center_l, 0.0, 1.0));
-	ALBEDO = rgb;
+	if (ang > half_arc + 0.06) { discard; }
+	float in_cone = smoothstep(half_arc + 0.015, half_arc - 0.012, ang);
+	float arc_d = abs(r - 0.945);
+	float side_d = abs(ang - half_arc) * max(r, 0.16);
+	float rim_d = min(arc_d + (1.0 - in_cone) * 0.5, side_d + step(0.975, r) * 0.5);
+	float dark_halo = smoothstep(0.085, 0.036, rim_d) * smoothstep(1.0, 0.965, r);
+	float core_rim = smoothstep(0.044, 0.012, rim_d) * smoothstep(0.985, 0.955, r);
+	float wave_r = 0.18 + wave_u * 0.76;
+	float wave = smoothstep(0.048, 0.0, abs(r - wave_r)) * in_cone * (1.0 - wave_u * 0.65) * 0.46;
+	float center_l = smoothstep(0.020, 0.0, abs(p.x)) * step(0.0, p.y) * smoothstep(0.97, 0.93, r) * 0.42;
+	float fill = in_cone * smoothstep(0.96, 0.92, r) * 0.18;
+	float al = clamp(max(fill + wave + center_l, max(dark_halo * 0.62, core_rim * 0.92)), 0.0, 0.92);
+	if (al <= 0.005) { discard; }
+	vec3 bright_c = mix(col_line.rgb, vec3(1.0, 0.99, 0.92), clamp(core_rim * 0.48 + wave * 0.70 + center_l * 0.55, 0.0, 1.0));
+	ALBEDO = mix(vec3(0.03, 0.05, 0.09), bright_c, clamp(fill * 2.5 + core_rim * 1.15 + wave * 1.4 + center_l * 1.4, 0.0, 1.0));
 	ALPHA = al;
 }
 """
 		_aim_cone_mat = ShaderMaterial.new()
 		_aim_cone_mat.shader = sh_cone
+		_aim_cone_mat.render_priority = 3
 		_aim_cone_mi = MeshInstance3D.new()
 		var pm_co := PlaneMesh.new()
 		pm_co.size = Vector2(2.0, 2.0)
@@ -1381,7 +1424,7 @@ void fragment() {
 		sh_line.code = """
 shader_type spatial;
 render_mode blend_mix, depth_draw_never, cull_disabled, unshaded;
-uniform vec4 col_line : source_color = vec4(0.32, 0.94, 1.0, 1.0);
+uniform vec4 col_line : source_color = vec4(0.22, 0.92, 1.0, 1.0);
 uniform float wave_u = 0.0;
 void fragment() {
 	// UV.x: -1..1 width, UV.y: 0=start(hero) -> 1=tip(+Z)
@@ -1390,26 +1433,27 @@ void fragment() {
 	float is_tip = step(0.84, y);
 	float tip_u = (y - 0.84) / 0.16;
 	float max_x = mix(0.76, max(0.02, 1.0 - tip_u), is_tip);
-	if (x > max_x + 0.04) {
-		discard;
-	}
-	float inside = smoothstep(max_x + 0.02, max_x - 0.04, x);
-	float edge = smoothstep(0.08, 0.0, abs(x - max_x)) * smoothstep(0.0, 0.03, y);
-	float end_edge = smoothstep(0.03, 0.0, abs(y - 0.02)) * inside;
-	float chev_v = fract(y * 3.0 - wave_u * 1.5 - x * 0.45);
-	float chev = smoothstep(0.14, 0.0, abs(chev_v - 0.5)) * (1.0 - is_tip) * inside * 0.48;
-	float tip_fill = is_tip * inside * 0.48;
-	float al = clamp(inside * 0.16 + max(edge, end_edge) * 0.72 + chev + tip_fill, 0.0, 0.86);
-	if (al <= 0.004) {
-		discard;
-	}
-	vec3 rgb = mix(col_line.rgb, vec3(1.0, 0.98, 0.90), clamp(edge * 0.45 + chev * 0.8 + tip_fill * 0.4, 0.0, 1.0));
-	ALBEDO = rgb;
+	if (x > max_x + 0.09) { discard; }
+	float inside = smoothstep(max_x + 0.015, max_x - 0.03, x);
+	float edge_d = abs(x - max_x);
+	float end_d = abs(y - 0.02);
+	float dark_halo = max(smoothstep(0.14, 0.06, edge_d), smoothstep(0.06, 0.025, end_d) * inside);
+	float core_edge = max(smoothstep(0.075, 0.020, edge_d) * smoothstep(0.0, 0.025, y), smoothstep(0.028, 0.008, end_d) * inside);
+	float chev_v = fract(y * 3.2 - wave_u * 1.6 - x * 0.48);
+	float chev = smoothstep(0.15, 0.02, abs(chev_v - 0.5)) * (1.0 - is_tip) * inside * 0.52;
+	float center_l = smoothstep(0.055, 0.015, x) * inside * 0.28;
+	float tip_fill = is_tip * inside * 0.42;
+	float fill = inside * 0.18;
+	float al = clamp(max(fill + chev + tip_fill + center_l, max(dark_halo * 0.60, core_edge * 0.92)), 0.0, 0.92);
+	if (al <= 0.005) { discard; }
+	vec3 bright_c = mix(col_line.rgb, vec3(1.0, 0.99, 0.92), clamp(core_edge * 0.46 + chev * 0.72 + tip_fill * 0.45, 0.0, 1.0));
+	ALBEDO = mix(vec3(0.03, 0.05, 0.09), bright_c, clamp(fill * 2.5 + core_edge * 1.15 + chev * 1.4 + tip_fill * 1.2 + center_l, 0.0, 1.0));
 	ALPHA = al;
 }
 """
 		_aim_line_mat = ShaderMaterial.new()
 		_aim_line_mat.shader = sh_line
+		_aim_line_mat.render_priority = 3
 		_aim_line_mi = MeshInstance3D.new()
 		var pm_ln := PlaneMesh.new()
 		pm_ln.size = Vector2(1.0, 1.0)
@@ -1423,32 +1467,35 @@ void fragment() {
 		sh_circ.code = """
 shader_type spatial;
 render_mode blend_mix, depth_draw_never, cull_disabled, unshaded;
-uniform vec4 col_line : source_color = vec4(1.0, 0.56, 0.18, 1.0);
+uniform vec4 col_line : source_color = vec4(0.22, 0.92, 1.0, 1.0);
 uniform float wave_u = 0.0;
 uniform float show_cross = 0.0;
 void fragment() {
 	vec2 p = UV * 2.0 - 1.0;
 	float r = length(p);
-	if (r > 1.0) {
-		discard;
-	}
+	if (r > 1.0) { discard; }
 	float ang = atan(p.y, p.x);
-	float rim = smoothstep(0.055, 0.0, abs(r - 0.94));
-	float w_r = 0.25 + wave_u * 0.68;
-	float wave = smoothstep(0.045, 0.0, abs(r - w_r)) * (1.0 - wave_u) * 0.50;
-	float cross_m = pow(max(0.0, cos(ang * 4.0 + 0.785398)), 16.0) * smoothstep(0.98, 0.90, r) * smoothstep(0.50, 0.60, r) * show_cross * 0.62;
-	float fill = smoothstep(0.95, 0.90, r) * 0.16;
-	float al = clamp(fill + rim * 0.76 + wave + cross_m, 0.0, 0.85);
-	if (al <= 0.004) {
-		discard;
-	}
-	vec3 rgb = mix(col_line.rgb, vec3(1.0, 0.98, 0.90), clamp(rim * 0.45 + wave * 0.75 + cross_m * 0.6, 0.0, 1.0));
-	ALBEDO = rgb;
+	float rim_d = abs(r - 0.935);
+	float dark_halo = smoothstep(0.088, 0.038, rim_d);
+	float core_rim = smoothstep(0.046, 0.012, rim_d);
+	float w_r = 0.20 + wave_u * 0.72;
+	float wave = smoothstep(0.046, 0.0, abs(r - w_r)) * (1.0 - wave_u * 0.65) * 0.44;
+	float outer_ticks = pow(max(0.0, cos(ang * 4.0 + 0.785398)), 18.0) * smoothstep(0.96, 0.90, r) * smoothstep(0.56, 0.64, r) * show_cross * 0.65;
+	float cx = smoothstep(0.028, 0.008, abs(p.x)) * smoothstep(0.22, 0.16, abs(p.y));
+	float cy = smoothstep(0.028, 0.008, abs(p.y)) * smoothstep(0.22, 0.16, abs(p.x));
+	float center_cross = max(cx, cy) * show_cross * 0.85;
+	float center_dot = smoothstep(0.055, 0.025, r) * show_cross * 0.85;
+	float fill = smoothstep(0.94, 0.89, r) * 0.18;
+	float al = clamp(max(fill + wave + outer_ticks + center_cross + center_dot, max(dark_halo * 0.62, core_rim * 0.92)), 0.0, 0.92);
+	if (al <= 0.005) { discard; }
+	vec3 bright_c = mix(col_line.rgb, vec3(1.0, 0.99, 0.92), clamp(core_rim * 0.46 + wave * 0.65 + outer_ticks * 0.6 + center_cross * 0.85 + center_dot, 0.0, 1.0));
+	ALBEDO = mix(vec3(0.03, 0.05, 0.09), bright_c, clamp(fill * 2.5 + core_rim * 1.15 + wave * 1.4 + outer_ticks + center_cross + center_dot, 0.0, 1.0));
 	ALPHA = al;
 }
 """
 		_aim_circle_mat = ShaderMaterial.new()
 		_aim_circle_mat.shader = sh_circ
+		_aim_circle_mat.render_priority = 3
 		_aim_circle_mi = MeshInstance3D.new()
 		var pm_ci := PlaneMesh.new()
 		pm_ci.size = Vector2(2.0, 2.0)
@@ -1462,20 +1509,25 @@ void fragment() {
 		sh_rng.code = """
 shader_type spatial;
 render_mode blend_mix, depth_draw_never, cull_disabled, unshaded;
-uniform vec4 col_line : source_color = vec4(1.0, 1.0, 1.0, 1.0);
+uniform vec4 col_line : source_color = vec4(0.86, 0.96, 1.0, 1.0);
 void fragment() {
 	vec2 p = UV * 2.0 - 1.0;
 	float r = length(p);
-	float rim = smoothstep(0.025, 0.0, abs(r - 0.97)) * 0.28;
-	if (rim <= 0.004) {
-		discard;
-	}
-	ALBEDO = col_line.rgb;
-	ALPHA = rim;
+	if (r > 1.0 || r < 0.90) { discard; }
+	float ang = atan(p.y, p.x);
+	float dash = smoothstep(-0.12, 0.15, sin(ang * 24.0));
+	float rim_d = abs(r - 0.965);
+	float dark_h = smoothstep(0.042, 0.016, rim_d) * dash * 0.50;
+	float core_r = smoothstep(0.022, 0.006, rim_d) * dash * 0.68;
+	float al = max(dark_h, core_r);
+	if (al <= 0.005) { discard; }
+	ALBEDO = mix(vec3(0.04, 0.06, 0.10), col_line.rgb, clamp(core_r * 1.6, 0.0, 1.0));
+	ALPHA = al;
 }
 """
 		_aim_range_mat = ShaderMaterial.new()
 		_aim_range_mat.shader = sh_rng
+		_aim_range_mat.render_priority = 2
 		_aim_range_mi = MeshInstance3D.new()
 		var pm_rg := PlaneMesh.new()
 		pm_rg.size = Vector2(2.0, 2.0)
@@ -1550,19 +1602,18 @@ void vertex() {
 void fragment() {
 	vec2 p = UV * 2.0 - 1.0;
 	float r = length(p);
-	float halo = exp(-r * r * 5.6) * 0.78 * smoothstep(1.0, 0.48, r);
-	float core = exp(-r * r * 34.0);
-	float c = cos(star_rot);
-	float s = sin(star_rot);
-	vec2 rp = vec2(p.x * c - p.y * s, p.x * s + p.y * c);
-	float ray_h = exp(-abs(rp.y) * 22.0 - abs(rp.x) * 3.1);
-	float ray_v = exp(-abs(rp.x) * 22.0 - abs(rp.y) * 3.1);
-	float star = (ray_h + ray_v) * smoothstep(0.98, 0.12, r) * (0.86 * star_boost);
-	float al = clamp(halo + core * 1.2 + star * 0.95, 0.0, 1.0) * alpha_mult;
+	if (r > 1.0) {
+		discard;
+	}
+	float pulse = 0.90 + 0.10 * sin(star_rot * 2.4);
+	float halo = exp(-r * r * 4.8) * 0.82 * (1.0 - smoothstep(0.45, 1.0, r));
+	float gem = exp(-r * r * 14.5) * 0.96 * pulse;
+	float core = exp(-r * r * 36.0) * 1.15;
+	float al = clamp(halo + gem * 0.65 + core * 0.85, 0.0, 1.0) * alpha_mult;
 	if (al <= 0.004) {
 		discard;
 	}
-	vec3 rgb = mix(col_main.rgb, vec3(1.0), clamp(core * 0.86 + star * 0.30, 0.0, 1.0));
+	vec3 rgb = mix(col_main.rgb, vec3(1.0), clamp(core * 0.82 + gem * 0.18, 0.0, 1.0));
 	ALBEDO = rgb;
 	ALPHA = al;
 }
@@ -1652,16 +1703,17 @@ void fragment() {
 		return
 
 	var wid: String = str(sim.hero.get("weapon_id", "cutlass"))
+	var gn: String = str(sim.hero.get("gender", "m"))
 	var hid: String = str(sim.hero.get("head_id", "ghost_hood"))
 	var cid: String = str(sim.hero.get("chest_id", "pirate_coat"))
 	var bid: String = str(sim.hero.get("boots_id", "captain_boots"))
 	var gplus: int = int(sim.hero.get("gear_plus", 0))
-	var hkey: String = "%s|%s|%s|%s|%d" % [wid, hid, cid, bid, gplus]
+	var hkey: String = "%s|%s|%s|%s|%s|%d" % [wid, gn, hid, cid, bid, gplus]
 	if _built_hero_key != hkey:
 		if not hero_human_pack.is_empty() and hero_human_pack.has("root"):
 			(hero_human_pack["root"] as Node3D).queue_free()
-		var arch: String = str(WEAPON_TO_HERO_ARCH.get(wid, "barbarian"))
-		hero_human_pack = RigLoader.build_hero_rig(arch, wid, gplus, hid, cid, bid)
+		var arch: String = RigLoader.get_hero_archetype(wid, gn)
+		hero_human_pack = RigLoader.build_hero_rig(arch, wid, gplus, hid, cid, bid, true, false)
 		if not hero_human_pack.is_empty():
 			var hr_nd: Node3D = hero_human_pack["root"] as Node3D
 			hero_anchor.add_child(hr_nd)
@@ -1765,7 +1817,7 @@ func _sync_hero_form_visibility() -> void:
 		var ch_r_v: float = float(sim.hero.get("charge_ratio", 0.0)) if aiming_slot >= 0 else 0.0
 		var show_mech_ring: bool = hero_alive_a and (show_mech or mg_val >= 100.0)
 		var show_ch_ring: bool = hero_alive_a and (aiming_slot >= 0) and (ch_r_v > 0.02)
-		var show_sh_dome: bool = hero_alive_a and (t_bast > 0.02 or t_anch > 0.02 or t_dr > 0.02 or sh_val > 1.0)
+		var show_sh_dome: bool = hero_alive_a and (sh_val <= 0.5) and (t_bast > 0.02 or t_anch > 0.02 or t_dr > 0.02)
 		var any_buff_a: bool = hero_alive_a and (t_bast > 0.02 or t_anch > 0.02 or t_dr > 0.02 or t_ls > 0.02 or t_fr > 0.02 or show_mech_ring or show_ch_ring or show_sh_dome)
 		hero_buff_auras_3d.visible = any_buff_a
 		if any_buff_a:
@@ -1904,7 +1956,8 @@ func _sync_hero_form_visibility() -> void:
 				var hpos_a: Vector2 = sim.hero["pos"] as Vector2
 				var helev_a: float = float(sim.hero.get("elev_y", 0.0))
 				var tpos_a: Vector2 = aim_d["pos"] as Vector2
-				var telev_a: float = Landmarks.sample_surface_y_sim(tpos_a, helev_a)
+				var in_gvg_aim: bool = online_ws != null and online_ws.gvg_active
+				var telev_a: float = GvgArenaBuilderScript.sample_arena_y(tpos_a) if in_gvg_aim else Landmarks.sample_surface_y_sim(tpos_a, helev_a)
 				var dir_a: Vector2 = (aim_d["dir"] as Vector2).normalized()
 				var rng_a: float = float(aim_d["range_eff"])
 				var rad_a: float = float(aim_d["rad_eff"])
@@ -1964,34 +2017,41 @@ func _sync_hero_form_visibility() -> void:
 					_aim_circle_mat.set_shader_parameter("wave_u", wave_a)
 					_aim_circle_mat.set_shader_parameter("show_cross", 1.0)
 
-	# Animate Real 3D Depth-Occluded Tight Orbiting Buff Orbs & Halo Ring (wraps cleanly BEHIND Human & Mech body!)
+	# Animate Real 3D Depth-Occluded Tight Orbiting Buff Orbs (Roulette Buffs in PvE + V4 5-Channel Party Aura Orbs everywhere!)
 	if hero_orbit_buffs_3d != null and hero_anchor != null:
 		hero_orbit_buffs_3d.position = hero_anchor.position
 		var roul = sim.roulette
-		var show_orbs: bool = (roul != null) and (not roul.active_buffs.is_empty()) and (not sim.gvg_sim.active) and bool(sim.hero.get("alive", true))
+		var alive_ob: bool = bool(sim.hero.get("alive", true))
+		var use_roul_orbs: bool = alive_ob and (roul != null) and (not roul.active_buffs.is_empty()) and (not sim.gvg_sim.active)
+		var pa_orb_cols: Array[Color] = []
+		if alive_ob and not use_roul_orbs:
+			if float(sim.hero.get("aura_blood_t", 0.0)) > 0.05: pa_orb_cols.append(Color(0.96, 0.26, 0.36))
+			if float(sim.hero.get("aura_aegis_t", 0.0)) > 0.05: pa_orb_cols.append(Color(0.68, 0.38, 0.96))
+			if float(sim.hero.get("aura_haste_t", 0.0)) > 0.05: pa_orb_cols.append(Color(0.24, 0.84, 0.96))
+			if float(sim.hero.get("aura_grace_t", 0.0)) > 0.05: pa_orb_cols.append(Color(0.24, 0.94, 0.56))
+			if float(sim.hero.get("aura_bastion_t", 0.0)) > 0.05: pa_orb_cols.append(Color(0.98, 0.80, 0.28))
+		var show_orbs: bool = use_roul_orbs or (not pa_orb_cols.is_empty())
 		hero_orbit_buffs_3d.visible = show_orbs
 		if show_orbs:
-			var n_orbs: int = mini(roul.active_buffs.size(), _orbit_buff_slots.size())
+			var n_orbs: int = mini(roul.active_buffs.size() if use_roul_orbs else pa_orb_cols.size(), _orbit_buff_slots.size())
 			var min_lv: int = 3
-			for oi in range(n_orbs):
-				var lv_chk: int = clampi(int(roul.active_buffs[oi].get("level", 1)), 1, 3)
-				if lv_chk < min_lv:
-					min_lv = lv_chk
-			var is_all_7: bool = (n_orbs >= 7)
+			if use_roul_orbs:
+				for oi in range(n_orbs):
+					var lv_chk: int = clampi(int(roul.active_buffs[oi].get("level", 1)), 1, 3)
+					if lv_chk < min_lv:
+						min_lv = lv_chk
+			else:
+				min_lv = 1
+			var is_all_7: bool = use_roul_orbs and (n_orbs >= 7)
 			var ring_tier: int = min_lv if is_all_7 else 1
-			# Compact waist-height orbit (~22% tighter!) for BOTH Human and Mech — clothes & face stay crystal clear!
 			var orb_r: float = 0.68 if is_all_7 else (0.64 if n_orbs >= 4 else 0.60)
 			var base_y: float = 0.56 if show_mech else 0.42
 			var spd_a: float = (1.85 + float(ring_tier - 1) * 0.22) if is_all_7 else (2.05 if n_orbs >= 4 else 2.30)
-			# 100% flat horizontal orbit parallel to the ground plane!
 			hero_orbit_buffs_3d.rotation_degrees = Vector3.ZERO
-
-			# Keep white connecting torus rings hidden so all 7 vibrant jewel star-orbs stay crisp & separated (like 2-3 buffs!)
 			if _orbit_halo_ring != null:
 				_orbit_halo_ring.visible = false
 			if _orbit_halo_inner != null:
 				_orbit_halo_inner.visible = false
-
 			for si in range(_orbit_buff_slots.size()):
 				var slot: Dictionary = _orbit_buff_slots[si]
 				var nd: Node3D = slot["node"] as Node3D
@@ -2000,11 +2060,17 @@ func _sync_hero_form_visibility() -> void:
 					nd.visible = false
 					t_nd.visible = false
 					continue
-				var entry: Dictionary = roul.active_buffs[si]
-				var bdef: Dictionary = entry["def"] as Dictionary
-				var oc: Color = bdef.get("col", Color(1.0, 0.84, 0.24)) as Color
-				var lv: int = clampi(int(entry.get("level", 1)), 1, 3)
-				var rem: float = float(entry.get("time_left", 0.0))
+				var oc: Color = Color(1.0, 0.84, 0.24)
+				var lv: int = 1
+				var rem: float = 9.0
+				if use_roul_orbs:
+					var entry: Dictionary = roul.active_buffs[si]
+					var bdef: Dictionary = entry["def"] as Dictionary
+					oc = bdef.get("col", oc) as Color
+					lv = clampi(int(entry.get("level", 1)), 1, 3)
+					rem = float(entry.get("time_left", 0.0))
+				else:
+					oc = pa_orb_cols[si]
 				var lv_sc: float = 1.0 + float(lv - 1) * 0.13
 				var blink_a: float = 0.96
 				if rem < 3.0:
@@ -2019,7 +2085,6 @@ func _sync_hero_form_visibility() -> void:
 				sm_o.set_shader_parameter("alpha_mult", blink_a)
 				sm_o.set_shader_parameter("star_rot", time_acc * 1.4 + float(si) * 0.9)
 				sm_o.set_shader_parameter("star_boost", 1.15 if (lv >= 2 or is_all_7) else 0.90)
-
 				t_nd.visible = true
 				t_nd.position = Vector3(0.0, oy, 0.0)
 				t_nd.rotation.y = -cur_a
@@ -2361,12 +2426,14 @@ func _build_clean_hud() -> void:
 	btn_fullscreen = _make_top_btn("[เต็มจอ]", Color(1.00, 0.86, 0.32), _on_toggle_fullscreen)
 	btn_mobile     = _make_top_btn("โหมด RoV", Color(1.00, 0.78, 0.32), _on_toggle_mobile_rov)
 	btn_online     = _make_top_btn("ออฟไลน์", Color(0.34, 0.86, 1.00), _on_toggle_online)
+	btn_online.visible = _web_pvp_mode
 	btn_pvp        = _make_top_btn("Co-op", Color(0.36, 0.96, 0.62), _on_toggle_pvp_mode)
 	btn_pvp.visible = false
 	btn_ro         = _make_top_btn("สเตตัส [V]", Color(0.38, 0.86, 1.00), _on_toggle_ro_stats)
 	btn_lock       = _make_top_btn("ล็อก: ออโต้", Color(1.00, 0.38, 0.32), _on_toggle_auto_lock)
 	btn_ctrl       = _make_top_btn("แอ็กชัน", Color(0.38, 0.94, 0.66), _on_cycle_controls)
 	btn_time       = _make_top_btn("เวลา 12:15", Color(1.00, 0.84, 0.36), _on_cycle_time_mode)
+	btn_time.visible = false
 	btn_mute       = _make_top_btn("เสียง", Color(0.62, 0.72, 0.88), _on_toggle_mute)
 	btn_zoom_in    = _make_top_btn("ซูมเข้า (+)", Color(0.42, 0.94, 0.84), func(): _on_camera_pinch_zoom(0.84))
 	btn_zoom_out   = _make_top_btn("ซูมออก (-)", Color(0.42, 0.80, 0.98), func(): _on_camera_pinch_zoom(1.18))
@@ -2381,7 +2448,7 @@ func _build_clean_hud() -> void:
 	for b in [btn_class_pick, btn_gvg_room, btn_gvg_bots, btn_gvg_spec, btn_gvg_team, btn_weapon, btn_mech, btn_skin, btn_gfx, btn_fullscreen, btn_mobile, btn_online, btn_pvp, btn_zoom_in, btn_zoom_out, btn_ro, btn_lock, btn_ctrl, btn_time, btn_mute, btn_gm, btn_cam, btn_cam_reset, btn_gm_levelup]:
 		_menu_grid.add_child(b)
 
-	_class_picker_refs = GvgClassHudScript.build_class_picker_modal(ui_layer, _on_pick_class_role)
+	_class_picker_refs = GvgClassHudScript.build_class_picker_modal(ui_layer, _on_pick_class_role, _on_pick_hero_gender)
 	_pvp_warp_refs = GvgClassHudScript.build_pvp_warp_modal(ui_layer, _on_enter_gvg_from_portal, _on_open_class_picker)
 	_gvg_hud_refs = GvgClassHudScript.build_gvg_scoreboard(ui_layer)
 	_kill_banner_refs = GvgClassHudScript.build_kill_banner(ui_layer)
@@ -2516,7 +2583,7 @@ func _build_clean_hud() -> void:
 			[-1, "LMB", "โจมตี"],
 			[ 0, "RMB", "สกิล 1"],
 			[ 1, "Shf", "สกิล 2"],
-			[ 4, "Q",   "เกราะ"],
+			[ 4, "E",   "เสื้อ"],
 			[ 5, "Spc", "พุ่ง"],
 			[ 6, "F",   "ยา"],
 		]
@@ -2764,7 +2831,7 @@ func _build_clean_hud() -> void:
 		lbl_hp.add_theme_constant_override("outline_size", 3)
 		hp_bg.add_child(lbl_hp)
 
-		# Row C: Strictly 6 Golden Combat Slots (`Normal`, `Q`, `E`, `Chest`, `Space Dash`, `Heal Potion`)!
+		# Row C: Clean 6-Slot Combat Bar (`Normal`, `Q`, `E`, `Chest [E]`, `Space Dash`, `Heal Potion`) + Mech `[R]`!
 		var slots_panel := Panel.new()
 		_slots_panel = slots_panel
 		slots_panel.position = Vector2(18, 57); slots_panel.size = Vector2(424, 66)
@@ -2775,7 +2842,7 @@ func _build_clean_hud() -> void:
 			[-1, "LMB", "โจมตี"],
 			[ 0, "RMB", "สกิล 1"],
 			[ 1, "Shf", "สกิล 2"],
-			[ 4, "Q",   "เกราะ"],
+			[ 4, "E",   "เสื้อ"],
 			[ 5, "Spc", "พุ่งหลบ"],
 			[ 6, "F",   "ยาเลือด"],
 		]
@@ -3021,8 +3088,24 @@ func _close_all_modals() -> void:
 		_set_menu_open(false)
 
 
+var _window_focused: bool = true
+
+
+func _release_stuck_movement_keys() -> void:
+	const MOVE_KEYS: Array[int] = [KEY_W, KEY_A, KEY_S, KEY_D, KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT, KEY_Q, KEY_E, KEY_C, KEY_SPACE]
+	for k in MOVE_KEYS:
+		if Input.is_physical_key_pressed(k) or Input.is_key_pressed(k):
+			var ev := InputEventKey.new()
+			ev.keycode = k
+			ev.physical_keycode = k
+			ev.pressed = false
+			ev.echo = false
+			Input.parse_input_event(ev)
+	Input.flush_buffered_events()
+
+
 func _clear_all_held_inputs() -> void:
-	## Prevents sticky walk / stuck buttons when opening Menu, opening Modals, warping, or losing browser tab focus!
+	## Prevents sticky walk / stuck buttons when opening Menu, opening Modals, warping, or losing window/tab focus!
 	lmb_walk_held = false
 	rmb_walk_held = false
 	_mobile_atk_held = false
@@ -3035,10 +3118,15 @@ func _clear_all_held_inputs() -> void:
 	if mobile_rov != null:
 		mobile_rov._reset_all_touches()
 		mobile_rov.queue_redraw()
+	_release_stuck_movement_keys()
 
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
+		_window_focused = false
+		_clear_all_held_inputs()
+	elif what == NOTIFICATION_APPLICATION_FOCUS_IN or what == NOTIFICATION_WM_WINDOW_FOCUS_IN:
+		_window_focused = true
 		_clear_all_held_inputs()
 
 
@@ -3184,24 +3272,24 @@ func _refresh_hotbar_labels() -> void:
 	var e_sk: Dictionary = skills[1] if skills.size() > 1 else {}
 
 	var key_labels: Array = (
-		["LMB", "RMB", "Shf", "Q", "Spc", "F"] if pc_scheme == "action" else (
+		["LMB", "RMB", "Shf", "E", "Spc", "F"] if pc_scheme == "action" else (
 		["RMB", "Q",   "W",   "E", "Spc", "D"] if pc_scheme == "moba" else
 		["LMB", "Q",   "E",   "C", "Spc", "F"])
 	)
 	if hint_lbl != null:
 		if _web_pvp_mode:
 			if pc_scheme == "action":
-				hint_lbl.text = "WASD=เดิน | ซ้าย=ตี | ขวา/Shift=สกิล | [R]=หุ่นรูน | ลูกกลิ้ง=ซูม"
+				hint_lbl.text = "WASD=เดิน | ซ้าย=ตี | ขวา/Shift=สกิล | E=เสื้อ | [R]=หุ่นรูน | ลูกกลิ้ง=ซูม"
 			elif pc_scheme == "moba":
-				hint_lbl.text = "ขวา=เดิน/ตี | Q/W=สกิล | E=เกราะ | D=ยา | [R]=หุ่นรูน | ลูกกลิ้ง=ซูม"
+				hint_lbl.text = "ขวา=เดิน/ตี | Q/W=สกิล | E=เสื้อ | D=ยา | [R]=หุ่นรูน | ลูกกลิ้ง=ซูม"
 			else:
-				hint_lbl.text = "WASD/คลิก=เดิน | Q/E=สกิล | C=เกราะ | F=ยา | [R]=หุ่นรูน | ลูกกลิ้ง=ซูม"
+				hint_lbl.text = "WASD/คลิก=เดิน | Q/E=สกิล | C=เสื้อ | F=ยา | [R]=หุ่นรูน | ลูกกลิ้ง=ซูม"
 		elif pc_scheme == "action":
-			hint_lbl.text = "WASD=เดิน | ซ้าย=ตี | ขวา/Shift=สกิล | [R]=หุ่นรูน | [E]=วาป | [V]=สเตตัส"
+			hint_lbl.text = "WASD=เดิน | ซ้าย=ตี | ขวา/Shift=สกิล | E=เสื้อ/วาป | [R]=หุ่นรูน | [V]=สเตตัส"
 		elif pc_scheme == "moba":
-			hint_lbl.text = "ขวา=เดิน/ตี | Q/W=สกิล | E=เกราะ/วาป | D=ยา | [R]=หุ่นรูน | [V]=สเตตัส"
+			hint_lbl.text = "ขวา=เดิน/ตี | Q/W=สกิล | E=เสื้อ/วาป | D=ยา | [R]=หุ่นรูน | [V]=สเตตัส"
 		else:
-			hint_lbl.text = "WASD/คลิก=เดิน | Q/E=สกิล | C=เกราะ | F=ยา | [R]=หุ่นรูน | [V]=สเตตัส"
+			hint_lbl.text = "WASD/คลิก=เดิน | Q/E=สกิล | C=เสื้อ | F=ยา | [R]=หุ่นรูน | [V]=สเตตัส"
 
 	var base_w_icon: String = "na_cutlass"
 	if in_mech:
@@ -3239,11 +3327,12 @@ func _refresh_hotbar_labels() -> void:
 			"shotgun_bot": mech_na_lbl = "เคียวหุ่น"
 			"plasma_trooper": mech_na_lbl = "สไนเปอร์"
 			"arcane_orb": mech_na_lbl = "ลำแสงรูน"
+	var c_sk_d: Dictionary = cdef.get("skill", {}) as Dictionary
 	var short_names: Array = [
 		mech_na_lbl,
 		"สกิล 1" if _web_pvp_mode else str(q_sk.get("name_th", "สกิล 1")).substr(0, 8),
 		"สกิล 2" if _web_pvp_mode else str(e_sk.get("name_th", "สกิล 2")).substr(0, 8),
-		"เกราะ",
+		str(c_sk_d.get("name_th", "เสื้อ")).substr(0, 8),
 		"พุ่ง" if bool(bdef.get("is_dash", true)) else "บูท",
 		"ยา",
 	]
@@ -3365,6 +3454,12 @@ func _on_cycle_time_mode() -> void:
 
 
 func _on_toggle_gm() -> void:
+	if online_ws != null and (online_ws.gvg_active or online_ws.pvp_enabled):
+		gm_mode = false
+		sim.free_cast_mode = false
+		sim.hero["gm_invincible"] = false
+		_show_toast("[!] ห้ามเปิดโหมด GM ในสนาม PvP/GvG ออนไลน์!", 2.6)
+		return
 	gm_mode = not gm_mode
 	sim.free_cast_mode = gm_mode
 	btn_gm.text = "GM: เปิด" if gm_mode else "โหมด GM"
@@ -3496,7 +3591,7 @@ func _on_camera_pinch_zoom(scale_ratio: float) -> void:
 	elif online_ws != null and online_ws.gvg_active and online_ws.my_spectator:
 		target_ortho_size = clampf(target_ortho_size * scale_ratio, CAM_ORTHO_NORMAL_MIN, 24.0)
 	elif online_ws != null and online_ws.gvg_active:
-		target_ortho_size = clampf(target_ortho_size * scale_ratio, CAM_ORTHO_NORMAL_MIN, 14.0)
+		target_ortho_size = clampf(target_ortho_size * scale_ratio, CAM_ORTHO_NORMAL_MIN, CAM_ORTHO_NORMAL_MAX)
 	else:
 		target_ortho_size = clampf(target_ortho_size * scale_ratio, CAM_ORTHO_NORMAL_MIN, CAM_ORTHO_NORMAL_MAX)
 	_cull_acc = 9.0
@@ -3528,28 +3623,41 @@ func _on_toggle_online() -> void:
 func _on_open_class_picker() -> void:
 	_close_all_modals()
 	if _class_picker_refs.has("root"):
-		GvgClassHudScript.refresh_class_picker_active(_class_picker_refs, str(sim.hero.get("weapon_id", "cutlass")))
+		GvgClassHudScript.refresh_class_picker_active(_class_picker_refs, str(sim.hero.get("weapon_id", "cutlass")), str(sim.hero.get("gender", "m")))
 		(_class_picker_refs["root"] as Control).visible = true
 	if audio_mgr != null:
 		audio_mgr.play_sfx("ui_click")
 
 
+func _on_pick_hero_gender(gn: String) -> void:
+	sim.hero["gender"] = "f" if gn == "f" else "m"
+	_build_hero_and_pet_3d()
+	GvgClassHudScript.refresh_class_picker_active(_class_picker_refs, str(sim.hero.get("weapon_id", "cutlass")), str(sim.hero.get("gender", "m")))
+	if audio_mgr != null:
+		audio_mgr.play_sfx("ui_click")
+
+
 func _apply_equalized_pvp_stats(refill_hp: bool = true) -> void:
-	## Competitive Fair PvP/GvG Equalization: ALL real players & bots locked to Lv.20 + Tier 1 (+0) Gear via identical EquipmentRegistry math!
+	## Competitive Fair PvP/GvG Equalization: ALL players & bots locked to Lv.1 / RO Stats = 1 / Tier 1 +0 (1:1 Arena & Server)!
+	gm_mode = false
+	sim.free_cast_mode = false
+	sim.hero["gm_invincible"] = false
+	sim.hero["pvp_equalized"] = true
+	sim.online_arena_mode = true
+	if sim.ro_stats != null:
+		sim.ro_stats.force_all_ones = true
 	var w_id: String = str(sim.hero.get("weapon_id", "cutlass"))
 	var h_id: String = str(sim.hero.get("head_id", "ghost_hood"))
 	var c_id: String = str(sim.hero.get("chest_id", "pirate_coat"))
 	var b_id: String = str(sim.hero.get("boots_id", "captain_boots"))
 	var p_id: String = str(sim.hero.get("pet_id", "clockwork_parrot"))
 	var st: Dictionary = EquipReg.compute_loadout_stats(w_id, h_id, c_id, b_id, 1, 0, p_id)
-	const PVP_LV_HP: int = 228 # (Lv.20 - 1) * 12
-	const PVP_LV_ATK: float = 22.8 # (Lv.20 - 1) * 1.2
-	var eq_mhp: int = int(round(float(int(st["max_hp"]) + PVP_LV_HP) * 1.12))
+	var eq_mhp: int = maxi(1, int(st["max_hp"]))
 	sim.hero["max_hp"] = eq_mhp
 	sim.hero["hp"] = eq_mhp if refill_hp else mini(eq_mhp, maxi(1, int(sim.hero.get("hp", eq_mhp))))
-	sim.hero["dmg"] = float(st.get("dmg", 70.0)) + PVP_LV_ATK
+	sim.hero["dmg"] = float(st.get("dmg", 30.0))
 	sim.hero["armor"] = float(st.get("armor", 50.0))
-	sim.hero["move_spd"] = float(st.get("move_spd", 5.8))
+	sim.hero["move_spd"] = float(st.get("move_spd", 2.0))
 	sim.hero["crit_chance"] = float(st.get("crit_chance", 0.12))
 	sim.hero["cdr"] = float(st.get("cdr", 0.0))
 	sim.hero["atk_range"] = float(st.get("atk_range", 2.0))
@@ -3558,7 +3666,7 @@ func _apply_equalized_pvp_stats(refill_hp: bool = true) -> void:
 	sim.hero["gear_plus"] = 0
 	sim.hero["forge_lv"] = 0
 	sim.hero["tier"] = 1
-	sim.hero["pvp_eq_lv"] = 20
+	sim.hero["pvp_eq_lv"] = 1
 
 
 func _sync_gvg_menu_buttons() -> void:
@@ -3772,6 +3880,24 @@ func _on_ally_heal_received(center: Vector2, rad: float, pct: float) -> void:
 	sim._spawn_dmg_num(hpos, "+%d" % add_hp, Color(0.28, 1.0, 0.54), false, false, "heal")
 	if audio_mgr != null:
 		audio_mgr.play_sfx("heal")
+
+
+func _on_party_aura_received(cid: String, center: Vector2, rad: float) -> void:
+	if online_ws == null or online_ws.my_spectator or not bool(sim.hero.get("alive", true)):
+		return
+	var hpos: Vector2 = sim.hero["pos"] as Vector2
+	if hpos.distance_to(center) <= rad + 0.35:
+		if sim.apply_chest_party_aura(sim.hero, cid):
+			var aura_col: Color = Color(0.96, 0.24, 0.34)
+			if cid == "brass_plate": aura_col = Color(0.70, 0.38, 0.96)
+			elif cid == "talisman_robe": aura_col = Color(0.24, 0.84, 0.96)
+			elif cid == "herbal_coat": aura_col = Color(0.24, 0.96, 0.56)
+			elif cid == "bastion_cuirass": aura_col = Color(0.98, 0.80, 0.28)
+			sim._push_skill_vfx({
+				"kind": "party_aura_wave", "style": cid, "from": hpos, "to": hpos,
+				"radius": 2.4, "col": aura_col, "owner_uid": int(sim.hero.get("uid", 0)),
+				"life": 0.48, "max_life": 0.48, "_net_sent": true,
+			})
 
 
 func _on_toggle_pvp_mode() -> void:
@@ -4234,7 +4360,7 @@ func _on_remote_vfx_received(peer_id: int, vd: Dictionary) -> void:
 				"whirlwind": sfx_key = "sword_e"
 				"chain_pull": sfx_key = "scythe_q_throw"
 				"rifle_rain", "bullet_rain": sfx_key = "explosion"
-				"rifle_shot", "sonic_shot": sfx_key = "rifle_na"
+				"rifle_shot", "sonic_shot", "rail_shot": sfx_key = "rifle_q" if raw_kind in ["rail_shot", "sonic_shot"] else "rifle_na"
 				"vortex", "crescent_q": sfx_key = "staff_q"
 				"heal_pulse", "heal_zone": sfx_key = "heal"
 				"mech_burst": sfx_key = "mech_boom"
@@ -4290,16 +4416,37 @@ func _on_remote_vfx_received(peer_id: int, vd: Dictionary) -> void:
 			return
 	# Normalize dedicated server VFX aliases to exact AnimeSkillVfx3D kinds & push via sim._push_skill_vfx() (assigns vid > 0!)
 	var mapped_kind: String = raw_kind
+	var arc_deg_v: float = 78.0
+	var is_rail_v: bool = false
 	match raw_kind:
-		"rifle_rain": mapped_kind = "bullet_rain"
-		"rifle_shot": mapped_kind = "sonic_shot"
+		"rifle_rain": mapped_kind = "grenade_lob"
+		"rifle_shot":
+			mapped_kind = "sonic_shot"
+			arc_deg_v = 0.0
+		"rail_shot", "sonic_shot":
+			mapped_kind = "sonic_shot"
+			arc_deg_v = 0.0
+			is_rail_v = true
 		"hammer_slam": mapped_kind = "earth_shatter"
-	var dur_v: float = 0.72 if mapped_kind in ["whirlwind", "vortex", "bullet_rain", "mech_burst"] else 0.56
+	var dur_v: float = 0.72 if mapped_kind in ["whirlwind", "vortex", "mech_burst"] else (1.80 if mapped_kind == "grenade_lob" else (0.24 if raw_kind == "rifle_shot" else (0.58 if is_rail_v else 0.56)))
+	var vfx_style: String = ""
+	if mapped_kind == "chest_pulse":
+		var sn_lo: String = sk_nm_in.to_lower()
+		if "blood" in sn_lo: vfx_style = "lifesteal"
+		elif "aegis" in sn_lo or "reflect" in sn_lo: vfx_style = "paladin_reflect"
+		elif "overdrive" in sn_lo or "rune" in sn_lo: vfx_style = "frenzy"
+		elif "bastion" in sn_lo or "fortress" in sn_lo: vfx_style = "bastion_taunt"
+	elif mapped_kind == "heal_pulse":
+		var sn_lo_h: String = sk_nm_in.to_lower()
+		if "sanctuary" in sn_lo_h: vfx_style = "sanctuary"
+		elif "saint" in sn_lo_h or "stride" in sn_lo_h: vfx_style = "saint_stride"
+		elif "surge" in sn_lo_h: vfx_style = "blood_surge"
+		elif "potion" in sn_lo_h or "vitality" in sn_lo_h: vfx_style = "potion"
 	sim._push_skill_vfx({
-		"kind": mapped_kind,
+		"kind": mapped_kind, "style": vfx_style,
 		"from": fp, "to": tp, "pos": tp, "dir": dir_v,
-		"radius": rad, "arc_deg": 78.0, "muzzle_y": 0.64,
-		"rain_dur": 0.48, "zone_dur": 0.68, "flight_dur": 0.30,
+		"radius": rad, "arc_deg": arc_deg_v, "is_railshot": is_rail_v, "muzzle_y": 0.64,
+		"rain_dur": 0.48, "zone_dur": 1.46 if mapped_kind == "grenade_lob" else 0.68, "flight_dur": 0.34 if mapped_kind == "grenade_lob" else 0.30,
 		"col": col, "is_mech": is_m_v,
 		"life": dur_v, "max_life": dur_v, "owner_uid": -999,
 		"remote_mirror": true, "remote_human": is_human_vfx, "remote_bot": not is_human_vfx, "_net_sent": true,
@@ -4365,8 +4512,10 @@ func _on_pvp_hit_received(attacker_id: int, dmg: float, is_crit: bool, cc_type: 
 		return
 	if not bool(sim.hero.get("alive", true)) or bool(sim.hero.get("gm_invincible", false)):
 		return
-	# Stamp last_combat_t on EVERY incoming PvP hit -> fixes standing-still full-HP regen bug!
+	# Stamp last_combat_t & combat_tag_t on EVERY incoming PvP hit -> fixes standing-still regen & disables OOC Breeze Trail!
 	sim.hero["last_combat_t"] = sim.sim_time
+	sim.hero["combat_tag_t"] = 2.5
+	sim.hero["on_breeze_trail"] = false
 	# PvP/GvG Perfect Dodge ("⚡ หลบพริบตา!"): dashing with [Space] through an enemy skill/attack rewards skill!
 	if float(sim.hero.get("iframe_t", 0.0)) > 0.0:
 		if float(sim.hero.get("perfect_dodge_cd", 0.0)) <= 0.0:
@@ -4391,28 +4540,33 @@ func _on_pvp_hit_received(attacker_id: int, dmg: float, is_crit: bool, cc_type: 
 				audio_mgr.play_sfx("perfect_dodge")
 		return
 	_last_pvp_attacker_id = attacker_id
-	# Physical Scythe/Harpoon Hook Pull on Human Victims! Yanks player right in front of the enemy hooker (2.5s Anti-Chain-Hook Immunity)!
-	if pull_pos.x > -500.0 and float(sim.hero.get("cc_immune_t", 0.0)) <= 0.0:
+	# Physical Scythe/Harpoon/Vortex Pull -> Smooth Ease-Out Slide (ZERO 1-frame teleport!) + 4.0s Anti-Ping-Pong Immunity!
+	if pull_pos.x > -500.0 and float(sim.hero.get("cc_immune_t", 0.0)) <= 0.0 and float(sim.hero.get("pull_imm_t", 0.0)) <= 0.0:
 		var prev_p: Vector2 = sim.hero["pos"] as Vector2
 		var clamped_p: Vector2 = pull_pos.clamp(GvgArenaBuilderScript.ARENA_MIN, GvgArenaBuilderScript.ARENA_MAX) if (online_ws != null and online_ws.gvg_active) else pull_pos
-		sim.hero["pos"] = clamped_p
-		sim.hero["move_target"] = Vector2(-1.0, -1.0)
-		sim.hero["cc_immune_t"] = maxf(float(sim.hero.get("cc_immune_t", 0.0)), 2.5)
-		sim._push_skill_vfx({
-			"kind": "chain_pull", "from": prev_p, "to": clamped_p,
-			"radius": 1.6, "col": Color(0.84, 0.46, 1.0),
-			"owner_uid": -999, "life": 0.34, "max_life": 0.34, "_net_sent": true,
-		})
-	# Real Equipment Armor Mitigation + Chest/Boots DR + Unique-Attacker Focus-Fire DR (55% Hard Cap) + 32% Single-Hit Burst Cap!
+		if sim.start_smooth_pull_to(sim.hero, clamped_p, 4.0):
+			sim.hero["move_target"] = Vector2(-1.0, -1.0)
+			_cancel_aiming()
+			sim._push_skill_vfx({
+				"kind": "chain_pull", "from": prev_p, "to": clamped_p,
+				"radius": 1.6, "col": Color(0.84, 0.46, 1.0),
+				"owner_uid": -999, "life": 0.42, "max_life": 0.42, "_net_sent": true,
+			})
+	# Real Equipment Armor Mitigation + V3 Active Chest/Boots DR + Unique-Attacker Focus-Fire DR (55% Hard Cap) + 32% Single-Hit Burst Cap!
 	var armor_val: float = maxf(0.0, float(sim.hero.get("armor", 50.0)))
+	if float(sim.hero.get("armor_break_t", 0.0)) > 0.0:
+		armor_val *= 0.78
 	var eff_dmg: float = maxf(1.0, dmg) * (100.0 / (100.0 + armor_val))
+	var is_ranged_p: bool = bool(sim.hero.get("is_ranged", false))
 	var tot_dr_p: float = 0.0
 	if float(sim.hero.get("buff_dr_t", 0.0)) > 0.0:
-		tot_dr_p += 0.29 # Brass Plate -29%
-	elif float(sim.hero.get("buff_bastion_t", 0.0)) > 0.0:
-		tot_dr_p += 0.34 # Bastion Cuirass -34%
+		tot_dr_p += 0.14 if is_ranged_p else 0.22 # Active Brass Plate Aegis Reflect V4
+	elif float(sim.hero.get("aura_aegis_t", 0.0)) > 0.0 and cc_type != "reflect":
+		tot_dr_p += 0.10 # V4 Ally Aegis Ward Aura -10% DR
 	if float(sim.hero.get("buff_anchor_t", 0.0)) > 0.0:
-		tot_dr_p += 0.20 # Iron Anchor Boots -20%
+		tot_dr_p += 0.10 if is_ranged_p else 0.20 # Iron Anchor Boots -20% (halved to -10% for ranged!)
+	if cc_type == "reflect" and ((float(sim.hero.get("buff_lifesteal_t", 0.0)) > 0.0 and not is_ranged_p) or float(sim.hero.get("aura_blood_t", 0.0)) > 0.0):
+		eff_dmg *= 0.50 # V4 Blood Frenzy & Blood Pact Aura resist 50% Reflect!
 	# Unique-Attacker Focus-Fire Protection: >= 3 DIFFERENT attackers within 1.8s grants +28% DR (never triggered by 1 player's multi-hit skill!)
 	var now_t: float = time_acc
 	for fi in range(_pvp_focus_hits.size() - 1, -1, -1):
@@ -4427,6 +4581,19 @@ func _on_pvp_hit_received(attacker_id: int, dmg: float, is_crit: bool, cc_type: 
 	eff_dmg *= (1.0 - minf(0.55, tot_dr_p))
 	var mhp_p_f: float = float(maxi(1, int(sim.hero.get("max_hp", 1200))))
 	eff_dmg = minf(eff_dmg, mhp_p_f * 0.32)
+	# Active V4 Aegis Reflect Retaliation (24% melee / 10% ranged, capped 14% Max HP/s, zero reflect loop!)
+	if float(sim.hero.get("buff_dr_t", 0.0)) > 0.0 and cc_type != "reflect" and attacker_id != 0 and online_ws != null and eff_dmg >= 4.0:
+		var ref_d_p: float = eff_dmg * (0.10 if is_ranged_p else 0.24)
+		var rw_t_p: float = float(sim.hero.get("pvp_ref_win_t", -9.0))
+		var rw_d_p: float = float(sim.hero.get("pvp_ref_win_d", 0.0))
+		if sim.sim_time - rw_t_p > 1.0:
+			rw_t_p = sim.sim_time
+			rw_d_p = 0.0
+		ref_d_p = minf(ref_d_p, maxf(0.0, mhp_p_f * 0.14 - rw_d_p))
+		if ref_d_p >= 2.0:
+			sim.hero["pvp_ref_win_t"] = rw_t_p
+			sim.hero["pvp_ref_win_d"] = rw_d_p + ref_d_p
+			online_ws.send_pvp_hit(attacker_id, ref_d_p, false, "reflect", 0.0)
 	var hat_id: String = str(sim.hero.get("head_id", "ghost_hood"))
 	var hat_cd: float = float(sim.hero.get("hat_passive_cd", 0.0))
 	if hat_id == "ironclad_helm" and hat_cd <= 0.0 and eff_dmg > mhp_p_f * 0.12:
@@ -4445,20 +4612,21 @@ func _on_pvp_hit_received(attacker_id: int, dmg: float, is_crit: bool, cc_type: 
 	if float(sim.hero.get("mech_active_t", 0.0)) <= 0.0:
 		sim.hero["mech_gauge"] = minf(100.0, float(sim.hero.get("mech_gauge", 0.0)) + 0.75)
 	sim.hero["hurt_flash"] = 0.20
+	if online_ws != null and online_ws.remote_players.has(attacker_id):
+		var atk_rp_m: Dictionary = online_ws.remote_players[attacker_id] as Dictionary
+		sim.spawn_hit_light_rays(sim.hero, {"pos": atk_rp_m.get("pos", sim.hero["pos"]), "weapon_id": str(atk_rp_m.get("weapon_id", ""))}, is_crit, float(sim.hero.get("shield", 0.0)) > 0.0 or float(sim.hero.get("buff_dr_t", 0.0)) > 0.0, is_crit)
+	else:
+		sim.spawn_hit_light_rays(sim.hero, {}, is_crit, float(sim.hero.get("shield", 0.0)) > 0.0 or float(sim.hero.get("buff_dr_t", 0.0)) > 0.0, is_crit)
 	sim.hero["hit_flash_t"] = 0.14
 	if not _local_hero_25d.is_empty():
 		SpriteFighterScript.trigger_hit_reaction(_local_hero_25d, Vector2.RIGHT)
-	if cc_type == "stun" and cc_sec > 0.05 and float(sim.hero.get("cc_immune_t", 0.0)) <= 0.0:
-		if hat_id == "captain_hat" and hat_cd <= 0.0:
-			sim.hero["hat_passive_cd"] = 20.0
-			hat_cd = 20.0
-			sim.hero["shield"] = minf(mhp_p_f * 0.35, float(sim.hero.get("shield", 0.0)) + mhp_p_f * 0.16)
-			sim.hero["cc_immune_t"] = 2.5
-		else:
-			sim.hero["stun_t"] = maxf(float(sim.hero.get("stun_t", 0.0)), minf(1.1, cc_sec))
-			sim.hero["cc_immune_t"] = 2.5
+	if cc_type == "anti_heal" and cc_sec > 0.05:
+		sim.hero["anti_heal_t"] = maxf(float(sim.hero.get("anti_heal_t", 0.0)), cc_sec)
+		sim.hero["anti_heal_pct"] = maxf(float(sim.hero.get("anti_heal_pct", 0.0)), 0.45)
+	elif cc_type in ["stun", "armor_stun"] and cc_sec > 0.05 and float(sim.hero.get("cc_immune_t", 0.0)) <= 0.0:
+		sim._apply_cc(sim.hero, cc_type, cc_sec)
 	elif cc_type == "slow" and cc_sec > 0.05:
-		sim.hero["slow_t"] = maxf(float(sim.hero.get("slow_t", 0.0)), minf(1.8, cc_sec))
+		sim._apply_cc(sim.hero, "slow", cc_sec)
 	if hat_id == "medic_tricorne" and hat_cd <= 0.0 and int(sim.hero["hp"]) > 0 and float(sim.hero["hp"]) <= mhp_p_f * 0.55:
 		sim.hero["hat_passive_cd"] = 20.0
 		var m_heal: int = maxi(10, int(round(mhp_p_f * 0.09)))
@@ -4478,6 +4646,10 @@ func _on_pvp_hit_received(attacker_id: int, dmg: float, is_crit: bool, cc_type: 
 		audio_mgr.play_sfx("crit" if is_crit else "hit")
 	if int(sim.hero["hp"]) <= 0:
 		sim.hero["alive"] = false
+		var h_die_p: Vector2 = sim.hero["pos"] as Vector2
+		sim._push_skill_vfx({"kind": "death_shatter", "from": h_die_p, "to": h_die_p, "radius": 2.45, "col": Color(0.98, 0.84, 0.34), "soul_pillar": true, "owner_uid": -999, "life": 0.82, "max_life": 0.82, "_net_sent": true})
+		if audio_mgr != null:
+			audio_mgr.play_sfx("execute_finish")
 		if online_ws != null and online_ws.gvg_active:
 			online_ws.report_death(_last_pvp_attacker_id)
 			_show_toast("⚔ พ่ายแพ้ในศึก GvG! กำลังคืนชีพที่ฐานทีมใน 4 วิ...", 3.8)
@@ -4573,6 +4745,7 @@ func _on_mobile_skill_press_started(slot_idx: int) -> void:
 	_mobile_aim_active = true
 	_mobile_manual_drag = false
 	_mobile_drag_mag = 0.0
+	_mobile_aim_dist = 4.5
 	var hpos: Vector2 = sim.hero["pos"] as Vector2
 	if slot_idx == 5:
 		# Dash (slot 5) NEVER auto-locks onto monsters! Always follows Joystick -> Hero Facing (until player drags Dash button!)
@@ -4584,7 +4757,11 @@ func _on_mobile_skill_press_started(slot_idx: int) -> void:
 		var tgt: Dictionary = _find_nearest_mobile_target(11.0)
 		if not tgt.is_empty():
 			var dv: Vector2 = (tgt["pos"] as Vector2) - hpos
-			_mobile_aim_dir = dv.normalized() if dv.length_squared() > 0.001 else Vector2.RIGHT.rotated(float(sim.hero.get("facing", 0.0)))
+			if dv.length_squared() > 0.001:
+				_mobile_aim_dir = dv.normalized()
+				_mobile_aim_dist = clampf(dv.length(), 0.8, 10.5)
+			else:
+				_mobile_aim_dir = Vector2.RIGHT.rotated(float(sim.hero.get("facing", 0.0)))
 		else:
 			_mobile_aim_dir = Vector2.RIGHT.rotated(float(sim.hero.get("facing", 0.0)))
 	_start_aiming(slot_idx, -1, -1)
@@ -4627,6 +4804,7 @@ func _on_mobile_skill_released(slot_idx: int, drag_dir: Vector2, cancelled: bool
 			var dv: Vector2 = (tgt["pos"] as Vector2) - (sim.hero["pos"] as Vector2)
 			if dv.length_squared() > 0.001:
 				_mobile_aim_dir = dv.normalized()
+				_mobile_aim_dist = clampf(dv.length(), 0.8, 10.5)
 	if aiming_slot >= 0:
 		_release_aiming()
 	_mobile_aim_active = false
@@ -4797,11 +4975,6 @@ func _trigger_portal_warp(pt: Dictionary) -> void:
 	rmb_walk_held = false
 	_portal_cooldown = 2.2
 	audio_mgr.play_sfx("portal_warp")
-	if str(pt.get("id", "")) == "pvp_siege":
-		# Real 3D GvG Arena right inside iron_crypt_main.gd (zero jarring scene jump!)
-		if _pvp_warp_refs.has("root"):
-			(_pvp_warp_refs["root"] as Control).visible = true
-			return
 	lbl_portal_modal_title.text = str(pt["title_th"])
 	lbl_portal_modal_desc.text = "ซุ้มประตูวาปพร้อมทำงาน 100% (zone_id: %s)\n%s\n\n(เชื่อมเข้าห้องแยกเต็มรูปแบบในเฟส 2–4 ถัดไปทันทีหลังตรวจเฟส 1!)" % [
 		str(pt["id"]), str(pt["sub_th"])
@@ -4850,7 +5023,7 @@ func _get_dash_dir_or_mouse(hpos: Vector2, fallback_mouse_dir: Vector2) -> Vecto
 
 func _compute_aim_target(slot_idx: int, cr: float) -> Dictionary:
 	var hpos: Vector2 = sim.hero["pos"] as Vector2
-	var mpos_s: Vector2 = (hpos + _mobile_aim_dir * 4.5) if _mobile_aim_active else _mouse_to_sim_ground(get_viewport().get_mouse_position())
+	var mpos_s: Vector2 = (hpos + _mobile_aim_dir * _mobile_aim_dist) if _mobile_aim_active else _mouse_to_sim_ground(get_viewport().get_mouse_position())
 	var raw_dir: Vector2 = (mpos_s - hpos)
 	var dir2: Vector2 = _mobile_aim_dir.normalized() if (_mobile_aim_active and _mobile_aim_dir.length_squared() > 0.001) else (raw_dir.normalized() if raw_dir.length_squared() > 0.001 else Vector2.RIGHT.rotated(float(sim.hero.get("facing", 0.0))))
 	if slot_idx == 5:
@@ -4923,6 +5096,17 @@ func _start_aiming(slot_idx: int, key_code: int = -1, mouse_btn: int = -1) -> vo
 	aiming_key_code = key_code
 	aiming_mouse_btn = mouse_btn
 	sim.hero["charging_slow"] = (slot_idx <= 1)
+	# Show skill name overhead IMMEDIATELY on press (and hold continuously throughout charge!) + broadcast online cast_bar!
+	var sks_pve: Array = sim.get_active_skills_for_unit(sim.hero)
+	if slot_idx >= 0 and slot_idx < sks_pve.size():
+		var sk_nm_pve: String = str((sks_pve[slot_idx] as Dictionary).get("name_th", "")).replace(" (ไม่พุ่ง)", "").strip_edges()
+		if not sk_nm_pve.is_empty():
+			var in_m_pve: bool = float(sim.hero.get("mech_active_t", 0.0)) > 0.0
+			sim._set_skill_shout(sim.hero, sk_nm_pve, Color.WHITE, 1.35)
+			sim.hero["_shout_net_sent"] = true
+			if online_ws != null and online_ws.is_connected_online:
+				var hp_cb_pve: Vector2 = sim.hero["pos"] as Vector2
+				online_ws.broadcast_skill_vfx("cast_bar", hp_cb_pve, hp_cb_pve, 0.0, Color.WHITE, in_m_pve, sk_nm_pve)
 
 
 func _release_aiming() -> void:
@@ -4932,7 +5116,7 @@ func _release_aiming() -> void:
 	var max_c: float = DASH_CHARGE_MAX_SEC if sl == 5 else CHARGE_MAX_SEC
 	var cr: float = clampf(aiming_charge_t / max_c, 0.0, 1.0)
 	var aim_d: Dictionary = _compute_aim_target(sl, cr)
-	_cancel_aiming()
+	_cancel_aiming(false)
 	if bool(aim_d.get("valid", false)):
 		var tgt_p: Vector2 = aim_d["pos"] as Vector2
 		if sl in [0, 1]:
@@ -4944,9 +5128,10 @@ func _release_aiming() -> void:
 					tgt_p = lk_u["pos"] as Vector2
 			spawn_ground_click_marker(tgt_p, "skill")
 		sim.trigger_hero_skill(sl, tgt_p, cr)
+		sim.hero["_shout_net_sent"] = true
 
 
-func _cancel_aiming() -> void:
+func _cancel_aiming(clear_shout: bool = true) -> void:
 	aiming_slot = -1
 	aiming_charge_t = 0.0
 	aiming_hold_total_t = 0.0
@@ -4957,6 +5142,8 @@ func _cancel_aiming() -> void:
 	if sim != null and not sim.hero.is_empty():
 		sim.hero["charging_slow"] = false
 		sim.hero["charge_ratio"] = 0.0
+		if clear_shout:
+			sim.hero["skill_shout_t"] = 0.0
 
 
 func _get_phys_key(ek: InputEventKey) -> int:
@@ -5159,7 +5346,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		if pc_scheme == "action":
 			if kc == KEY_SHIFT:
 				_start_aiming(1, KEY_SHIFT, -1)
-			elif kc == KEY_Q:
+			elif kc == KEY_E or kc == KEY_Q or kc == KEY_3:
 				sim.trigger_hero_skill(4, sim.hero["pos"] as Vector2, 0.0)
 			elif kc == KEY_F:
 				sim.trigger_hero_skill(6, sim.hero["pos"] as Vector2, 0.0)
@@ -5168,7 +5355,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				_start_aiming(0, KEY_Q, -1)
 			elif kc == KEY_W:
 				_start_aiming(1, KEY_W, -1)
-			elif kc == KEY_E:
+			elif kc == KEY_E or kc == KEY_3:
 				if not _try_interact_nearest_portal():
 					sim.trigger_hero_skill(4, sim.hero["pos"] as Vector2, 0.0)
 			elif kc == KEY_D:
@@ -5179,7 +5366,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			elif kc == KEY_E:
 				if not _try_interact_nearest_portal():
 					_start_aiming(1, KEY_E, -1)
-			elif kc == KEY_C:
+			elif kc == KEY_C or kc == KEY_3:
 				sim.trigger_hero_skill(4, sim.hero["pos"] as Vector2, 0.0)
 			elif kc == KEY_F:
 				sim.trigger_hero_skill(6, sim.hero["pos"] as Vector2, 0.0)
@@ -5211,7 +5398,9 @@ func _read_iso_wasd() -> Vector2:
 				var eff_rng: float = maxf(1.55, float(sim.get_unit_eff_atk_range(sim.hero)))
 				if dv.length() > eff_rng * 0.86:
 					return dv.normalized()
-	if pc_scheme == "moba":
+	if pc_scheme == "moba" or not _window_focused:
+		return Vector2.ZERO
+	if not OS.has_feature("web") and not DisplayServer.window_is_focused():
 		return Vector2.ZERO
 	var ix: float = 0.0
 	var iy: float = 0.0
@@ -5283,6 +5472,8 @@ func _process(dt: float) -> void:
 			aiming_charge_t = minf(max_c, aiming_charge_t + eff_dt * ch_spd)
 			aiming_hold_total_t += eff_dt
 			sim.hero["charge_ratio"] = clampf(aiming_charge_t / max_c, 0.0, 1.0)
+			if not str(sim.hero.get("skill_shout_txt", "")).is_empty():
+				sim.hero["skill_shout_t"] = maxf(float(sim.hero.get("skill_shout_t", 0.0)), 0.92)
 			if aiming_slot != 5 and not aiming_stage1_chimed and aiming_charge_t >= max_c * 0.48:
 				aiming_stage1_chimed = true
 				_charge_flash_t = 0.42
@@ -5517,13 +5708,11 @@ func _process(dt: float) -> void:
 		audio_mgr.play_sfx_with_combo(sfx_ev, sim.combo_hits)
 	audio_mgr.tick_footstep(eff_dt, bool(sim.hero.get("is_moving", false)), in_mech, "stone" if h_dist_center < 18.5 else "grass", cur_mid)
 	if atmo_mgr != null:
-		if OS.has_feature("web") and mobile_rov != null and mobile_rov.active_mobile_mode:
-			_atmo_acc += eff_dt
-			if _atmo_acc >= 0.25:
-				atmo_mgr.step(_atmo_acc)
-				_atmo_acc = 0.0
-		else:
-			atmo_mgr.step(eff_dt)
+		var atmo_step_interval: float = 0.25 if (OS.has_feature("web") and mobile_rov != null and mobile_rov.active_mobile_mode) else 0.12
+		_atmo_acc += eff_dt
+		if _atmo_acc >= atmo_step_interval:
+			atmo_mgr.step(_atmo_acc)
+			_atmo_acc = 0.0
 
 	sim.drain_pending_slot_spin()
 	var in_web_curtain: bool = _web_pvp_mode and ((_web_lobby_refs.has("root") and (_web_lobby_refs["root"] as Control).visible) or (_web_loading_active and _web_warmup_phase != 1))
@@ -5588,15 +5777,30 @@ func _step_auto_fps_guard(dt: float) -> void:
 func _sync_3d_entities_and_lights(dt: float, in_mech: bool) -> void:
 	_frame_tick += 1
 	var is_web_now: bool = OS.has_feature("web")
-	# Cached Torch Flicker (ZERO per-frame get_nodes_in_group allocations; skipped on Web where OmniLights are off!)
+	# Cached Torch Distance Culling + Flicker (culls 50+ off-screen OmniLight3Ds in OpenGL -> ~85% fewer dynamic lights!)
 	var night_w: float = atmo_mgr.current_night_warmth if atmo_mgr != null else 0.0
-	if not is_web_now:
+	var hpos_torch_2d: Vector2 = Vector2((sim.hero["pos"] as Vector2).x - OverlayDraw.SIM_OFFSET.x, (sim.hero["pos"] as Vector2).y - OverlayDraw.SIM_OFFSET.y)
+	if not is_web_now and not _cached_torch_lights.is_empty():
+		var t_cfg: Dictionary = Gfx5Tier.TIERS[clampi(Gfx5Tier.current_tier, 0, 4)]
+		var allow_t1: bool = bool(t_cfg["torch_primary"])
+		var allow_t2: bool = bool(t_cfg["torch_secondary"])
+		var hide_hub_torches: bool = (online_ws != null and online_ws.gvg_active)
+		var torch_cull_r: float = _get_active_cull_radius() + 6.0
+		var torch_cull_r2: float = torch_cull_r * torch_cull_r
 		var lamp_time_mult: float = lerpf(0.14, 2.25, night_w)
+		var do_flicker_tick: bool = (_frame_tick % 2 == 0)
 		for om in _cached_torch_lights:
-			if om != null and is_instance_valid(om) and om.visible:
-				var base_e: float = float(om.get_meta("base_energy", 1.2))
-				var seed_f: float = float(om.get_meta("flicker_seed", 0.0))
-				om.light_energy = base_e * lamp_time_mult * (0.90 + 0.14 * sin(time_acc * 8.5 + seed_f) + 0.06 * cos(time_acc * 17.0 + seed_f * 2.1))
+			if om != null and is_instance_valid(om):
+				var is_sec_o: bool = bool(om.get_meta("is_secondary_torch", false))
+				var tier_ok: bool = (not hide_hub_torches) and (allow_t2 if is_sec_o else allow_t1)
+				var p2_o: Vector2 = om.get_meta("pos2_xz", Vector2(om.position.x, om.position.z)) as Vector2
+				var want_vis_o: bool = tier_ok and (hpos_torch_2d.distance_squared_to(p2_o) <= torch_cull_r2)
+				if om.visible != want_vis_o:
+					om.visible = want_vis_o
+				if want_vis_o and do_flicker_tick:
+					var base_e: float = float(om.get_meta("base_energy", 1.2))
+					var seed_f: float = float(om.get_meta("flicker_seed", 0.0))
+					om.light_energy = base_e * lamp_time_mult * (0.90 + 0.14 * sin(time_acc * 8.5 + seed_f) + 0.06 * cos(time_acc * 17.0 + seed_f * 2.1))
 	if _hero_night_light != null:
 		if is_web_now:
 			_hero_night_light.visible = false
@@ -5612,7 +5816,10 @@ func _sync_3d_entities_and_lights(dt: float, in_mech: bool) -> void:
 		sim.hero["alive"] = true
 		sim.hero["hp"] = int(sim.hero["max_hp"])
 	var in_web_lob: bool = _web_pvp_mode and _web_lobby_refs.has("root") and (_web_lobby_refs["root"] as Control).visible
-	var h_elev: float = float(sim.hero.get("elev_y", 0.0))
+	var is_gvg_elev: bool = online_ws != null and online_ws.gvg_active
+	var h_elev: float = GvgArenaBuilderScript.sample_arena_y(sim.hero["pos"] as Vector2) if is_gvg_elev else float(sim.hero.get("elev_y", 0.0))
+	if is_gvg_elev:
+		sim.hero["elev_y"] = h_elev
 	var hpos3: Vector3 = OverlayDraw.sim_to_3d(sim.hero["pos"] as Vector2, h_elev)
 	hero_anchor.position = hpos3
 	hero_anchor.visible = (not is_gvg_spec) and (not in_web_lob)
@@ -5687,6 +5894,7 @@ func _sync_3d_entities_and_lights(dt: float, in_mech: bool) -> void:
 			"dash_t": float(sim.hero.get("slide_t", 0.0)),
 			"stun_t": float(sim.hero.get("stun_t", 0.0)),
 			"slow_t": maxf(float(sim.hero.get("slow_t", 0.0)), float(sim.hero.get("heavy_slow_t", 0.0))),
+			"broken_t": float(sim.hero.get("armor_break_t", 0.0)),
 			"poison_t": float(sim.hero.get("anti_heal_t", 0.0)),
 			"vanish_t": float(sim.hero.get("buff_vanish_t", 0.0)),
 			"hurt_t": float(sim.hero.get("hurt_flash", 0.0)),
@@ -5705,6 +5913,7 @@ func _sync_3d_entities_and_lights(dt: float, in_mech: bool) -> void:
 			"chest_id": str(sim.hero.get("chest_id", "")),
 			"chest_anim_id": str(sim.hero.get("chest_anim_id", "")),
 			"heal_anim_t": float(sim.hero.get("heal_anim_t", 0.0)),
+			"heal_glow_t": float(sim.hero.get("heal_glow_t", 0.0)),
 			"atk_t": float(sim.hero.get("atk_anim_t", 0.0)),
 			"atk_dur": float(sim.hero.get("atk_anim_dur", 0.40)),
 			"atk_step": int(sim.hero.get("atk_anim_step", 1)),
@@ -5724,10 +5933,12 @@ func _sync_3d_entities_and_lights(dt: float, in_mech: bool) -> void:
 		_cull_acc = 0.0
 		_update_zoom_aware_culling(hpos3)
 
-	# Animate the 5 Hub Showcase Mechs + Windmill ONLY when within live camera cull distance!
+	# Animate the 5 Hub Showcase Mechs (staggered 30 Hz idle breathing) + Windmill ONLY when within live camera cull distance!
 	if hub_pack.has("showcase_mechs"):
 		var sc_arr: Array = hub_pack["showcase_mechs"]
 		for si in range(sc_arr.size()):
+			if ((_frame_tick + si) % 2) != 0:
+				continue
 			var smp: Dictionary = sc_arr[si]
 			var s_root: Node3D = smp.get("root") as Node3D
 			if s_root != null and is_instance_valid(s_root) and s_root.visible:
@@ -5787,8 +5998,9 @@ func _sync_3d_entities_and_lights(dt: float, in_mech: bool) -> void:
 		var vp_sz_c: Vector2 = get_viewport().get_visible_rect().size
 		var eff_ortho: float = target_ortho_size * (1.12 if (not gm_mode and vp_sz_c.x < vp_sz_c.y) else 1.0)
 		cam.size = lerpf(cam.size, eff_ortho + z_pulse, minf(1.0, dt * 7.5))
-	if not is_web_now or (_frame_tick % 3 == 0):
-		_update_hero_xray_occlusion(hpos3, show_mech_now, dt * (3.0 if is_web_now else 1.0))
+	var xray_mod: int = 3 if is_web_now else 2
+	if (_frame_tick % xray_mod) == 0:
+		_update_hero_xray_occlusion(hpos3, show_mech_now, dt * float(xray_mod))
 
 	# Index Dying Mobs for 0.44s 3D Knock-Launch & Shatter-Dissolve Animation (ZERO instant 1-frame poof!)
 	var dying_by_uid: Dictionary = {}
@@ -5857,7 +6069,7 @@ func _sync_3d_entities_and_lights(dt: float, in_mech: bool) -> void:
 						"stun_t": float(m.get("stun_t", 0.0)),
 						"slow_t": maxf(float(m.get("slow_t", 0.0)), float(m.get("heavy_slow_t", 0.0))),
 						"poison_t": float(m.get("anti_heal_t", 0.0)),
-						"broken_t": float(m.get("broken_t", 0.0)),
+						"broken_t": maxf(float(m.get("broken_t", 0.0)), float(m.get("armor_break_t", 0.0))),
 						"hurt_t": float(m.get("hurt_flash", 0.0)),
 						"hitstop_t": float(m.get("hitstop_t", 0.0)),
 						"hit_recoil_t": float(m.get("hit_recoil_t", 0.0)),
@@ -5904,7 +6116,8 @@ func _relay_local_vfx_and_pvp(dt: float) -> void:
 	var in_gvg_now: bool = online_ws.gvg_active
 	# Keep fighter inside the 88m x 56m Grand Battlefield walls + Base Safe Sanctuary healing (r=6.0m, +12% HP/s)!
 	if in_gvg_now:
-		sim.hero["pos"] = (sim.hero["pos"] as Vector2).clamp(GvgArenaBuilderScript.ARENA_MIN, GvgArenaBuilderScript.ARENA_MAX)
+		sim.hero["pos"] = GvgArenaBuilderScript.clamp_pos_against_arena(sim.hero["pos"] as Vector2, float(sim.hero.get("radius", 0.55)), not OS.has_feature("web"))
+		sim.sync_forest_arena_env(true)
 		var max_pvp_mt: float = MechReg.MECH_PVP_DURATION_SEC + MechReg.MECH_TRANSFORM_SEC
 		if float(sim.hero.get("mech_active_t", 0.0)) > max_pvp_mt:
 			sim.hero["mech_active_t"] = max_pvp_mt
@@ -5944,6 +6157,10 @@ func _relay_local_vfx_and_pvp(dt: float) -> void:
 					p_pull
 				)
 		sim.online_pvp_hits_out.clear()
+	if not sim.online_party_auras_out.is_empty():
+		for pa_out_m in sim.online_party_auras_out:
+			online_ws.send_party_aura(str(pa_out_m.get("cid", "")), pa_out_m.get("pos", hpos_now) as Vector2, float(pa_out_m.get("r", 5.5)))
+		sim.online_party_auras_out.clear()
 
 	# 2. Broadcast freshly spawned local hero skill VFX, slash arcs & Overhead Skill Bar name (`sn`) so ALL players see every skill!
 	var cur_sh_t: float = float(sim.hero.get("skill_shout_t", 0.0))
@@ -6152,12 +6369,14 @@ func _sync_remote_players_3d() -> void:
 				GvgClassHudScript.set_team_ring_kind(tr_node, r_tm)
 				entry["team_ring_kind"] = r_tm
 		var wid: String = str(rp.get("weapon_id", "cutlass"))
+		var gn: String = str(rp.get("gender", "m"))
 		var hid: String = str(rp.get("head_id", "ghost_hood"))
 		var cid: String = str(rp.get("chest_id", "pirate_coat"))
 		var bid: String = str(rp.get("boots_id", "captain_boots"))
 		var mid: String = str(rp.get("mech_id", MechReg.get_mech_for_weapon(wid)))
 		var msk: int = int(rp.get("mech_skin", 0))
-		var hkey: String = "%s|%s|%s|%s" % [wid, hid, cid, bid]
+		var is_enemy_r: bool = online_ws != null and online_ws.is_remote_enemy(rp) and not online_ws.my_spectator
+		var hkey: String = "%s|%s|%s|%s|%s|%d" % [wid, gn, hid, cid, bid, int(is_enemy_r)]
 		if str(entry["hkey"]) != hkey:
 			if built_rem >= max_build_frame and not str(entry["hkey"]).is_empty():
 				pass
@@ -6167,9 +6386,9 @@ func _sync_remote_players_3d() -> void:
 			var old_hp: Dictionary = entry["human_pack"] as Dictionary
 			if not old_hp.is_empty() and old_hp.has("root"):
 				(old_hp["root"] as Node3D).queue_free()
-			var arch: String = str(WEAPON_TO_HERO_ARCH.get(wid, "barbarian"))
-			# Single-pass remote rig on Web (`is_local_hero = false`) -> -50% GPU draw calls in 20v20!
-			var new_hp: Dictionary = RigLoader.build_hero_rig(arch, wid, 0, hid, cid, bid, false)
+			var arch: String = RigLoader.get_hero_archetype(wid, gn)
+			# Single-pass remote rig on Web (`is_local_hero = false`) + Crimson Enemy Outline for instant PvP foe clarity!
+			var new_hp: Dictionary = RigLoader.build_hero_rig(arch, wid, 0, hid, cid, bid, false, is_enemy_r)
 			if not new_hp.is_empty() and new_hp.has("root"):
 				anc_n.add_child(new_hp["root"] as Node3D)
 			entry["human_pack"] = new_hp
@@ -6196,7 +6415,11 @@ func _sync_remote_players_3d() -> void:
 		if not mp_p.is_empty() and mp_p.has("root"):
 			(mp_p["root"] as Node3D).visible = show_m_r
 		anc_n.visible = true
-		anc_n.position = OverlayDraw.sim_to_3d(rp["pos"] as Vector2, float(rp.get("elev_y", 0.0)))
+		var rp_p2_m: Vector2 = rp["pos"] as Vector2
+		var rp_ey_m: float = GvgArenaBuilderScript.sample_arena_y(rp_p2_m) if gvg_on else float(rp.get("elev_y", 0.0))
+		if gvg_on:
+			rp["elev_y"] = rp_ey_m
+		anc_n.position = OverlayDraw.sim_to_3d(rp_p2_m, rp_ey_m)
 		anc_n.rotation.y = -float(rp.get("visual_facing", rp.get("facing", 0.0))) + PI * 0.5
 		vis_rem_idx += 1
 		# 20v20 GvG Crowd Animation LOD:
@@ -6210,6 +6433,8 @@ func _sync_remote_players_3d() -> void:
 					"alive": alive_r,
 					"stun_t": float(rp.get("stun_t", 0.0)),
 					"slow_t": float(rp.get("slow_t", 0.0)),
+					"broken_t": float(rp.get("armor_break_t", 0.0)),
+					"poison_t": float(rp.get("anti_heal_t", 0.0)),
 					"vanish_t": float(rp.get("buff_vanish_t", 0.0)),
 					"hurt_t": float(rp.get("hurt_flash", 0.0)),
 					"hit_flash_t": float(rp.get("hit_flash_t", 0.0)),
@@ -6231,28 +6456,38 @@ func _sync_hud_state(in_mech: bool) -> void:
 		_prev_in_mech_hud = in_mech
 		_refresh_hotbar_labels()
 	if btn_time != null and atmo_mgr != null:
-		btn_time.text = atmo_mgr.get_hud_label()
+		var t_lbl: String = atmo_mgr.get_hud_label()
+		if t_lbl != _hud_prev_time_txt:
+			_hud_prev_time_txt = t_lbl
+			btn_time.text = t_lbl
 	if _web_pvp_mode and online_ws != null:
 		PlaytestLobbyScript.update_online_label(_web_lobby_refs, online_ws.online_total, online_ws.online_pc, online_ws.online_mob, online_ws.ping_ms)
 		if lbl_zone_title != null:
 			var fps_now: int = int(Engine.get_frames_per_second())
 			var p_str: String = (" · %dms" % online_ws.ping_ms) if online_ws.ping_ms > 0 else ""
-			lbl_zone_title.text = "%d คน · %d FPS%s" % [online_ws.online_total, fps_now, p_str]
+			var z_txt: String = "%d คน · %d FPS%s" % [online_ws.online_total, fps_now, p_str]
+			if lbl_zone_title.text != z_txt:
+				lbl_zone_title.text = z_txt
 		if _ro_tl_name != null:
 			var hero_nm: String = str(sim.hero.get("name_th", online_ws.my_name))
-			_ro_tl_name.text = "%s Lv.20" % hero_nm.substr(0, 12)
+			var nm_txt: String = "%s Lv.20" % hero_nm.substr(0, 12)
+			if _ro_tl_name.text != nm_txt:
+				_ro_tl_name.text = nm_txt
 
 	var hp_now: int = int(sim.hero["hp"])
 	var hp_max: int = maxi(1, int(sim.hero["max_hp"]))
 	var sh_now: int = int(round(float(sim.hero.get("shield", 0.0))))
-	# RoV/RO HP + Appended White Shield Bar (auto-fits Top-Left RO Box on Web & Bottom Bar on Desktop!)
-	var denom_hud: float = maxf(float(hp_max), float(hp_now + sh_now))
-	var hp_w_hud: float = _hp_bar_max_w * clampf(float(hp_now) / denom_hud, 0.0, 1.0)
-	var sh_w_hud: float = _hp_bar_max_w * clampf(float(sh_now) / denom_hud, 0.0, maxf(0.0, 1.0 - float(hp_now) / denom_hud))
-	hp_fill.size.x = hp_w_hud
-	sh_fill.position.x = 2.0 + hp_w_hud
-	sh_fill.size.x = sh_w_hud
-	lbl_hp.text = ("HP %d/%d (+%d)" % [hp_now, hp_max, sh_now]) if sh_now > 0 else ("HP %d / %d" % [hp_now, hp_max])
+	var hp_key: String = "%d|%d|%d" % [hp_now, hp_max, sh_now]
+	if hp_key != _hud_prev_hp_key:
+		_hud_prev_hp_key = hp_key
+		# RoV/RO HP + Appended White Shield Bar (auto-fits Top-Left RO Box on Web & Bottom Bar on Desktop!)
+		var denom_hud: float = maxf(float(hp_max), float(hp_now + sh_now))
+		var hp_w_hud: float = _hp_bar_max_w * clampf(float(hp_now) / denom_hud, 0.0, 1.0)
+		var sh_w_hud: float = _hp_bar_max_w * clampf(float(sh_now) / denom_hud, 0.0, maxf(0.0, 1.0 - float(hp_now) / denom_hud))
+		hp_fill.size.x = hp_w_hud
+		sh_fill.position.x = 2.0 + hp_w_hud
+		sh_fill.size.x = sh_w_hud
+		lbl_hp.text = ("HP %d/%d (+%d)" % [hp_now, hp_max, sh_now]) if sh_now > 0 else ("HP %d / %d" % [hp_now, hp_max])
 
 	# Mech Core [R] Bar + Flashing PC Mech [R] Icon!
 	var dt_hud: float = minf(get_process_delta_time(), 0.08)
@@ -6271,39 +6506,58 @@ func _sync_hud_state(in_mech: bool) -> void:
 		var mr: float = clampf(mt / maxf(1.0, float(sim.hero.get("mech_max_t", 18.0))), 0.0, 1.0)
 		mech_fill.size.x = mech_bar_w * mr
 		mech_fill.color = mdef.get("aura_col", Color(1.0, 0.68, 0.20)) as Color
-		btn_mech_r.text = ("หุ่น: %.0fวิ" % mt) if _web_pvp_mode else ("ร่างหุ่นรูน: %s" % str(mdef["name_th"]))
-		btn_mech_r.add_theme_color_override("font_color", Color(1.0, 0.96, 0.72))
+		var m_txt_act: String = ("หุ่น: %.0fวิ" % mt) if _web_pvp_mode else ("ร่างหุ่นรูน: %s" % str(mdef["name_th"]))
+		if btn_mech_r.text != m_txt_act:
+			btn_mech_r.text = m_txt_act
+		if _hud_prev_mech_mode != 2:
+			_hud_prev_mech_mode = 2
+			btn_mech_r.add_theme_color_override("font_color", Color(1.0, 0.96, 0.72))
 		if _pc_mech_icon_btn != null:
 			_pc_mech_cd_rect.size.y = 0.0
-			_pc_mech_cd_lbl.text = "%.0f" % ceil(mt)
-			_pc_mech_name_lbl.text = "หุ่น!"
+			var mt_lbl: String = "%.0f" % ceil(mt)
+			if _pc_mech_cd_lbl.text != mt_lbl:
+				_pc_mech_cd_lbl.text = mt_lbl
+			if _pc_mech_name_lbl.text != "หุ่น!":
+				_pc_mech_name_lbl.text = "หุ่น!"
 			_pc_mech_icon_tex.modulate = Color(1.15, 1.10, 0.95, 1.0)
 			_pc_mech_flash_rect.color.a = 0.0
 	else:
 		mech_fill.size.x = mech_bar_w * clampf(mg / 100.0, 0.0, 1.0)
 		if mech_rdy_now:
+			_hud_prev_mech_mode = 1
 			mech_fill.color = Color(1.0, 0.80 * rdy_pulse + 0.20, 0.16, 0.98)
-			btn_mech_r.text = "READY! กด [R]" if _web_pvp_mode else ">> READY! กด [R] แปลงหุ่น! <<"
+			var rdy_txt: String = "READY! กด [R]" if _web_pvp_mode else ">> READY! กด [R] แปลงหุ่น! <<"
+			if btn_mech_r.text != rdy_txt:
+				btn_mech_r.text = rdy_txt
 			btn_mech_r.add_theme_color_override("font_color", Color(1.0, 0.90, 0.26).lerp(Color.WHITE, rdy_pulse))
 			if _pc_mech_icon_btn != null:
 				_pc_mech_cd_rect.size.y = 0.0
-				_pc_mech_cd_lbl.text = ""
-				_pc_mech_name_lbl.text = "READY!"
+				if _pc_mech_cd_lbl.text != "":
+					_pc_mech_cd_lbl.text = ""
+				if _pc_mech_name_lbl.text != "READY!":
+					_pc_mech_name_lbl.text = "READY!"
 				_pc_mech_name_lbl.add_theme_color_override("font_color", Color(1.0, 0.88, 0.24).lerp(Color.WHITE, rdy_pulse))
 				_pc_mech_icon_tex.modulate = Color(1.0, 0.96, 0.65, 1.0).lerp(Color(1.35, 1.32, 1.15, 1.0), rdy_pulse)
 				var mf_a: float = maxf(0.18 + 0.34 * rdy_pulse, (_mech_ready_flash_t / 0.55) * 0.82)
 				_pc_mech_flash_rect.color = Color(1.0, 0.95, 0.45, mf_a)
 		else:
-			mech_fill.color = Color(0.24, 0.78, 1.0, 0.84)
-			btn_mech_r.text = ("หุ่น [R] %d%%" % int(round(mg))) if _web_pvp_mode else ("แกนหุ่นรูน [R]: %d%%" % int(round(mg)))
-			btn_mech_r.add_theme_color_override("font_color", Color.WHITE)
-			if _pc_mech_icon_btn != null:
-				_pc_mech_cd_rect.size.y = 68.0 * clampf(1.0 - mg / 100.0, 0.0, 1.0)
-				_pc_mech_cd_lbl.text = "%d%%" % int(round(mg))
-				_pc_mech_name_lbl.text = "หุ่น"
-				_pc_mech_name_lbl.add_theme_color_override("font_color", Color(0.68, 0.74, 0.86))
-				_pc_mech_icon_tex.modulate = Color(0.28, 0.30, 0.38, 0.88)
-				_pc_mech_flash_rect.color.a = 0.0
+			var mg_pct: int = int(round(mg))
+			var mode_changed: bool = (_hud_prev_mech_mode != 0)
+			if mode_changed or mg_pct != _hud_prev_mech_pct:
+				_hud_prev_mech_mode = 0
+				_hud_prev_mech_pct = mg_pct
+				mech_fill.color = Color(0.24, 0.78, 1.0, 0.84)
+				btn_mech_r.text = ("หุ่น [R] %d%%" % mg_pct) if _web_pvp_mode else ("แกนหุ่นรูน [R]: %d%%" % mg_pct)
+				if mode_changed:
+					btn_mech_r.add_theme_color_override("font_color", Color.WHITE)
+				if _pc_mech_icon_btn != null:
+					_pc_mech_cd_rect.size.y = 68.0 * clampf(1.0 - mg / 100.0, 0.0, 1.0)
+					_pc_mech_cd_lbl.text = "%d%%" % mg_pct
+					if mode_changed:
+						_pc_mech_name_lbl.text = "หุ่น"
+						_pc_mech_name_lbl.add_theme_color_override("font_color", Color(0.68, 0.74, 0.86))
+						_pc_mech_icon_tex.modulate = Color(0.28, 0.30, 0.38, 0.88)
+						_pc_mech_flash_rect.color.a = 0.0
 
 	# Cooldown Curtains + Darkened Icon + Big Countdown + Bright "Ready Flash" on all 6 Golden Combat Slots!
 	var cds: Array = sim.hero.get("skill_cds", [])

@@ -105,7 +105,7 @@ static func get_buff_cap_sec(equipped_costumes: int) -> float:
 static func biome_to_regional_mat(biome_id: int) -> String:
 	match biome_id:
 		0, 1: return "emerald_wood"
-		2: return "steam_crystal"
+		2, 4: return "steam_crystal"
 		3, 8: return "gold_scale"
 		5, 6, 7: return "moon_talisman"
 		_: return "emerald_wood"
@@ -113,7 +113,7 @@ static func biome_to_regional_mat(biome_id: int) -> String:
 
 static func biome_to_stone(biome_id: int) -> String:
 	# Per AGENTS.md: East/West -> Weapon Stone, North/South -> Armor Stone
-	if biome_id in [2, 5, 6, 7]:
+	if biome_id in [2, 4, 5, 6, 7]:
 		return "weapon_stone"
 	return "armor_stone"
 
@@ -132,7 +132,9 @@ static func roll_monster_drops(
 	var rates: Dictionary = DROP_RATES.get(cat, DROP_RATES["normal"])
 	var out: Array[Dictionary] = []
 	var grey: bool = is_grey_mob(player_lv, mob_lv)
-	var mat_mult: float = maxf(1.0, enchant_mult * 0.85) # ZERO Drop-Rate Buff! Pure anti-inflation economy!
+	var grey_mat_m: float = 0.35 if grey else 1.0
+	var drop_buff_m: float = 1.25 if drop_buff_active else 1.0
+	var mat_mult: float = maxf(1.0, enchant_mult * 0.85) * drop_buff_m * grey_mat_m
 	var box_mult: float = (GREY_MOB_BOX_MULT if grey else 1.0) * (1.0 + (enchant_mult - 1.0) * 0.45)
 
 	# 1. Silver + Regional Material Drop

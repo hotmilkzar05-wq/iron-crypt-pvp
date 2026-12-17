@@ -48,7 +48,8 @@ static func tick_fighter(sim, u: Dictionary, dt: float) -> void:
 			if float(tg["elapsed"]) < 0.22:
 				continue
 			var rem: float = float(tg["duration"]) - float(tg["elapsed"])
-			if rem > 0.44:
+			var dodge_lookahead: float = 0.95 if bool(u.get("is_camp_companion", false)) else 0.44
+			if rem > dodge_lookahead:
 				continue
 			var tg_t: Vector2 = tg["target"]
 			var tg_o: Vector2 = tg["origin"]
@@ -145,9 +146,11 @@ static func tick_fighter(sim, u: Dictionary, dt: float) -> void:
 	if sim.combat_started and hp_r < 0.20 and (cds.size() <= 6 or float(cds[6]) > 0.0):
 		var near_chaser: Dictionary = _pick_best_enemy(sim, u, 4.5)
 		var dv_safe: Vector2 = Vector2.ZERO
-		if sim.gvg_sim.active:
+		if sim.gvg_sim.active and not sim.gvg_sim.open_world_mode:
 			var safe_pt: Vector2 = sim.gvg_sim.BLUE_BASE if is_blue else sim.gvg_sim.RED_BASE
 			dv_safe = safe_pt - upos
+		elif sim.gvg_sim.active and sim.gvg_sim.open_world_mode and u.has("retreat_anchor"):
+			dv_safe = (u["retreat_anchor"] as Vector2) - upos
 		elif not near_chaser.is_empty():
 			# Symmetric 1v1 / Team Deathmatch retreat away from closest chaser (ZERO Blue vs Red asymmetry!)
 			dv_safe = (upos - (near_chaser["pos"] as Vector2)).normalized() * 4.0
@@ -190,8 +193,7 @@ static func tick_fighter(sim, u: Dictionary, dt: float) -> void:
 			var dob: Vector2 = obj_p - upos
 			if dob.length() > 1.2:
 				var spd_ob: float = sim.get_unit_eff_move_spd(u)
-				sim._move_with_collision(u, dob.normalized() * spd_ob * dt)
-				u["facing"] = dob.angle()
+				_steer_move_toward(sim, u, obj_p, spd_ob, dt, 0.0)
 				u["walk_phase"] = float(u["walk_phase"]) + dt * 7.2
 				u["is_moving"] = true
 				return
@@ -214,24 +216,26 @@ static func tick_fighter(sim, u: Dictionary, dt: float) -> void:
 	if float(u.get("swing_lock_t", 0.0)) <= 0.0 and d > 0.02:
 		u["facing"] = dv.angle()
 
-	# 7. CHEST ARMOR ACTIVE SKILL (Slot 4: Lifesteal / Fortress DR / Frenzy / Herbal Heal Zone / Bastion Taunt)
-	if cds.size() > 4 and float(cds[4]) <= 0.0 and d <= 6.2:
-		var chest_id: String = str(u.get("chest_id", "pirate_coat"))
-		var pop_chest: bool = false
-		if chest_id == "brass_plate" or chest_id == "bastion_cuirass":
-			pop_chest = (hp_r < 0.74 and d <= 4.4)
-		elif chest_id == "herbal_coat":
-			pop_chest = (hp_r < 0.72)
-			if not pop_chest:
-				for al_c in sim.get_ally_targets_in_radius(u, upos, 4.4):
-					if (al_c["pos"] as Vector2).distance_squared_to(upos) <= 4.2 * 4.2 and float(al_c["hp"]) < float(al_c["max_hp"]) * 0.72:
-						pop_chest = true; break
-		elif chest_id == "pirate_coat":
-			pop_chest = (hp_r < 0.80 and d <= 3.8)
-		else: # talisman_robe (Frenzy)
-			pop_chest = (hp_r > 0.35 and d <= 6.2)
-		if pop_chest:
-			sim.execute_fighter_skill(u, 4, tpos, 0.0)
+	# 7. V3 ACTIVE CHEST ARMOR SKILL (Slot 4 — Tactical Press-to-Cast per Chest Archetype!)
+	if cds.size() > 4 and float(cds[4]) <= 0.0 and d <= 6.5:
+		var cid_ai: String = str(u.get("chest_id", "pirate_coat"))
+		var want_c: bool = false
+		if cid_ai == "pirate_coat":
+			want_c = (d <= 3.6) or (hp_r < 0.78)
+		elif cid_ai == "brass_plate":
+			want_c = (hp_r < 0.88 and d <= 4.8) or (hp_r < 0.65)
+		elif cid_ai == "talisman_robe":
+			want_c = (d <= sim.get_unit_eff_atk_range(u) + 1.2 and hp_r > 0.35)
+		elif cid_ai == "herbal_coat":
+			want_c = (hp_r < 0.76)
+			if not want_c:
+				for al_hc in sim.get_ally_targets_in_radius(u, upos, 4.3):
+					if float(al_hc["hp"]) < float(al_hc["max_hp"]) * 0.72:
+						want_c = true; break
+		elif cid_ai == "bastion_cuirass":
+			want_c = (d <= 4.4 and hp_r < 0.90) or (hp_r < 0.70)
+		if want_c:
+			sim.execute_fighter_skill(u, 4, upos, 0.0)
 
 	# 7B. HEALER BOOTS PROACTIVE TEAM HEAL (`medic_stride_boots` -> real human heals wounded allies on flag!)
 	if cds.size() > 5 and float(cds[5]) <= 0.0 and str(u.get("boots_id", "")) == "medic_stride_boots":
@@ -243,10 +247,24 @@ static func tick_fighter(sim, u: Dictionary, dt: float) -> void:
 		if need_m_heal:
 			sim.execute_fighter_skill(u, 5, upos, 0.0)
 
-	# 7C. RUNE-MECH TRANSFORMATION [R] (AI triggers 3D Mech form when gauge reaches 100% in active combat!)
+	# 7B2. TANK IRON ANCHOR BOOTS (`iron_anchor_boots` -> pop when slowed/kited or diving close into enemies!)
+	if cds.size() > 5 and float(cds[5]) <= 0.0 and str(u.get("boots_id", "")) == "iron_anchor_boots":
+		var is_slowed_t: bool = float(u.get("slow_t", 0.0)) > 0.0 or float(u.get("heavy_slow_t", 0.0)) > 0.0
+		if (is_slowed_t and d <= 6.8) or (d <= 4.4 and hp_r < 0.78):
+			sim.execute_fighter_skill(u, 5, upos, 0.0)
+
+	# 7C. RUNE-MECH TRANSFORMATION & CORE OVERLOAD FINISHER [R]
 	if float(u.get("mech_gauge", 0.0)) >= 100.0 and float(u.get("mech_active_t", 0.0)) <= 0.0 and d <= 7.5:
 		if sim.trigger_fighter_mech_transform(u):
 			return
+	elif sim.can_trigger_mech_overload(u) and d <= 4.3:
+		var m_rem: float = float(u.get("mech_active_t", 0.0))
+		var m_sh: float = float(u.get("mech_shield", 0.0))
+		var m_shm: float = maxf(1.0, float(u.get("mech_shield_max", 1.0)))
+		var tgt_low_ov: bool = float(tgt["hp"]) <= float(tgt["max_hp"]) * 0.42
+		if m_rem <= 2.4 or m_sh <= m_shm * 0.25 or (tgt_low_ov and m_rem <= 7.5):
+			if sim.trigger_fighter_mech_overload(u):
+				return
 
 	# 8. WEAPON / MECH SKILLS [Q] & [E] WITH REAL 2-STAGE HOLD-TO-CHARGE DECISIONS!
 	var w_skills: Array = sim.get_active_skills_for_unit(u)
@@ -298,15 +316,81 @@ static func tick_fighter(sim, u: Dictionary, dt: float) -> void:
 				u["walk_phase"] = float(u["walk_phase"]) + dt * 7.0
 				u["is_moving"] = true
 	elif float(u.get("stand_left", 0.0)) <= 0.0:
-		# Melee Dash Gap-Closer to finish wounded fleeing enemies!
-		if (not is_ranged_now) and d >= 3.2 and d <= 5.8 and tgt_hp_r < 0.48 and cds.size() > 5 and float(cds[5]) <= 0.0:
-			sim.execute_fighter_skill(u, 5, tpos, 0.0)
-			return
-		var weave: Vector2 = Vector2(-dv.y, dv.x).normalized() * float(u.get("ai_strafe_dir", 1.0)) * (0.22 if d > 3.0 else 0.0)
-		var chase_v: Vector2 = (dv.normalized() + weave).normalized()
-		sim._move_with_collision(u, chase_v * sim.get_unit_eff_move_spd(u) * dt)
+		# Melee Dash Gap-Closer (ONLY for real dash boots — never wastes iron_anchor / medic_stride!)
+		if (not is_ranged_now) and d >= 3.2 and d <= 6.0 and cds.size() > 5 and float(cds[5]) <= 0.0:
+			var bdef_ai: Dictionary = sim.get_unit_gear_defs(u).get("boots_def", {}) as Dictionary
+			var has_dash_bt: bool = bool(bdef_ai.get("is_dash", false))
+			var tgt_is_ranged: bool = sim.is_unit_eff_ranged(tgt)
+			if has_dash_bt and (tgt_hp_r < 0.55 or tgt_is_ranged):
+				sim.execute_fighter_skill(u, 5, tpos, 0.0)
+				return
+		var weave_amt: float = float(u.get("ai_strafe_dir", 1.0)) * (0.22 if d > 3.0 else 0.0)
+		_steer_move_toward(sim, u, tpos, sim.get_unit_eff_move_spd(u), dt, weave_amt)
 		u["walk_phase"] = float(u["walk_phase"]) + dt * 7.6
 		u["is_moving"] = true
+
+
+static func _steer_move_toward(sim, u: Dictionary, goal_pos: Vector2, spd: float, dt: float, weave_amt: float = 0.0) -> void:
+	## Smart Obstacle, Bridge-Mouth & Shoreline Detour Steering so Open-World PvP bots NEVER deadlock on rails/banks/coves!
+	var upos: Vector2 = u["pos"] as Vector2
+	var eff_goal: Vector2 = goal_pos
+	# Open-World Crystal Stream Bridge/Ford Waypoint Routing (x ~ 35.5..43.0):
+	if bool(sim.gvg_sim.open_world_mode) and float(u.get("elev_y", 0.0)) < 2.2:
+		var west_to_east: bool = (upos.x < 35.2 and goal_pos.x > 43.2)
+		var east_to_west: bool = (upos.x > 43.2 and goal_pos.x < 35.2)
+		if west_to_east or east_to_west:
+			# Choose closer crossing: Arched Bridge (z=-5.2) vs Wide Stepping-Stone Ford (z=3.6)
+			var use_ford: bool = (upos.y > -0.6)
+			if west_to_east:
+				eff_goal = Vector2(35.0, 3.6) if use_ford else Vector2(33.2, -5.2)
+			else:
+				eff_goal = Vector2(44.0, 3.6) if use_ford else Vector2(44.8, -5.2)
+	var dv: Vector2 = eff_goal - upos
+	if dv.length_squared() < 0.0004:
+		return
+	var base_dir: Vector2 = dv.normalized()
+	if absf(weave_amt) > 0.01:
+		base_dir = (base_dir + Vector2(-base_dir.y, base_dir.x) * weave_amt).normalized()
+	var detour_t: float = maxf(0.0, float(u.get("_ai_detour_t", 0.0)) - dt)
+	u["_ai_detour_t"] = detour_t
+	var det_sign: float = float(u.get("_ai_detour_sign", 1.0 if (int(u.get("uid", 0)) % 2 == 0) else -1.0))
+	var step_len: float = spd * dt
+	var try_dir: Vector2 = base_dir
+	if detour_t > 0.0:
+		try_dir = base_dir.rotated(det_sign * float(u.get("_ai_detour_ang", 1.15)))
+	var before_p: Vector2 = upos
+	var hit_w: bool = sim._move_with_collision(u, try_dir * step_len)
+	var moved_d: float = (u["pos"] as Vector2).distance_to(before_p)
+	if hit_w and moved_d < step_len * 0.35:
+		# Probe tangent detour angles around rails, shorelines, and boulders!
+		var best_moved: float = moved_d
+		var best_ang: float = 1.15
+		for ang_deg in [65.0, -65.0, 100.0, -100.0, 132.0, -132.0]:
+			var s_mul: float = det_sign if ang_deg > 0.0 else -det_sign
+			var a_rad: float = deg_to_rad(absf(ang_deg)) * s_mul
+			var cand_dir: Vector2 = base_dir.rotated(a_rad)
+			var p_chk: Vector2 = u["pos"] as Vector2
+			sim._move_with_collision(u, cand_dir * step_len * 0.85)
+			var got_d: float = (u["pos"] as Vector2).distance_to(p_chk)
+			if got_d > best_moved + 0.004:
+				best_moved = got_d
+				best_ang = absf(a_rad)
+				det_sign = s_mul
+				try_dir = cand_dir
+				break
+		u["_ai_detour_sign"] = det_sign
+		u["_ai_detour_ang"] = best_ang
+		u["_ai_detour_t"] = 0.55
+		var st_acc: float = float(u.get("_ai_stuck_t", 0.0)) + dt
+		if st_acc >= 0.70:
+			u["_ai_detour_sign"] = -det_sign
+			u["_ai_stuck_t"] = 0.0
+		else:
+			u["_ai_stuck_t"] = st_acc
+	else:
+		u["_ai_stuck_t"] = maxf(0.0, float(u.get("_ai_stuck_t", 0.0)) - dt * 2.0)
+	if float(u.get("swing_lock_t", 0.0)) <= 0.0:
+		u["facing"] = try_dir.angle()
 
 
 static func _decide_charge_duration(sim, wid: String, sid: String, d: float, base_rng: float, want_interrupt: bool, hp_r: float) -> float:
@@ -317,6 +401,8 @@ static func _decide_charge_duration(sim, wid: String, sid: String, d: float, bas
 		return 0.0
 	if sid in ["cutlass_q", "clanker_slash_q"] and d <= 2.8:
 		return 0.0 if sim.rng.randf() < 0.65 else 0.72
+	if sid in ["hammer_e", "mech_quake_e"] and d > 2.2:
+		return 0.0 # Instant tap-cast ring slam before kiting enemy walks out!
 	if sid in ["rifle_w", "plasma_fan_q"] and d <= 3.0:
 		return 0.0 # Instant shotgun peel when melee dives!
 	if d > base_rng * 0.94:
@@ -338,6 +424,8 @@ static func _decide_charge_duration(sim, wid: String, sid: String, d: float, bas
 
 static func _pick_best_enemy(sim, u: Dictionary, max_r: float) -> Dictionary:
 	var upos: Vector2 = u["pos"]
+	var u_ey: float = float(u.get("elev_y", 0.0))
+	var check_elev: bool = bool(sim.gvg_sim.open_world_mode) or bool(sim.island_mode)
 	var wid: String = str(u.get("weapon_id", "cutlass"))
 	var enemies: Array[Dictionary] = sim.get_enemy_targets_in_radius(u, upos, max_r) if max_r < 60.0 else sim.get_enemy_targets(u)
 	var best: Dictionary = {}
@@ -345,11 +433,20 @@ static func _pick_best_enemy(sim, u: Dictionary, max_r: float) -> Dictionary:
 	for en in enemies:
 		if not bool(en.get("alive", false)):
 			continue
+		# Never attack invulnerable leashing mobs, and Camp Companions NEVER pull unprovoked passive beginner mobs!
+		if bool(en.get("leashing", false)):
+			continue
+		if bool(u.get("is_camp_companion", false)) and bool(en.get("passive", false)) and float(en.get("provoked_t", 0.0)) <= 0.0 and not bool(en.get("is_portal_boss", false)) and not bool(en.get("is_gauntlet_mob", false)):
+			continue
 		# Real Ghost-Hood Vanish invisibility drops AI targeting just like a real player!
 		if float(en.get("buff_vanish_t", 0.0)) > 0.0:
 			continue
 		if sim.road_sim.active and sim._is_in_road_safe_campfire(en["pos"] as Vector2):
 			continue
+		if check_elev:
+			var en_ey: float = float(en.get("elev_y", 0.0))
+			if absf(en_ey - u_ey) > 2.4 and not sim._proj_elev_ok(u_ey, en_ey, u, en):
+				continue
 		var dm: float = upos.distance_to(en["pos"] as Vector2)
 		if dm > max_r:
 			continue

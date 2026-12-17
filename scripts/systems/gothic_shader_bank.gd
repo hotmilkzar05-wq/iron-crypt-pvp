@@ -21,10 +21,19 @@ static var _water_shader: Shader = null
 static var _chasm_mist_shader: Shader = null
 static var _light_halo_shader: Shader = null
 static var _ground_pool_shader: Shader = null
+static var _pvp_arena_ground_shader: Shader = null
+static var _pvp_arena_sdf_tex: ImageTexture = null
 
 static var _wind_materials_registry: Array[WeakRef] = []
 static var _wind_mat_cache: Dictionary = {}
 static var _img_tex_cache: Dictionary = {}
+
+
+static func clear_static_caches() -> void:
+	## Reclaims transient instance-ID wind ShaderMaterials & strong Texture2D refs on scene switch!
+	_wind_mat_cache.clear()
+	_img_tex_cache.clear()
+	_wind_materials_registry.clear()
 
 
 static func _get_wind_foliage_shader() -> Shader:
@@ -903,4 +912,193 @@ void fragment() {
 	sm.shader = _chasm_mist_shader
 	sm.set_shader_parameter("col_deep", col_deep)
 	sm.set_shader_parameter("col_glow", col_glow)
+	return sm
+
+
+static func _seg_dist_2d(p: Vector2, a: Vector2, b: Vector2) -> float:
+	var ba: Vector2 = b - a
+	var denom: float = maxf(0.0001, ba.dot(ba))
+	var h: float = clampf((p - a).dot(ba) / denom, 0.0, 1.0)
+	return (p - a - ba * h).length()
+
+
+static func _sstep_f(e0: float, e1: float, x: float) -> float:
+	var t: float = clampf((x - e0) / (e1 - e0), 0.0, 1.0)
+	return t * t * (3.0 - 2.0 * t)
+
+
+static func _get_pvp_arena_sdf_tex() -> ImageTexture:
+	## Pre-bakes all 11 static PvP 3D Arena road/plaza SDFs into a single 256x192 RGBA8 LUT once (0.25m/texel)!
+	## Eliminates 8 seg_dist() + 3 trig warps per pixel every single frame on mobile GPUs!
+	if _pvp_arena_sdf_tex != null:
+		return _pvp_arena_sdf_tex
+	const W: int = 256
+	const H: int = 192
+	var im := Image.create(W, H, false, Image.FORMAT_RGBA8)
+	var a_mid := Vector2(-21.0, 0.0); var b_mid := Vector2(21.0, 0.0)
+	var a_n := Vector2(-14.2, -12.2); var b_n := Vector2(14.2, -12.2)
+	var a_s := Vector2(-14.2, 12.2); var b_s := Vector2(14.2, 12.2)
+	var a_c := Vector2(0.0, -12.2); var b_c := Vector2(0.0, 12.2)
+	var a_nw := Vector2(-20.2, -1.2); var b_nw := Vector2(-14.0, -12.0)
+	var a_sw := Vector2(-20.2, 1.2); var b_sw := Vector2(-14.0, 12.0)
+	var a_ne := Vector2(20.2, -1.2); var b_ne := Vector2(14.0, -12.0)
+	var a_se := Vector2(20.2, 1.2); var b_se := Vector2(14.0, 12.0)
+	var c_blue := Vector2(-21.0, 0.0)
+	var c_red := Vector2(21.0, 0.0)
+	for iy in range(H):
+		var wz: float = -24.0 + (float(iy) + 0.5) * (48.0 / float(H))
+		for ix in range(W):
+			var wx: float = -32.0 + (float(ix) + 0.5) * (64.0 / float(W))
+			var p := Vector2(wx, wz)
+			var edge_w: float = sin(wx * 1.35 + cos(wz * 1.25)) * 0.24 + cos(wz * 2.7 - wx * 2.1) * 0.11
+			var d_cp: float = p.length() - 5.55
+			var d_bb: float = (p - c_blue).length() - 5.15
+			var d_rb: float = (p - c_red).length() - 5.15
+			var d_plazas: float = minf(d_cp, minf(d_bb, d_rb))
+			var d_r: float = minf(
+				minf(_seg_dist_2d(p, a_mid, b_mid) - 2.95, _seg_dist_2d(p, a_c, b_c) - 1.95),
+				minf(
+					minf(_seg_dist_2d(p, a_n, b_n) - 1.85, _seg_dist_2d(p, a_s, b_s) - 1.85),
+					minf(
+						minf(_seg_dist_2d(p, a_nw, b_nw) - 1.72, _seg_dist_2d(p, a_sw, b_sw) - 1.72),
+						minf(_seg_dist_2d(p, a_ne, b_ne) - 1.72, _seg_dist_2d(p, a_se, b_se) - 1.72)
+					)
+				)
+			)
+			var d_all: float = minf(d_plazas, d_r) + edge_w
+			var stone_m: float = _sstep_f(0.32, -0.28, d_all)
+			var curb_m: float = _sstep_f(0.62, 0.14, absf(d_all))
+			var dirt_m: float = _sstep_f(1.35, 0.15, d_all) * (1.0 - stone_m)
+			var d_enc: float = clampf((d_all + 1.5) * 0.5, 0.0, 1.0)
+			im.set_pixel(ix, iy, Color(stone_m, dirt_m, curb_m, d_enc))
+	_pvp_arena_sdf_tex = ImageTexture.create_from_image(im)
+	return _pvp_arena_sdf_tex
+
+
+static func make_pvp_3d_ground_material() -> ShaderMaterial:
+	## 3D Relief PvP Battlefield Terrain Shader tuned for 0.45x heroes (1:1 main game) Walking Optic Flow (1 step ~ 0.53m, 1 stone ~ 0.85m):
+	## - Pre-baked 256x192 Road/Plaza SDF Mask LUT (replaces 8 seg_dist + 3 trig warps/pixel with 1 texture fetch!)
+	## - True view-space NORMAL bevel perturbation on chiseled 0.85m ashlar road/plaza flagstones + mortar Ambient Occlusion!
+	## - High-frequency 1.45m emerald grass micro-relief + wind-dapple scaled to the 0.45x hero stride!
+	if _pvp_arena_ground_shader == null:
+		_pvp_arena_ground_shader = Shader.new()
+		_pvp_arena_ground_shader.code = """
+shader_type spatial;
+render_mode blend_mix, depth_draw_opaque, cull_back;
+
+uniform sampler2D tex_cobble : source_color, filter_linear_mipmap, repeat_enable;
+uniform sampler2D tex_grass  : source_color, filter_linear_mipmap, repeat_enable;
+uniform sampler2D tex_sdf    : filter_linear, repeat_disable;
+
+varying vec3 wpos;
+
+// Surface pattern density vs 0.72x-tuned original: 0.72 / 0.45 = 1.6 -> stones/grass match the 0.45x hero stride (lane geometry stays in real meters!)
+const float PAT = 1.6;
+
+float hash21(vec2 p) {
+	p = fract(p * vec2(127.1, 311.7));
+	p += dot(p, p + 34.23);
+	return fract(p.x * p.y);
+}
+
+// Analytical 3D ashlar stone heightfield (1.35m stride scale -> crisp optic flow under feet!)
+vec4 stone_relief(vec2 xz) {
+	vec2 uv = xz * vec2(0.76, 0.92);
+	float row = floor(uv.y);
+	uv.x += mod(row, 2.0) * 0.5 + (hash21(vec2(row, 3.7)) - 0.5) * 0.18;
+	vec2 cell = floor(uv);
+	vec2 f = fract(uv) - 0.5;
+	float rnd = hash21(cell);
+	// Beveled stone plateau + recessed mortar groove
+	float bx = smoothstep(0.49, 0.39, abs(f.x));
+	float by = smoothstep(0.49, 0.38, abs(f.y));
+	float micro = sin(xz.x * 5.8 + rnd * 6.2) * cos(xz.y * 5.4 - rnd * 4.1) * 0.08;
+	float h = bx * by * (0.88 + rnd * 0.22) + micro * bx * by;
+	// Analytical bevel slope for crisp 3D sun-lit stone edges!
+	float gx = -sign(f.x) * (1.0 - smoothstep(0.36, 0.49, abs(f.x))) * smoothstep(0.33, 0.42, abs(f.x)) * by * 1.45;
+	float gz = -sign(f.y) * (1.0 - smoothstep(0.35, 0.49, abs(f.y))) * smoothstep(0.32, 0.42, abs(f.y)) * bx * 1.45;
+	return vec4(h, gx, gz, rnd);
+}
+
+void vertex() {
+	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+}
+
+void fragment() {
+	vec2 xz = wpos.xz;
+	vec2 xp = xz * PAT;
+	// Single LUT lookup replaces all 11 road/plaza SDFs & edge warp trigonometry!
+	vec2 sdf_uv = clamp((xz + vec2(32.0, 24.0)) / vec2(64.0, 48.0), vec2(0.0), vec2(1.0));
+	vec4 smsk = texture(tex_sdf, sdf_uv);
+	float stone_m = smsk.r;
+	float dirt_m  = smsk.g;
+	float curb_m  = smsk.b;
+	float d_all   = smsk.a * 2.0 - 1.5;
+
+	float d_center_plaza = length(xz) - 5.55;
+	float d_blue_base = length(xz - vec2(-21.0, 0.0)) - 5.15;
+	float d_red_base  = length(xz - vec2( 21.0, 0.0)) - 5.15;
+
+	// 1) Crisp 1.35m 3D Carved Stone Flagstones (only compute stone_relief when stone_m > 0.01!)
+	vec4 sr = (stone_m > 0.01) ? stone_relief(xp) : vec4(1.0, 0.0, 0.0, 0.5);
+	float sh = sr.x;
+	float mortar = 1.0 - clamp(sh, 0.0, 1.0);
+	vec3 tx_c = texture(tex_cobble, xp * 0.44).rgb;
+	vec3 stone_tint = mix(vec3(0.56, 0.57, 0.63), vec3(0.76, 0.75, 0.79), sr.w);
+	// Warm golden plaza stone near center flag, cool sapphire/crimson subtle tint at team bases
+	float plaza_m = smoothstep(0.4, -0.4, d_center_plaza);
+	float b_base_m = smoothstep(0.4, -0.6, d_blue_base);
+	float r_base_m = smoothstep(0.4, -0.6, d_red_base);
+	stone_tint = mix(stone_tint, vec3(0.80, 0.77, 0.70), plaza_m * 0.55);
+	stone_tint = mix(stone_tint, vec3(0.56, 0.68, 0.86), b_base_m * 0.42);
+	stone_tint = mix(stone_tint, vec3(0.82, 0.60, 0.60), r_base_m * 0.42);
+	vec3 stone_col = mix(tx_c, stone_tint, 0.46) * (0.64 + 0.44 * sh);
+	// Moss nestled inside stone mortar joints near grass edges
+	float edge_moss = mortar * smoothstep(-1.4, 0.25, d_all);
+	stone_col = mix(stone_col, vec3(0.24, 0.44, 0.26), edge_moss * 0.62);
+	// Crisp lighter kerb highlight along road borders
+	stone_col = mix(stone_col, stone_col * 1.16 + vec3(0.04), curb_m * stone_m * 0.65);
+
+	// 2) Crisp 2.2m Multi-Scale Emerald Meadow Turf + Earth Shoulder (fast visual stride cues!)
+	vec3 g_hi = texture(tex_grass, xp * 0.46).rgb;
+	vec3 g_lo = texture(tex_grass, xp * 0.17 + vec2(0.37, 0.61)).rgb;
+	vec3 grass_col = mix(g_hi, g_lo, 0.36) * vec3(0.80, 0.94, 0.74);
+	// Crisp 1.6m clover/tuft rhythm patches so grass visibly scrolls past feet at walking speed!
+	float tuft = sin(xp.x * 2.35 + cos(xp.y * 2.15)) * cos(xp.y * 2.55 - sin(xp.x * 1.95));
+	float blade = sin(xp.x * 6.4 + xp.y * 2.2 + TIME * 1.6) * 0.5 + 0.5;
+	grass_col = mix(grass_col * 0.86, grass_col * 1.16 + vec3(0.03, 0.06, 0.01), smoothstep(-0.35, 0.55, tuft));
+	grass_col += vec3(0.02, 0.035, 0.01) * smoothstep(0.62, 0.96, blade);
+	// Trodden warm earth & gravel shoulder bordering stone roads
+	vec3 dirt_col = mix(vec3(0.40, 0.34, 0.26), tx_c * vec3(0.68, 0.60, 0.50), 0.45);
+	grass_col = mix(grass_col, dirt_col, dirt_m * 0.78);
+
+	// 3) Combine Albedo, AO, Roughness & View-Space 3D Relief Normal!
+	vec3 final_col = mix(grass_col, stone_col, stone_m);
+	// Subtle carved Flag Capture Ring inlay at r = 4.8m
+	float flag_inlay = smoothstep(0.18, 0.04, abs(length(xz) - 4.85));
+	final_col = mix(final_col, vec3(0.92, 0.78, 0.36), flag_inlay * 0.55);
+
+	float g_nx = cos(xp.x * 4.8 + xp.y * 1.7) * 0.16;
+	float g_nz = sin(xp.y * 4.6 - xp.x * 1.9) * 0.16;
+	float nx = mix(g_nx, sr.y * 0.55, stone_m);
+	float nz = mix(g_nz, sr.z * 0.55, stone_m);
+	vec3 world_n = normalize(vec3(-nx, 1.0, -nz));
+	NORMAL = normalize((VIEW_MATRIX * vec4(world_n, 0.0)).xyz);
+
+	ALBEDO = final_col;
+	AO = mix(1.0, 0.58 + 0.42 * clamp(sh, 0.0, 1.0), stone_m);
+	AO_LIGHT_AFFECT = 0.72;
+	ROUGHNESS = mix(0.91, mix(0.95, 0.68, clamp(sh, 0.0, 1.0)), stone_m);
+	SPECULAR = mix(0.10, 0.28 * clamp(sh, 0.0, 1.0), stone_m);
+}
+"""
+	var sm := ShaderMaterial.new()
+	sm.shader = _pvp_arena_ground_shader
+	var tc: Texture2D = _load_image_tex_safe("res://assets/textures/ground_cobble_plaza.jpg")
+	var tg: Texture2D = _load_image_tex_safe("res://assets/textures/ground_velvet_grass.jpg")
+	if tc != null:
+		sm.set_shader_parameter("tex_cobble", tc)
+	if tg != null:
+		sm.set_shader_parameter("tex_grass", tg)
+	sm.set_shader_parameter("tex_sdf", _get_pvp_arena_sdf_tex())
 	return sm

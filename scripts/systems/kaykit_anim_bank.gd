@@ -60,14 +60,27 @@ static func _ensure_raw_loaded(rig_size: String) -> Dictionary:
 	var out: Dictionary = {}
 	var packs: Array[String] = LARGE_PACKS if key == "large" else MEDIUM_PACKS
 	for fn in packs:
-		var abs_p: String = ProjectSettings.globalize_path(ANIM_DIR + fn)
-		if not FileAccess.file_exists(abs_p):
-			continue
-		var doc := GLTFDocument.new()
-		var st := GLTFState.new()
-		if doc.append_from_file(abs_p, st) != OK:
-			continue
-		var scn: Node = doc.generate_scene(st)
+		var res_p: String = ANIM_DIR + fn
+		var scn: Node = null
+		# Fast Path: load Godot's pre-imported PackedScene binary (.scn) instead of parsing raw .glb JSON/buffers on the main thread!
+		if ResourceLoader.exists(res_p):
+			var ps: Resource = ResourceLoader.load(res_p)
+			if ps is PackedScene:
+				scn = (ps as PackedScene).instantiate()
+		if scn == null:
+			var abs_p: String = ProjectSettings.globalize_path(res_p)
+			var doc := GLTFDocument.new()
+			var st := GLTFState.new()
+			var ok_a: bool = false
+			if FileAccess.file_exists(abs_p):
+				ok_a = (doc.append_from_file(abs_p, st) == OK)
+			if not ok_a and FileAccess.file_exists(res_p):
+				var buf_a: PackedByteArray = FileAccess.get_file_as_bytes(res_p)
+				if not buf_a.is_empty():
+					ok_a = (doc.append_from_buffer(buf_a, ANIM_DIR, st) == OK)
+			if not ok_a:
+				continue
+			scn = doc.generate_scene(st)
 		if scn == null:
 			continue
 		var ap: AnimationPlayer = _find_ap(scn)

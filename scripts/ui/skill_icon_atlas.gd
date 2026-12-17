@@ -216,14 +216,13 @@ static func _paint_skill(img: Image, sid: String) -> Color:
 			_lin(img, Vector2(44, 19), Vector2(28, 47), 3.0, violet)
 			_cir(img, 28, 28, 5.0, white)
 			return violet
-		"rifle_w": # สาดกระสุนเงินตรึงขา — Silver Buckshot Fan Cone!
-			_lin(img, Vector2(11, 36), Vector2(45, 12), 4.8, silver)
-			_lin(img, Vector2(11, 36), Vector2(47, 27), 5.2, cyan)
-			_lin(img, Vector2(11, 36), Vector2(43, 43), 4.8, silver)
-			_cir(img, 45, 12, 3.4, white)
-			_cir(img, 47, 27, 3.6, white)
-			_cir(img, 43, 43, 3.4, white)
-			_cir(img, 12, 36, 6.2, gold)
+		"rifle_w": # Silver Railshot — Single Piercing Sniper Railgun Beam + Sonic Boom Rings!
+			_lin(img, Vector2(9, 44), Vector2(47, 11), 6.2, cyan)
+			_lin(img, Vector2(9, 44), Vector2(47, 11), 2.6, white)
+			_arc(img, 24, 31, 8.5, 0.0, TAU, 2.8, cyan)
+			_arc(img, 36, 20, 6.2, 0.0, TAU, 2.4, white)
+			_cir(img, 11, 42, 5.8, gold)
+			_cir(img, 11, 42, 2.8, white)
 			return cyan
 		"rifle_e": # โยนระเบิดรูนหน่วงเวลา — Glowing Amber Rune Bomb + Slow Zone Ring!
 			_arc(img, 28, 36, 17.0, 0.0, TAU, 4.0, cyan)
@@ -301,11 +300,13 @@ static func _paint_skill(img: Image, sid: String) -> Color:
 			_lin(img, Vector2(44, 37), Vector2(28, 9), 3.8, white)
 			_cir(img, 28, 28, 5.6, cyan)
 			return cyan
-		"plasma_fan_q":
-			_lin(img, Vector2(11, 36), Vector2(45, 12), 5.2, cyan)
-			_lin(img, Vector2(11, 36), Vector2(47, 27), 5.6, white)
-			_lin(img, Vector2(11, 36), Vector2(43, 43), 5.2, cyan)
-			_cir(img, 12, 36, 6.5, cyan)
+		"plasma_fan_q": # Plasma Railgun — Heavy Piercing Cyan-White Mech Rail Beam + Sonic Rings!
+			_lin(img, Vector2(9, 44), Vector2(47, 11), 7.2, cyan)
+			_lin(img, Vector2(9, 44), Vector2(47, 11), 3.0, white)
+			_arc(img, 23, 32, 9.2, 0.0, TAU, 3.0, cyan)
+			_arc(img, 36, 20, 6.8, 0.0, TAU, 2.6, white)
+			_cir(img, 11, 42, 6.4, cyan)
+			_cir(img, 11, 42, 3.0, white)
 			return cyan
 		"plasma_cannon_e":
 			_arc(img, 28, 36, 17.5, 0.0, TAU, 4.2, cyan)

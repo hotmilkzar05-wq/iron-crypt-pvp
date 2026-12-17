@@ -8,31 +8,31 @@ const SkillIcons := preload("res://scripts/ui/skill_icon_atlas.gd")
 
 const ROLE_CARDS: Array[Dictionary] = [
 	{
-		"wid": "cutlass", "icon": "na_cutlass", "col": Color(1.00, 0.42, 0.32),
+		"wid": "cutlass", "icon": "na_cutlass", "col": Color(0.96, 0.22, 0.31),
 		"title": "🗡 นักฆ่าดาบคู่ (Assassin)",
 		"desc": "ล้วงแนวหลัง · ปั่นพายุ · ตีดูดเลือด 25% · พรางตัวอัตโนมัติ (<30% HP)",
 		"gear": "ดาบคู่ + ฮู้ดเงา + เสื้อดูดเลือด + รองเท้าแดชไว",
 	},
 	{
-		"wid": "brass_hammer", "icon": "na_hammer", "col": Color(1.00, 0.72, 0.24),
+		"wid": "brass_hammer", "icon": "na_hammer", "col": Color(1.00, 0.80, 0.20),
 		"title": "🔨 แทงก์ค้อนยักษ์ (Frontline Tank)",
 		"desc": "ยืนค้ำวงธงกลาง · ทุบแผ่นดินไหวสตั๊นหมู่ · ยั่วยุ + เกราะหนาสุด!",
 		"gear": "ค้อนยักษ์ + หมวกเหล็ก + เกราะปราการ + รองเท้าสมอเหล็ก",
 	},
 	{
-		"wid": "harpoon", "icon": "na_harpoon", "col": Color(0.76, 0.46, 1.00),
+		"wid": "harpoon", "icon": "na_harpoon", "col": Color(0.66, 0.33, 0.97),
 		"title": "🪝 นักเกี่ยวโซ่ (Hook Disruptor)",
 		"desc": "เกี่ยวโซ่ดึงศัตรูออกจากธง · ตัดจังหวะชาร์จ · เกราะลดดาเมจ 45%",
 		"gear": "เคียวเกี่ยวโซ่ + หมวกกัปตันล้างสถานะ + เกราะสะท้อน + รองเท้าคลื่น",
 	},
 	{
-		"wid": "steam_rifle", "icon": "na_rifle", "col": Color(0.32, 0.86, 1.00),
+		"wid": "steam_rifle", "icon": "na_rifle", "col": Color(0.16, 0.86, 1.00),
 		"title": "🔫 มือปืนยาว (Ranged Marksman)",
 		"desc": "ยิงไกลคริแรง · ไคต์คุมโซน · โปรยฝนกระสุนสโลว์ใส่กลางวงธง",
 		"gear": "ปืนยาวไอน้ำ + แว่นคริชาร์จไว + เสื้อนักดวล + รองเท้าเฟือง",
 	},
 	{
-		"wid": "tide_staff", "icon": "na_staff", "col": Color(0.32, 0.96, 0.58),
+		"wid": "tide_staff", "icon": "na_staff", "col": Color(0.18, 0.91, 0.48),
 		"title": "🌿 หมอ/เมจพายุ (Healer & Mage)",
 		"desc": "กางวงฮีลหมู่ให้ทีมในวงธง · พายุน้ำ/สายฟ้าป่วนฝูง · แดชบัฟวิ่งไว",
 		"gear": "คทาพายุ + หมวกหมอ + เสื้อสมุนไพรฮีลหมู่ + รองเท้าหมอ",
@@ -40,57 +40,109 @@ const ROLE_CARDS: Array[Dictionary] = [
 ]
 
 
-static var _shared_team_ring_mesh: TorusMesh = null
-static var _mat_ring_blue: StandardMaterial3D = null
-static var _mat_ring_red: StandardMaterial3D = null
-static var _mat_ring_self: StandardMaterial3D = null
+static var _shared_team_ring_mesh: QuadMesh = null
+static var _rune_ring_shader: Shader = null
+static var _mat_ring_blue: ShaderMaterial = null
+static var _mat_ring_red: ShaderMaterial = null
+static var _mat_ring_passive: ShaderMaterial = null
+static var _mat_ring_self: ShaderMaterial = null
 
 
 static func create_team_ring_3d(kind: String = "blue") -> MeshInstance3D:
-	## Zero-overhead shared 3D Team Ground Ring:
-	## - Self = Radiant Unmistakable Gold (`alpha=0.98`, `render_priority=0`)
-	## - Blue/Red = Sleek Soft Team Ring (`alpha=0.46..0.50`, `render_priority=-1` so it never outshines Self or clutters fights!)
+	## Zero-overhead shared PvE-Style 3D Glowing 6-Pointed Rune Gear Circle under feet:
+	## - Self = Luminous Emerald-Mint Rune Circle (`render_priority=1`)
+	## - Blue = PvE-Exact Cyan Rune Circle (`render_priority=-1`)
+	## - Red  = Blazing Crimson Rune Circle (`render_priority=-1`)
 	if _shared_team_ring_mesh == null:
-		_shared_team_ring_mesh = TorusMesh.new()
-		_shared_team_ring_mesh.inner_radius = 0.66
-		_shared_team_ring_mesh.outer_radius = 0.82
-		_shared_team_ring_mesh.rings = 16
-		_shared_team_ring_mesh.ring_segments = 6
+		_shared_team_ring_mesh = QuadMesh.new()
+		_shared_team_ring_mesh.size = Vector2(1.76, 1.76)
+		_shared_team_ring_mesh.orientation = PlaneMesh.FACE_Y
+	if _rune_ring_shader == null:
+		_rune_ring_shader = Shader.new()
+		_rune_ring_shader.code = """
+shader_type spatial;
+render_mode unshaded, blend_mix, depth_draw_never, cull_disabled;
+
+uniform vec4 tint : source_color = vec4(0.36, 0.90, 1.0, 0.72);
+uniform vec4 core_tint : source_color = vec4(0.92, 1.0, 0.98, 1.0);
+uniform float spin_speed = 0.85;
+uniform float is_enemy_reticle = 0.0;
+
+void fragment() {
+	vec2 p = UV * 2.0 - 1.0;
+	float r = length(p);
+	if (r > 1.0) discard;
+	float a1 = atan(p.y, p.x) + TIME * spin_speed;
+	float a2 = atan(p.y, p.x) - TIME * spin_speed * 1.4;
+	float r_out = smoothstep(0.99, 0.93, r) * smoothstep(0.84, 0.90, r);
+	float enemy_spikes = 0.0;
+	if (is_enemy_reticle > 0.5) {
+		// Enemy 4-Chevron Tactical Targeting Ring: distinct shape + color vs smooth ally/self circles!
+		r_out = smoothstep(0.86, 0.81, r) * smoothstep(0.73, 0.78, r) * 1.15;
+		float sec = mod(a1 + 0.785398, 1.570796) - 0.785398;
+		float half_w = clamp((0.995 - r) * 1.25, 0.0, 0.26);
+		enemy_spikes = smoothstep(half_w + 0.025, half_w - 0.010, abs(sec)) * smoothstep(0.77, 0.81, r) * smoothstep(1.00, 0.96, r) * 1.20;
+	}
+	float r_mid = smoothstep(0.72, 0.67, r) * smoothstep(0.61, 0.66, r);
+	float r_in  = smoothstep(0.38, 0.33, r) * smoothstep(0.27, 0.32, r);
+	float gear_teeth = step(0.35, sin(a1 * 18.0)) * smoothstep(0.89, 0.84, r) * smoothstep(0.73, 0.77, r) * (1.0 - is_enemy_reticle * 0.55);
+	float hex_star = smoothstep(0.055, 0.012, abs(r - (0.50 + 0.14 * cos(a2 * 6.0))));
+	float glow = (1.0 - smoothstep(0.0, 0.96, r)) * (is_enemy_reticle > 0.5 ? 0.22 : 0.18);
+	float m = clamp(r_out * 1.05 + enemy_spikes + r_mid * 0.82 + r_in * 0.74 + gear_teeth * 0.72 + hex_star * 0.86 + glow, 0.0, 1.0);
+	float al = m * tint.a * (0.90 + 0.10 * sin(TIME * 3.8));
+	if (al <= 0.008) discard;
+	ALBEDO = mix(tint.rgb, core_tint.rgb, clamp(r_out * 0.50 + enemy_spikes * 0.65 + hex_star * 0.45, 0.0, 1.0));
+	ALPHA = clamp(al, 0.0, 0.96);
+}
+"""
 	if _mat_ring_blue == null:
-		_mat_ring_blue = StandardMaterial3D.new()
-		_mat_ring_blue.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		_mat_ring_blue.albedo_color = Color(0.18, 0.72, 1.00, 0.46)
-		_mat_ring_blue.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_mat_ring_blue = ShaderMaterial.new()
+		_mat_ring_blue.shader = _rune_ring_shader
+		_mat_ring_blue.set_shader_parameter("tint", Color(0.24, 0.65, 0.95, 0.56)) # Calm Cerulean Ally Ring (56% alpha -> never competes with Self!)
+		_mat_ring_blue.set_shader_parameter("core_tint", Color(0.76, 0.92, 1.00, 1.0))
+		_mat_ring_blue.set_shader_parameter("spin_speed", 0.75)
+		_mat_ring_blue.set_shader_parameter("is_enemy_reticle", 0.0)
 		_mat_ring_blue.render_priority = -1
 	if _mat_ring_red == null:
-		_mat_ring_red = StandardMaterial3D.new()
-		_mat_ring_red.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		_mat_ring_red.albedo_color = Color(1.00, 0.20, 0.22, 0.50)
-		_mat_ring_red.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_mat_ring_red = ShaderMaterial.new()
+		_mat_ring_red.shader = _rune_ring_shader
+		_mat_ring_red.set_shader_parameter("tint", Color(0.94, 0.23, 0.28, 0.86)) # Coral-Scarlet 4-Chevron Enemy Ring!
+		_mat_ring_red.set_shader_parameter("core_tint", Color(1.00, 0.84, 0.80, 1.0))
+		_mat_ring_red.set_shader_parameter("spin_speed", -0.75)
+		_mat_ring_red.set_shader_parameter("is_enemy_reticle", 1.0)
 		_mat_ring_red.render_priority = -1
+	if _mat_ring_passive == null:
+		_mat_ring_passive = ShaderMaterial.new()
+		_mat_ring_passive.shader = _rune_ring_shader
+		_mat_ring_passive.set_shader_parameter("tint", Color(0.96, 0.78, 0.24, 0.62)) # Calm Amber-Gold Passive Mob Ring (no hostile chevrons!)
+		_mat_ring_passive.set_shader_parameter("core_tint", Color(1.00, 0.94, 0.72, 1.0))
+		_mat_ring_passive.set_shader_parameter("spin_speed", 0.45)
+		_mat_ring_passive.set_shader_parameter("is_enemy_reticle", 0.0)
+		_mat_ring_passive.render_priority = -1
 	if _mat_ring_self == null:
-		_mat_ring_self = StandardMaterial3D.new()
-		_mat_ring_self.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		_mat_ring_self.albedo_color = Color(1.00, 0.88, 0.16, 0.99)
-		_mat_ring_self.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		_mat_ring_self.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+		_mat_ring_self = ShaderMaterial.new()
+		_mat_ring_self.shader = _rune_ring_shader
+		_mat_ring_self.set_shader_parameter("tint", Color(0.16, 1.00, 0.46, 0.92)) # Crisp Emerald-Green 3D Floor Self Ring (stands cleanly UNDER feet!)
+		_mat_ring_self.set_shader_parameter("core_tint", Color(0.84, 1.00, 0.90, 1.0))
+		_mat_ring_self.set_shader_parameter("spin_speed", 0.90)
+		_mat_ring_self.set_shader_parameter("is_enemy_reticle", 0.0)
 		_mat_ring_self.render_priority = 1
 	var mi := MeshInstance3D.new()
 	mi.name = "TeamRing3D"
 	mi.mesh = _shared_team_ring_mesh
-	mi.position.y = 0.06
+	mi.position.y = 0.055
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	mi.material_override = _mat_ring_self if kind == "self" else (_mat_ring_red if kind == "red" else _mat_ring_blue)
+	mi.material_override = _mat_ring_self if kind == "self" else (_mat_ring_red if kind == "red" else (_mat_ring_passive if kind == "passive" else _mat_ring_blue))
 	return mi
 
 
 static func set_team_ring_kind(mi: MeshInstance3D, kind: String) -> void:
 	if mi == null:
 		return
-	if _mat_ring_blue == null:
+	if _mat_ring_blue == null or _mat_ring_passive == null:
 		var _tmp := create_team_ring_3d(kind)
 		_tmp.free()
-	mi.material_override = _mat_ring_self if kind == "self" else (_mat_ring_red if kind == "red" else _mat_ring_blue)
+	mi.material_override = _mat_ring_self if kind == "self" else (_mat_ring_red if kind == "red" else (_mat_ring_passive if kind == "passive" else _mat_ring_blue))
 
 
 static func build_pvp_warp_modal(ui_layer: CanvasLayer, on_enter: Callable, on_open_class: Callable) -> Dictionary:
@@ -133,7 +185,7 @@ static func build_pvp_warp_modal(ui_layer: CanvasLayer, on_enter: Callable, on_o
 	hdr.add_child(b_cls)
 
 	var sub := Label.new()
-	sub.text = "⚖ กติกาเท่าเทียม 100%: ทุกตัว Lv.20 · ของ +0 เท่ากันทุกสาย · กติกาหุ่น [R] เหมือนคนจริง!\n🔵 วงสีฟ้า = ฝ่ายเรา  |  🔴 วงสีแดง = ศัตรู  |  🚩 ชิงธงกลางครบ 150 คะแนนชนะ!"
+	sub.text = "◆ กติกาเท่าเทียม 100%: ทุกตัว Lv.1 · สเตตัส 1 · ของขั้น 1 +0 เท่ากันทุกสาย · กติกาหุ่น [R] เหมือนคนจริง!\nวงสีฟ้า = ฝ่ายเรา  |  วงสีแดง = ศัตรู  |  ชิงธงกลางครบ 150 คะแนนชนะ!"
 	sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	sub.add_theme_font_size_override("font_size", 12)
 	sub.add_theme_color_override("font_color", Color(0.86, 0.92, 0.98))
@@ -199,14 +251,14 @@ static func _sb(bg: Color, bd: Color, bw: int = 2, r: int = 10) -> StyleBoxFlat:
 	return s
 
 
-static func build_class_picker_modal(ui_layer: CanvasLayer, on_pick: Callable) -> Dictionary:
+static func build_class_picker_modal(ui_layer: CanvasLayer, on_pick: Callable, on_gender_pick: Callable = Callable()) -> Dictionary:
 	var overlay := PanelContainer.new()
 	overlay.name = "ClassPickerModal"
 	overlay.visible = false
 	overlay.anchor_left = 0.5; overlay.anchor_right = 0.5
 	overlay.anchor_top = 0.5; overlay.anchor_bottom = 0.5
 	overlay.offset_left = -310; overlay.offset_right = 310
-	overlay.offset_top = -225; overlay.offset_bottom = 225
+	overlay.offset_top = -238; overlay.offset_bottom = 238
 	overlay.add_theme_stylebox_override("panel", _sb(Color(0.05, 0.06, 0.12, 0.96), Color(0.95, 0.78, 0.34), 2, 14))
 	ui_layer.add_child(overlay)
 
@@ -220,13 +272,28 @@ static func build_class_picker_modal(ui_layer: CanvasLayer, on_pick: Callable) -
 	mg.add_child(vb)
 
 	var hdr := HBoxContainer.new()
+	hdr.add_theme_constant_override("separation", 6)
 	vb.add_child(hdr)
 	var ttl := Label.new()
-	ttl.text = "⚔ เลือกสายอาวุธ (เปลี่ยนครบทั้งชุด + หุ่น + สกิลทันที)"
+	ttl.text = "⚔ เลือกสายอาวุธ & เพศตัวละคร"
 	ttl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	ttl.add_theme_font_size_override("font_size", 16)
 	ttl.add_theme_color_override("font_color", Color(1.0, 0.90, 0.44))
 	hdr.add_child(ttl)
+
+	var btn_gm := Button.new()
+	btn_gm.text = "♂ ชาย"
+	btn_gm.focus_mode = Control.FOCUS_NONE
+	btn_gm.custom_minimum_size = Vector2(68, 32)
+	btn_gm.add_theme_font_size_override("font_size", 13)
+	hdr.add_child(btn_gm)
+
+	var btn_gf := Button.new()
+	btn_gf.text = "♀ หญิง"
+	btn_gf.focus_mode = Control.FOCUS_NONE
+	btn_gf.custom_minimum_size = Vector2(68, 32)
+	btn_gf.add_theme_font_size_override("font_size", 13)
+	hdr.add_child(btn_gf)
 
 	var btn_close := Button.new()
 	btn_close.text = "✕ ปิด"
@@ -305,19 +372,37 @@ static func build_class_picker_modal(ui_layer: CanvasLayer, on_pick: Callable) -
 		vb.add_child(b)
 		card_btns[wid] = {"btn": b, "tag": tag, "col": col}
 
-	return {"root": overlay, "cards": card_btns}
+	var refs := {"root": overlay, "cards": card_btns, "btn_gm": btn_gm, "btn_gf": btn_gf}
+	btn_gm.pressed.connect(func():
+		if on_gender_pick.is_valid():
+			on_gender_pick.call("m")
+		refresh_class_picker_active(refs, "", "m")
+	)
+	btn_gf.pressed.connect(func():
+		if on_gender_pick.is_valid():
+			on_gender_pick.call("f")
+		refresh_class_picker_active(refs, "", "f")
+	)
+	return refs
 
 
-static func refresh_class_picker_active(refs: Dictionary, cur_wid: String) -> void:
+static func refresh_class_picker_active(refs: Dictionary, cur_wid: String, cur_gender: String = "") -> void:
 	if refs.is_empty():
 		return
-	var cards: Dictionary = refs.get("cards", {}) as Dictionary
-	for wid in cards.keys():
-		var c: Dictionary = cards[wid] as Dictionary
-		var active: bool = (str(wid) == cur_wid)
-		var tag: Label = c["tag"] as Label
-		tag.text = "✓ ใช้อยู่" if active else "เลือก ▶"
-		tag.add_theme_color_override("font_color", Color(0.42, 1.0, 0.62) if active else Color(1.0, 0.90, 0.44))
+	if not cur_wid.is_empty():
+		var cards: Dictionary = refs.get("cards", {}) as Dictionary
+		for wid in cards.keys():
+			var c: Dictionary = cards[wid] as Dictionary
+			var active: bool = (str(wid) == cur_wid)
+			var tag: Label = c["tag"] as Label
+			tag.text = "✓ ใช้อยู่" if active else "เลือก ▶"
+			tag.add_theme_color_override("font_color", Color(0.42, 1.0, 0.62) if active else Color(1.0, 0.90, 0.44))
+	if not cur_gender.is_empty() and refs.has("btn_gm") and refs.has("btn_gf"):
+		var is_m: bool = (cur_gender != "f")
+		var bm: Button = refs["btn_gm"] as Button
+		var bf: Button = refs["btn_gf"] as Button
+		bm.add_theme_stylebox_override("normal", _sb(Color(0.14, 0.24, 0.42, 0.96) if is_m else Color(0.08, 0.10, 0.16, 0.88), Color(0.36, 0.84, 1.00) if is_m else Color(0.28, 0.34, 0.46), 2 if is_m else 1, 8))
+		bf.add_theme_stylebox_override("normal", _sb(Color(0.38, 0.14, 0.28, 0.96) if not is_m else Color(0.08, 0.10, 0.16, 0.88), Color(1.00, 0.50, 0.78) if not is_m else Color(0.28, 0.34, 0.46), 2 if not is_m else 1, 8))
 
 
 static func build_gvg_scoreboard(ui_layer: CanvasLayer) -> Dictionary:
@@ -585,14 +670,15 @@ static func build_3d_central_flag(parent: Node3D) -> Dictionary:
 	root.visible = false
 	parent.add_child(root)
 
-	# Low Sleek Brass-Stone Flag Base (never buries nearby characters' legs or ground rings!)
+	# Low Sleek Brass-Stone Flag Base (sits cleanly atop the +0.28m raised circular Ancient Shrine Plaza!)
+	var plaza_y: float = 0.28
 	var ped := MeshInstance3D.new()
 	var pm := CylinderMesh.new()
 	pm.top_radius = 0.42; pm.bottom_radius = 0.56; pm.height = 0.14; pm.radial_segments = 12
 	ped.mesh = pm
-	ped.position.y = 0.11
+	ped.position.y = plaza_y + 0.08
 	var ped_m := StandardMaterial3D.new()
-	ped_m.albedo_color = Color(0.28, 0.30, 0.36)
+	ped_m.albedo_color = Color(0.58, 0.55, 0.48)
 	ped_m.roughness = 0.85
 	ped.material_override = ped_m
 	root.add_child(ped)
@@ -602,7 +688,7 @@ static func build_3d_central_flag(parent: Node3D) -> Dictionary:
 	var pole_m := CylinderMesh.new()
 	pole_m.top_radius = 0.08; pole_m.bottom_radius = 0.11; pole_m.height = 5.4; pole_m.radial_segments = 8
 	pole.mesh = pole_m
-	pole.position.y = 2.9
+	pole.position.y = plaza_y + 2.82
 	var brass := StandardMaterial3D.new()
 	brass.albedo_color = Color(0.92, 0.76, 0.32)
 	brass.metallic = 0.65; brass.roughness = 0.30
@@ -614,7 +700,7 @@ static func build_3d_central_flag(parent: Node3D) -> Dictionary:
 	var cm := BoxMesh.new()
 	cm.size = Vector3(1.85, 1.05, 0.08)
 	cloth.mesh = cm
-	cloth.position = Vector3(0.95, 4.75, 0.0)
+	cloth.position = Vector3(0.95, plaza_y + 4.65, 0.0)
 	var cloth_mat := StandardMaterial3D.new()
 	cloth_mat.albedo_color = Color(0.96, 0.84, 0.36)
 	cloth_mat.emission_enabled = true
@@ -624,36 +710,40 @@ static func build_3d_central_flag(parent: Node3D) -> Dictionary:
 	cloth.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	root.add_child(cloth)
 
-	# Ground Capture Zone Ring (Compact 54x36m Arena: tight r = 4.8m for intense brawls!)
+	# Ground Capture Zone Ring (Slender translucent 14cm glowing ring flushed gently atop the +0.28m 6.0m Shrine Plaza!)
 	var ring := MeshInstance3D.new()
 	var rm := TorusMesh.new()
-	rm.inner_radius = 4.58; rm.outer_radius = 4.86; rm.rings = 32; rm.ring_segments = 8
+	rm.inner_radius = 5.88; rm.outer_radius = 6.02; rm.rings = 40; rm.ring_segments = 8
 	ring.mesh = rm
-	ring.position.y = 0.14
+	ring.position.y = plaza_y + 0.07
 	var ring_mat := StandardMaterial3D.new()
 	ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	ring_mat.albedo_color = Color(1.0, 0.86, 0.32, 0.78)
+	ring_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	ring_mat.render_priority = -2
+	ring_mat.albedo_color = Color(0.92, 0.82, 0.50, 0.40)
 	ring.material_override = ring_mat
 	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	root.add_child(ring)
 
-	# Blue Base Safe Sanctuary Ring + Red Base Safe Sanctuary Ring (compact x = +-21.0, r = 4.6m!)
+	# Blue Base Safe Sanctuary Ring + Red Base Safe Sanctuary Ring (slender soft translucent borders!)
 	var blue_ring: MeshInstance3D = null
 	var red_ring: MeshInstance3D = null
 	for b_cfg in [
-		{"nm": "BlueSafeBaseRing", "x": -21.0, "col": Color(0.18, 0.68, 1.0, 0.74)},
-		{"nm": "RedSafeBaseRing",  "x":  21.0, "col": Color(1.00, 0.24, 0.24, 0.74)},
+		{"nm": "BlueSafeBaseRing", "x": -21.0, "col": Color(0.36, 0.72, 0.96, 0.38)},
+		{"nm": "RedSafeBaseRing",  "x":  21.0, "col": Color(0.90, 0.36, 0.38, 0.38)},
 	]:
 		var br := MeshInstance3D.new()
 		br.name = str(b_cfg["nm"])
 		var brm := TorusMesh.new()
-		brm.inner_radius = 4.35; brm.outer_radius = 4.62; brm.rings = 28; brm.ring_segments = 6
+		brm.inner_radius = 4.42; brm.outer_radius = 4.54; brm.rings = 32; brm.ring_segments = 6
 		br.mesh = brm
-		br.position = Vector3(float(b_cfg["x"]), 0.14, 0.0)
+		br.position = Vector3(float(b_cfg["x"]), 0.09, 0.0)
 		var bmat := StandardMaterial3D.new()
 		bmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		bmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		bmat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+		bmat.render_priority = -2
 		bmat.albedo_color = b_cfg["col"] as Color
 		br.material_override = bmat
 		br.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -684,17 +774,23 @@ static func sync_3d_central_flag(refs: Dictionary, gvg_on: bool, st: Dictionary,
 		rr_node.position.x = float(st.get("rx", 73.0)) - 52.0
 	var fo: String = str(st.get("fo", "neutral"))
 	var fc: bool = bool(st.get("fc", false))
-	var col: Color = Color(0.98, 0.86, 0.36)
+	var col: Color = Color(0.92, 0.82, 0.50)
+	var ring_col: Color = col
 	if fc:
-		col = Color(1.0, 0.88, 0.22) if (int(floor(time_acc * 5.0)) % 2 == 0) else Color(1.0, 0.34, 0.24)
+		# Smooth gentle gold-coral breath when contested (ZERO harsh 5Hz red/yellow strobe!)
+		var br_u: float = 0.5 + 0.5 * sin(time_acc * 2.4)
+		col = Color(0.94, 0.84, 0.44).lerp(Color(0.94, 0.48, 0.42), br_u)
+		ring_col = col
 	elif fo == "blue":
-		col = Color(0.24, 0.68, 1.0)
+		col = Color(0.32, 0.72, 0.98)
+		ring_col = Color(0.38, 0.74, 0.96)
 	elif fo == "red":
-		col = Color(1.0, 0.28, 0.26)
+		col = Color(0.94, 0.36, 0.36)
+		ring_col = Color(0.90, 0.38, 0.40)
 	var cm: StandardMaterial3D = refs["cloth_mat"] as StandardMaterial3D
 	cm.albedo_color = col
 	cm.emission = col
 	var rm: StandardMaterial3D = refs["ring_mat"] as StandardMaterial3D
-	rm.albedo_color = Color(col.r, col.g, col.b, 0.72 + 0.16 * sin(time_acc * 4.5))
+	rm.albedo_color = Color(ring_col.r, ring_col.g, ring_col.b, 0.38 + 0.08 * sin(time_acc * 2.2))
 	var cloth: Node3D = refs["cloth"] as Node3D
 	cloth.rotation.y = sin(time_acc * 3.4) * 0.18

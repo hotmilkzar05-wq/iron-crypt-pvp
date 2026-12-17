@@ -133,11 +133,11 @@ func is_buff_paused(sim) -> bool:
 
 
 func get_hero_level_bonus_hp() -> int:
-	return (player_lv - 1) * 12
+	return int(round(float(player_lv - 1) * 12.0 * EquipmentRegistry.GLOBAL_STAT_SCALE))
 
 
 func get_hero_level_bonus_atk() -> float:
-	return float(player_lv - 1) * 1.2
+	return float(player_lv - 1) * 1.2 * EquipmentRegistry.GLOBAL_STAT_SCALE
 
 
 func get_haste_speed_mult(sim) -> float:
@@ -198,14 +198,14 @@ func apply_auto_buff_box(sim, buff_id: String, pos: Vector2) -> void:
 			var h_amt: int = int(round(float(sim.hero["max_hp"]) * float(bdef.get("heal_pct", 0.25))))
 			sim.hero["hp"] = mini(int(sim.hero["max_hp"]), int(sim.hero["hp"]) + h_amt)
 		sim._push_sfx("dodge")
-		var cos_tag: String = (" (+%dวิชุด)" % int(cos_s)) if cos_s > 0.0 else ""
+		var cos_tag: String = (" (%dวิชุด)" % int(cos_s)) if cos_s > 0.0 else ""
 		if redirected_from != "":
 			var f_name: String = str(DropData.AUTO_BUFF_DEFS[redirected_from]["short_th"])
 			var t_name: String = str(bdef["short_th"])
 			sim._spawn_dmg_num(pos, "♻ %s เต็ม → เด้ง %s!" % [f_name, t_name], bdef["col"] as Color, true)
-			sim._log_ev("♻ %s เต็มเพดาน → เด้งเป็น %s (+%.0fวิ%s)!" % [f_name, t_name, add_s, cos_tag])
+			sim._log_ev("♻ %s เต็มเพดาน → เด้งเป็น %s (%.0fวิ%s)!" % [f_name, t_name, add_s, cos_tag])
 		else:
-			sim._spawn_dmg_num(pos, "📦 %s +%.0fวิ%s" % [str(bdef["short_th"]), add_s, cos_tag], bdef["col"] as Color, true)
+			sim._spawn_dmg_num(pos, "📦 %s %.0fวิ%s" % [str(bdef["short_th"]), add_s, cos_tag], bdef["col"] as Color, true)
 	else:
 		# ALL 3 Buffs are at Max Cap -> Zero-Inflation Fallback (Heal + Overdrive + Bonus EXP, NO raw Silver!)
 		var heal_f: int = int(round(float(sim.hero["max_hp"]) * 0.25))
@@ -213,7 +213,7 @@ func apply_auto_buff_box(sim, buff_id: String, pos: Vector2) -> void:
 		sim.add_mech_gauge(sim.hero, 30.0)
 		grant_exp(sim, 35 + player_lv * 6, pos, false)
 		sim._push_sfx("dodge")
-		sim._spawn_dmg_num(pos, "✨ บัฟเต็มครบ! +HP & แกนหุ่นรูน +30%!", Color(1.0, 0.90, 0.42), true)
+		sim._spawn_dmg_num(pos, "✨ บัฟเต็มครบ! ฟื้น HP & แกนหุ่นรูน 30%!", Color(1.0, 0.90, 0.42), true)
 
 
 func _get_buff_t(bid: String) -> float:

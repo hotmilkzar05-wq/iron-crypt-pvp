@@ -31,6 +31,7 @@ const HIGH_BASTIONS: Array[Dictionary] = [
 ]
 
 var active: bool = false
+var open_world_mode: bool = false # True when running Open-World PvP (keeps CombatSim PvP rules, delegates respawn/scoring to WorldCombatBridge!)
 var team_size: int = 8 # Configurable: 5, 8, or 12 per side!
 var clarity_mode: bool = false
 
@@ -88,42 +89,42 @@ func start_match(sim, size: int = 8) -> void:
 	sim.hero["gvg_slot_idx"] = 0
 	sim.pet_state["pos"] = (sim.hero["pos"] as Vector2) + Vector2(-1.0, 0.8)
 
-	# Spawn Blue Guild AI Allies (team_size - 1) & Red Enemy Guild Fighters (team_size)
-	# 100% Symmetric Lanes (`[4,4,4]` in 12v12, `[3,3,2]` in 8v8), Mirrored Spawn Y & Equal 5-Weapon Distribution!
+	# [TEST_BOT] Spawn Blue Guild AI Allies (team_size - 1) & Red Enemy Guild Fighters (team_size)
+	# All test bots strictly spawn at Lv.1 / ALL RO Stats = 1 / Starter Gear Tier 1 +0 with randomized class!
 	sim.party_allies.clear()
 	sim.monsters.clear()
 	sim.player_unit_uid = 0
-	var hero_wid: String = str(sim.craft_sim.equipped["weapon"].get("item_id", "cutlass"))
-	var all_weapons: Array[String] = ["brass_hammer", "cutlass", "harpoon", "steam_rifle", "tide_staff"]
-	var blue_weapons: Array[String] = []
-	for w_opt in all_weapons:
-		if w_opt != hero_wid:
-			blue_weapons.append(w_opt)
-	blue_weapons.append(hero_wid)
-	var blue_names: Array[String] = ["กัปตันค้อนน้ำเงิน", "ดาบสลัดน้ำเงิน", "ฉมวกสมุทรน้ำเงิน", "พลปืนไอน้ำเงิน", "จอมเวทอ่าวทอง", "อัศวินเรือหลวง", "แนวหน้าอ่าวทอง", "มือปืนสำเภา", "จอมยุทธ์คลื่น", "หน่วยทะลวงฟัน", "องครักษ์ธง"]
-	var red_names: Array[String] = ["แม่ทัพค้อนแดง", "โจรสลัดดาบแดง", "มือฉมวกแดง", "พลปืนอสูรแดง", "หมอผีจันทราแดง", "ขุนพลสำเภาผี", "นักรบเพลิงแดง", "สไนเปอร์ไอน้ำ", "จอมอาคมแดง", "ทัพหน้าอสูร", "หน่วยล่าธงแดง", "มือสังหารอ่าวผี"]
+	if not EquipReg.TEST_BOTS_ENABLED:
+		sim.controlled_monster_uid = -1
+		return
+	var bot_rng := RandomNumberGenerator.new()
+	bot_rng.randomize()
+	var gvg_igns: Array[String] = EquipReg.pick_unique_test_bot_names(bot_rng, team_size * 2)
+	var g_ign_i: int = 0
 
 	for bi in range(team_size - 1):
 		var slot_b: int = bi + 1
-		var wid: String = blue_weapons[bi % blue_weapons.size()]
+		var wid: String = EquipReg.pick_random_starter_weapon(bot_rng)
 		var lane: int = slot_b % 3
 		var sp: Vector2 = BLUE_BASE + Vector2(rng_off(sim.rng, 0.6, 2.8), -5.0 + float(slot_b % 6) * 2.0)
-		var al: Dictionary = _make_gvg_fighter(sim, "ally", wid, blue_names[bi % blue_names.size()], sp, lane, Color(0.24, 0.62, 1.0), false)
+		var al: Dictionary = _make_gvg_fighter(sim, "ally", wid, gvg_igns[g_ign_i], sp, lane, Color(0.24, 0.62, 1.0), false, 1, 0)
+		g_ign_i += 1
 		al["gvg_slot_idx"] = slot_b
 		sim.party_allies.append(al)
 
 	for ri in range(team_size):
-		var wid_r: String = hero_wid if ri == 0 else blue_weapons[(ri - 1) % blue_weapons.size()]
+		var wid_r: String = EquipReg.pick_random_starter_weapon(bot_rng)
 		var lane_r: int = ri % 3
 		var is_ldr: bool = (ri == 0)
-		var r_name: String = "★ แม่ทัพกิลด์แดง" if is_ldr else red_names[ri % red_names.size()]
+		var r_name: String = gvg_igns[g_ign_i]
+		g_ign_i += 1
 		var sp_r: Vector2 = (RED_BASE + Vector2(-1.6, 0.0)) if ri == 0 else (RED_BASE + Vector2(-rng_off(sim.rng, 0.6, 2.8), -5.0 + float(ri % 6) * 2.0))
-		var en: Dictionary = _make_gvg_fighter(sim, "monster", wid_r, r_name, sp_r, lane_r, Color(0.96, 0.28, 0.26), is_ldr)
+		var en: Dictionary = _make_gvg_fighter(sim, "monster", wid_r, r_name, sp_r, lane_r, Color(0.96, 0.28, 0.26), is_ldr, 1, 0)
 		en["gvg_slot_idx"] = ri
 		sim.monsters.append(en)
 
 	sim.controlled_monster_uid = int(sim.monsters[0]["uid"]) if not sim.monsters.is_empty() else -1
-	sim._log_ev("⚔ เปิดศึก GvG ชิงเมือง %dv%d (ทุกตัว ขั้น 1 +0 สมองผู้เล่นจริง 100%%)! กด [Tab] หรือคลิกชื่อเพื่อสลับเล่นฝั่งไหนก็ได้!" % [team_size, team_size])
+	sim._log_ev("◆ เปิดศึก PvP ทดสอบ %dv%d (บอทเทส Lv.1 สเตตัส 1 ของขั้น 1 +0 สุ่มอาชีพ)!" % [team_size, team_size])
 
 
 func rng_off(rng: RandomNumberGenerator, lo: float, hi: float) -> float:
@@ -140,7 +141,7 @@ func is_pos_on_bastion(pos: Vector2) -> bool:
 
 func tick_bastion_state(u: Dictionary, dt: float) -> void:
 	## Narrow High Bastion PvP-Only tracker: standing continuously on a bastion deck for 1.5s activates `on_bastion_buff`.
-	if not active or not bool(u.get("is_player_fighter", false)) or not bool(u.get("alive", false)):
+	if not active or open_world_mode or not bool(u.get("is_player_fighter", false)) or not bool(u.get("alive", false)):
 		u["on_bastion"] = false
 		u["bastion_warmup_t"] = 0.0
 		u["on_bastion_buff"] = false
@@ -166,7 +167,7 @@ func _make_gvg_fighter(sim, team: String, weapon_id: String, name_th: String, po
 	var pet_id: String = str(ld["pet"])
 	var st: Dictionary = EquipReg.compute_loadout_stats(weapon_id, head_id, chest_id, boots_id, gear_tier, gear_plus, pet_id)
 	var w_def: Dictionary = st["weapon_def"]
-	var siege_m: float = SIEGE_HP_MULT if active else 1.0
+	var siege_m: float = SIEGE_HP_MULT if (active and not open_world_mode) else 1.0
 	var max_hp: int = int(round(float(st["max_hp"]) * siege_m))
 	var uid: int = sim._alloc_unit_uid(team == "ally")
 	return {
@@ -177,7 +178,7 @@ func _make_gvg_fighter(sim, team: String, weapon_id: String, name_th: String, po
 		"gear_tier": gear_tier, "gear_plus": gear_plus,
 		"monster_id": "gvg_%s" % weapon_id,
 		"name_th": name_th, "category": "gvg", "role": "ranged" if bool(st["is_ranged"]) else "melee",
-		"lv": 40, "shape": "gvg_human", "col": guild_col,
+		"lv": 1, "pvp_eq_lv": 1, "is_test_bot": true, "shape": "gvg_human", "col": guild_col,
 		"accent": w_def.get("accent", Color(1.0, 0.84, 0.30)),
 		"enchant_tier": 0, "enchant_col": Color(0, 0, 0, 0),
 		"pos": pos, "home_pos": BLUE_BASE if team == "ally" else RED_BASE,
@@ -233,7 +234,7 @@ func set_shotcaller_ping(sim, world_pos: Vector2) -> void:
 
 
 func on_unit_killed(sim, victim: Dictionary) -> void:
-	if not active:
+	if not active or open_world_mode:
 		return
 	var v_team: String = str(victim.get("team", ""))
 	if v_team == "hero":
@@ -259,6 +260,8 @@ func tick(sim, dt: float) -> void:
 		return
 
 	rebuild_mono_weapon_cache(sim)
+	if open_world_mode:
+		return
 
 	if ping_timer > 0.0:
 		ping_timer = maxf(0.0, ping_timer - dt)
@@ -422,6 +425,8 @@ func pick_objective_for_fighter(u: Dictionary, is_blue: bool) -> Vector2:
 	var is_assault: bool = (team_size <= 5) or ((slot_i % 5) < 3) or (str(u.get("team", "")) == "hero")
 	if is_blue and is_assault and ping_timer > 0.0 and ping_pos.x >= 0.0:
 		return ping_pos + arc_off * 0.75
+	if open_world_mode or flags.is_empty():
+		return (u.get("home_pos", u.get("pos", Vector2.ZERO)) as Vector2) + arc_off
 	var lane: int = int(u.get("lane_idx", 0)) % maxi(1, flags.size())
 	var my_flag: Dictionary = flags[lane]
 	var my_side: String = "blue" if is_blue else "red"
@@ -466,16 +471,17 @@ func rebuild_mono_weapon_cache(sim) -> void:
 			red_counts[rw] = int(red_counts.get(rw, 0)) + 1
 
 	var blue_mults: Dictionary = {}
-	var b_cap: int = maxi(2, int(floor(float(blue_total) * 0.40)))
+	var b_cap: int = maxi(2, int(floor(float(blue_total) * 0.35)))
 	for wid in blue_counts.keys():
 		var cnt: int = int(blue_counts[wid])
-		blue_mults[wid] = 1.0 if cnt <= b_cap else maxf(0.62, 1.0 - float(cnt - b_cap) * 0.13)
+		# Gentle Anti-Mono-Stack nudge (-5% per dup over cap, floor 0.86x) — Same-Skill DR handles 5-burst overlap without crushing 5-friend fun comps!
+		blue_mults[wid] = 1.0 if cnt <= b_cap else maxf(0.86, 1.0 - float(cnt - b_cap) * 0.05)
 
 	var red_mults: Dictionary = {}
-	var r_cap: int = maxi(2, int(floor(float(red_total) * 0.40)))
+	var r_cap: int = maxi(2, int(floor(float(red_total) * 0.35)))
 	for wid in red_counts.keys():
 		var cnt_r: int = int(red_counts[wid])
-		red_mults[wid] = 1.0 if cnt_r <= r_cap else maxf(0.62, 1.0 - float(cnt_r - r_cap) * 0.13)
+		red_mults[wid] = 1.0 if cnt_r <= r_cap else maxf(0.86, 1.0 - float(cnt_r - r_cap) * 0.05)
 
 	_mono_mult_cache = {"blue": blue_mults, "red": red_mults}
 	_mono_cache_valid = true

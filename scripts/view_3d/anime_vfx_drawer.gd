@@ -12,10 +12,13 @@ const Landmarks := preload("res://scripts/view_3d/gothic_hub_landmarks.gd")
 const SIM_OFFSET := Vector2(52.0, 52.0)
 
 static var _ref_elev_y: float = 0.0
+static var surface_y_sampler: Callable = Callable()
+static var sim_offset_override: Vector2 = SIM_OFFSET
 
 
 static func _s3(p2: Vector2, y: float = 0.0) -> Vector3:
-	return Vector3(p2.x - SIM_OFFSET.x, Landmarks.sample_surface_y_sim(p2, _ref_elev_y) + y, p2.y - SIM_OFFSET.y)
+	var sy: float = float(surface_y_sampler.call(p2.x, p2.y)) if surface_y_sampler.is_valid() else Landmarks.sample_surface_y_sim(p2, _ref_elev_y)
+	return Vector3(p2.x - sim_offset_override.x, sy + y, p2.y - sim_offset_override.y)
 
 
 static func _proj_ring(cam: Camera3D, center_sim: Vector2, radius: float, segs: int = 32, y: float = 0.08) -> PackedVector2Array:
@@ -114,15 +117,31 @@ static func draw_tapered_arc_ribbon(
 		core_out.append(s_out.lerp(s_mid, 0.30))
 		core_in.append(s_in.lerp(s_mid, 0.62))
 
-	var body_poly := PackedVector2Array(outer_pts)
+	var body_poly := PackedVector2Array()
+	for pt_o in outer_pts:
+		if body_poly.is_empty() or body_poly[body_poly.size() - 1].distance_squared_to(pt_o) > 0.25:
+			body_poly.append(pt_o)
 	for i in range(segs, -1, -1):
-		body_poly.append(inner_pts[i])
-	var core_poly := PackedVector2Array(core_out)
+		var pt_i: Vector2 = inner_pts[i]
+		if body_poly.is_empty() or body_poly[body_poly.size() - 1].distance_squared_to(pt_i) > 0.25:
+			body_poly.append(pt_i)
+	if body_poly.size() >= 3 and body_poly[0].distance_squared_to(body_poly[body_poly.size() - 1]) <= 0.25:
+		body_poly.resize(body_poly.size() - 1)
+	var core_poly := PackedVector2Array()
+	for pt_co in core_out:
+		if core_poly.is_empty() or core_poly[core_poly.size() - 1].distance_squared_to(pt_co) > 0.25:
+			core_poly.append(pt_co)
 	for i in range(segs, -1, -1):
-		core_poly.append(core_in[i])
-	# Minimalist Airy Translucent Luminous Slash (ZERO harsh black comic outline!)
-	ci.draw_colored_polygon(body_poly, Color(col_main.r, col_main.g, col_main.b, al * 0.42))
-	ci.draw_colored_polygon(core_poly, Color(col_accent.r, col_accent.g, col_accent.b, al * 0.68))
+		var pt_ci: Vector2 = core_in[i]
+		if core_poly.is_empty() or core_poly[core_poly.size() - 1].distance_squared_to(pt_ci) > 0.25:
+			core_poly.append(pt_ci)
+	if core_poly.size() >= 3 and core_poly[0].distance_squared_to(core_poly[core_poly.size() - 1]) <= 0.25:
+		core_poly.resize(core_poly.size() - 1)
+	# Minimalist Airy Translucent Luminous Slash (ZERO harsh black comic outline & ZERO triangulation error spam!)
+	if body_poly.size() >= 3 and not Geometry2D.triangulate_polygon(body_poly).is_empty():
+		ci.draw_colored_polygon(body_poly, Color(col_main.r, col_main.g, col_main.b, al * 0.42))
+	if core_poly.size() >= 3 and not Geometry2D.triangulate_polygon(core_poly).is_empty():
+		ci.draw_colored_polygon(core_poly, Color(col_accent.r, col_accent.g, col_accent.b, al * 0.68))
 	ci.draw_polyline(outer_pts, Color(col_main.r, col_main.g, col_main.b, al * 0.36), 5.0, true)
 	ci.draw_polyline(outer_pts, Color(1.0, 0.99, 0.94, al * 0.88), 2.0, true)
 
@@ -189,16 +208,9 @@ static func _draw_soft_anime_light_orb(ci: CanvasItem, cen: Vector2, r_core: flo
 	ci.draw_circle(cen, r_core * 1.10, Color(col.r, col.g, col.b, al * 0.68))
 	ci.draw_circle(cen, r_core * 0.62, Color(1.0, 1.0, 1.0, al * 0.94))
 	if has_glint:
-		# Delicate pure-white & tinted thin anime 4-point light glint (NO dark outline!)
-		var g_len: float = r_core * 2.35
-		var ca: float = cos(glint_rot)
-		var sa: float = sin(glint_rot)
-		var ax1 := Vector2(ca, sa) * g_len
-		var ax2 := Vector2(-sa, ca) * g_len
-		ci.draw_line(cen - ax1, cen + ax1, Color(col.r, col.g, col.b, al * 0.42), 2.8, true)
-		ci.draw_line(cen - ax2, cen + ax2, Color(col.r, col.g, col.b, al * 0.42), 2.8, true)
-		ci.draw_line(cen - ax1 * 0.82, cen + ax1 * 0.82, Color(1.0, 1.0, 1.0, al * 0.88), 1.4, true)
-		ci.draw_line(cen - ax2 * 0.82, cen + ax2 * 0.82, Color(1.0, 1.0, 1.0, al * 0.88), 1.4, true)
+		# Smooth soft inner jewel halo ring (ZERO '+' cross lines!)
+		ci.draw_circle(cen, r_core * 1.32, Color(col.r, col.g, col.b, al * 0.24))
+		ci.draw_circle(cen, r_core * 0.42, Color(1.0, 1.0, 1.0, al * 0.92))
 
 
 static func draw_ground_buff_orb(ci: CanvasItem, cam: Camera3D, pos: Vector2, orb_col: Color, t_now: float) -> void:
@@ -212,7 +224,9 @@ static func draw_ground_buff_orb(ci: CanvasItem, cam: Camera3D, pos: Vector2, or
 	# Soft luminous anime ground light disc + delicate outer ring
 	var g_ring := _proj_ring(cam, pos, 0.48 * pulse_s, 22, 0.06)
 	if g_ring.size() >= 4:
-		ci.draw_colored_polygon(g_ring, Color(orb_col.r, orb_col.g, orb_col.b, 0.18))
+		var fill_ring := g_ring.slice(0, g_ring.size() - 1) if g_ring[0].distance_squared_to(g_ring[g_ring.size() - 1]) < 0.01 else g_ring
+		if fill_ring.size() >= 3 and not Geometry2D.triangulate_polygon(fill_ring).is_empty():
+			ci.draw_colored_polygon(fill_ring, Color(orb_col.r, orb_col.g, orb_col.b, 0.18))
 		ci.draw_polyline(g_ring, Color(orb_col.r, orb_col.g, orb_col.b, 0.52), 1.8, true)
 	# Soft vertical light wisp rising gently from the ground ring into the orb
 	var gp3 := _s3(pos, 0.06)
@@ -532,8 +546,10 @@ static func draw_anime_slash(ci: CanvasItem, cam: Camera3D, fx: Dictionary) -> v
 			var s2 := cam.unproject_position(p_en)
 			var d2 := (s2 - s1).normalized() if s1.distance_to(s2) > 1.0 else Vector2.RIGHT
 			var perp := Vector2(-d2.y, d2.x)
-			var needle := PackedVector2Array([s1 - perp * 1.5, s1.lerp(s2, 0.68) + perp * (6.5 * bold), s2, s1.lerp(s2, 0.68) - perp * (6.5 * bold), s1 + perp * 1.5])
-			ci.draw_colored_polygon(needle, Color(0.58, 0.42, 1.0, ratio * 0.48))
+			var mid_n := s1.lerp(s2, 0.65)
+			var needle := PackedVector2Array([s1, mid_n + perp * (6.5 * bold), s2, mid_n - perp * (6.5 * bold)])
+			if s1.distance_squared_to(s2) > 9.0:
+				ci.draw_colored_polygon(needle, Color(0.58, 0.42, 1.0, ratio * 0.52))
 			ci.draw_line(s1, s2, Color(0.55, 0.98, 1.0, ratio * 0.88), 2.8 * bold, true)
 			ci.draw_line(s1.lerp(s2, 0.3), s2, Color(1.0, 1.0, 1.0, ratio * 0.92), 1.3 * bold, true)
 		return

@@ -5,9 +5,20 @@ config_version=5
 
 [application]
 
-config/name="IRON CRYPT: ศึกปราสาทจักรกลรูน"
-run/main_scene="res://scenes/iron_crypt_main.tscn"
+config/name="หุ่นเหล็กไหล — WATER IRON"
+config/icon="res://assets/ui/ios_icon_1024.png"
+config/quit_on_go_back=false
+run/main_scene="res://scenes/boot_cover_scene.tscn"
 config/features=PackedStringArray("4.7", "GL Compatibility")
+boot_splash/bg_color=Color(0.03, 0.05, 0.08, 1)
+boot_splash/image="res://assets/ui/iron_crypt_key_art.png"
+boot_splash/fullsize=true
+boot_splash/use_filter=true
+
+[autoload]
+
+OtaPatchManager="*res://scripts/systems/ota_patch_manager.gd"
+AppSceneLoader="*res://scripts/systems/app_scene_loader.gd"
 
 [display]
 
@@ -16,10 +27,11 @@ window/size/viewport_height=720
 window/stretch/mode="canvas_items"
 window/stretch/aspect="expand"
 window/vsync/vsync_mode=1
+window/handheld/orientation=4
 
 [gui]
 
-theme/custom_font="res://assets/fonts/sarabun_thai_font.tres"
+theme/custom_font="res://assets/fonts/sarabun_thai_semibold.tres"
 
 [physics]
 
@@ -31,3 +43,9 @@ renderer/rendering_method="gl_compatibility"
 renderer/rendering_method.mobile="gl_compatibility"
 anti_aliasing/quality/msaa_3d=0
 lights_and_shadows/directional_shadow/size=1024
+textures/vram_compression/import_etc2_astc=true
+
+[filesystem]
+
+import/blender/enabled=false
+import/fbx2gltf/enabled=false

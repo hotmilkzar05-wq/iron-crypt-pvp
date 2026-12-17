@@ -118,7 +118,7 @@ const TIERS: Array[Dictionary] = [
 		"idx": 4,
 		"short_th": "ระดับ 5: สูงสุด (Max Godot)",
 		"hw_th": "RTX 4070+ / RX 7800 XT+ · สุดเท่าที่ Godot 4.7 ทำได้!",
-		"fps_cap": 144,
+		"fps_cap": 240,
 		"render_scale": 1.00,
 		"msaa": Viewport.MSAA_4X,
 		"screen_aa": Viewport.SCREEN_SPACE_AA_FXAA,
@@ -147,13 +147,40 @@ const ShaderBank := preload("res://scripts/systems/gothic_shader_bank.gd")
 static var current_tier: int = 2
 
 
+static func detect_default_tier() -> int:
+	if OS.has_feature("ios") or OS.has_feature("android") or OS.has_feature("mobile"):
+		var scr_sz: Vector2i = DisplayServer.screen_get_size()
+		var short_px: int = mini(scr_sz.x, scr_sz.y)
+		var ram_gb: float = WorldPerfProfile.get_physical_ram_gb()
+		var gpu_m: String = RenderingServer.get_video_adapter_name().to_lower()
+		if WorldPerfProfile.is_budget_mobile_gpu(gpu_m):
+			return 0
+		if OS.has_feature("ios"):
+			if ram_gb > 0.1 and ram_gb < 3.5:
+				return 0
+			return 1 if (ram_gb >= 3.5 or short_px >= 1080) else 0
+		if ram_gb > 0.1 and ram_gb < 4.5:
+			return 0
+		return 1 if (short_px >= 1080 and OS.get_processor_count() >= 6) else 0
+	var gpu: String = RenderingServer.get_video_adapter_name().to_lower()
+	if gpu.contains("hd graphics 2") or gpu.contains("hd graphics 3") or gpu.contains("hd graphics 4") or gpu.contains("gma") or gpu.contains("llvmpipe") or gpu.contains("swiftshader"):
+		return 0
+	if gpu.contains("intel") or gpu.contains("uhd graphics") or gpu.contains("hd graphics") or gpu.contains("iris") or gpu.contains("geforce gt ") or gpu.contains("mx1") or gpu.contains("mx2") or gpu.contains("mx3") or gpu.contains("vega") or gpu.contains("gtx 6") or gpu.contains("gtx 7") or gpu.contains("gtx 95") or gpu.contains("gtx 105") or gpu.contains("rx 460") or gpu.contains("rx 560"):
+		return 1
+	if gpu.contains("rtx 40") or gpu.contains("rtx 50") or gpu.contains("rtx 308") or gpu.contains("rtx 309") or gpu.contains("rx 78") or gpu.contains("rx 79"):
+		return 4
+	if gpu.contains("rtx") or gpu.contains("rx 6") or gpu.contains("rx 7") or gpu.contains("gtx 16") or gpu.contains("gtx 107") or gpu.contains("gtx 108"):
+		return 3
+	return 2
+
+
 static func load_saved_tier() -> int:
 	if FileAccess.file_exists(SAVE_PATH):
 		var f := FileAccess.open(SAVE_PATH, FileAccess.READ)
 		if f != null:
 			current_tier = clampi(int(f.get_as_text().strip_edges()), 0, 4)
 			return current_tier
-	current_tier = 2
+	current_tier = detect_default_tier()
 	return current_tier
 
 
@@ -175,25 +202,46 @@ static func apply_tier(tree: SceneTree, world_env: WorldEnvironment, dir_light: 
 	var cfg: Dictionary = TIERS[current_tier]
 
 	var is_web: bool = OS.has_feature("web")
-	Engine.max_fps = 60 if is_web else int(cfg["fps_cap"])
+	var is_native_mob: bool = OS.has_feature("ios") or OS.has_feature("android") or OS.has_feature("mobile")
+	var rmethod: String = RenderingServer.get_current_rendering_method()
+	var is_gl_compat: bool = (rmethod == "gl_compatibility")
+	var target_fps: int = 60 if is_web else int(cfg["fps_cap"])
+	if is_native_mob:
+		target_fps = 60 if WorldPerfProfile.mobile_fps_override == 60 else (30 if current_tier <= 1 else 60)
+	if not is_web and not is_native_mob and DisplayServer.get_name() != "headless":
+		var hz: float = DisplayServer.screen_get_refresh_rate()
+		if hz >= 30.0 and hz <= 500.0:
+			target_fps = mini(target_fps, int(ceil(hz)))
+	Engine.max_fps = target_fps
 	var vp: Viewport = tree.root if tree != null else null
 	if vp != null:
-		# On Web HTML5, keep scaling_3d_scale = 1.0 so WebGL2 renders directly in 1 single FBO pass (JS DPR handles 0.78/0.85/1.0 scaling with zero 2nd upscale FBO!).
-		vp.scaling_3d_scale = 1.0 if is_web else float(cfg["render_scale"])
-		vp.msaa_3d = Viewport.MSAA_DISABLED if (is_web and current_tier <= 2) else (cfg["msaa"] as Viewport.MSAA)
-		var rmethod: String = RenderingServer.get_current_rendering_method()
-		if rmethod != "gl_compatibility":
+		var r_sc: float = 1.0 if is_web else float(cfg["render_scale"])
+		if is_native_mob:
+			var win_sz_g: Vector2i = DisplayServer.window_get_size()
+			var long_g: int = maxi(win_sz_g.x, win_sz_g.y)
+			var short_g: int = mini(win_sz_g.x, win_sz_g.y)
+			if long_g >= 2400 or short_g >= 1200 or (win_sz_g.x * win_sz_g.y) >= 2500000:
+				r_sc = minf(r_sc, 0.52 if current_tier == 0 else (0.56 if current_tier == 1 else 0.62))
+			else:
+				r_sc = minf(r_sc, 0.72 if current_tier == 0 else 0.78)
+		vp.scaling_3d_scale = r_sc
+		vp.msaa_3d = Viewport.MSAA_DISABLED if ((is_web or is_native_mob or is_gl_compat) and current_tier <= 2) else (cfg["msaa"] as Viewport.MSAA)
+		if not is_gl_compat:
 			vp.screen_space_aa = cfg["screen_aa"] as Viewport.ScreenSpaceAA
 		if rmethod == "forward_plus":
 			vp.use_taa = bool(cfg["taa"])
 
 	if dir_light != null:
-		# On Web Tier 0-1 (Ultra-Light / Mobile Low), disable directional shadow map pass (cuts GPU draw calls in HALF!)
-		dir_light.shadow_enabled = false if (is_web and current_tier <= 1) else bool(cfg["dir_shadow"])
-		dir_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS if (current_tier >= 3 and not is_web) else DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+		# On Web & Native Mobile Tier 0-1, disable directional shadow map pass (cuts GPU draw calls in HALF!)
+		dir_light.shadow_enabled = false if ((is_web or is_native_mob) and current_tier <= 1) else bool(cfg["dir_shadow"])
+		# In OpenGL gl_compatibility, 4-Split 4096 shadows quadruple CPU draw-call submission; keep 2-Split 2048 on OpenGL and reserve 4-Split 4096 for Forward+!
+		dir_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS if (current_tier >= 3 and not is_web and not is_gl_compat) else DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 		if DisplayServer.get_name() != "headless":
-			var sh_sz: int = mini(1024, int(cfg["shadow_size"])) if is_web else int(cfg["shadow_size"])
-			RenderingServer.directional_shadow_atlas_set_size(sh_sz, true)
+			if not dir_light.shadow_enabled:
+				RenderingServer.directional_shadow_atlas_set_size(256, false)
+			else:
+				var sh_sz: int = mini(1024, int(cfg["shadow_size"])) if is_web else (mini(2048, int(cfg["shadow_size"])) if is_gl_compat else int(cfg["shadow_size"]))
+				RenderingServer.directional_shadow_atlas_set_size(sh_sz, true)
 
 	if world_env != null and world_env.environment != null:
 		var env: Environment = world_env.environment
@@ -221,7 +269,7 @@ static func apply_tier(tree: SceneTree, world_env: WorldEnvironment, dir_light: 
 			var l_stack: Array[Node] = [tree.root]
 			while not l_stack.is_empty():
 				var ln: Node = l_stack.pop_back()
-				if is_web and (ln is OmniLight3D or ln is SpotLight3D):
+				if (is_web or (is_native_mob and current_tier <= 1)) and (ln is OmniLight3D or ln is SpotLight3D):
 					(ln as Light3D).visible = false
 				elif ln is GPUParticles3D:
 					var gp_all := ln as GPUParticles3D
@@ -235,8 +283,8 @@ static func apply_tier(tree: SceneTree, world_env: WorldEnvironment, dir_light: 
 					cp_all.emitting = not hide_all_parts
 				for lch in ln.get_children():
 					l_stack.append(lch)
-		var allow_t1: bool = (not is_web) and bool(cfg["torch_primary"])
-		var allow_t2: bool = (not is_web) and bool(cfg["torch_secondary"])
+		var allow_t1: bool = (not is_web) and (not (is_native_mob and current_tier <= 1)) and bool(cfg["torch_primary"])
+		var allow_t2: bool = (not is_web) and (not is_native_mob) and bool(cfg["torch_secondary"])
 		for n in tree.get_nodes_in_group("tier_torch_primary"):
 			if n is Light3D:
 				(n as Light3D).visible = allow_t1

@@ -21,6 +21,7 @@ var _sunbeam_mats: Array[ShaderMaterial] = []
 var _water_mats: Array[ShaderMaterial] = []
 var _ground_mats: Array[ShaderMaterial] = []
 var _base_torch_energies: Dictionary = {} # instance_id -> base energy
+var _cached_night_glow_entries: Array[Dictionary] = [] # [{node, mat, max_a}]
 
 # Keyframes across 24 hours (strictly ascending `h`, cyclic wrap 24 -> 0)
 const KEYS: Array[Dictionary] = [
@@ -128,12 +129,22 @@ func setup(world_env: WorldEnvironment, sun_light: DirectionalLight3D, world_roo
 
 func _cache_base_torches() -> void:
 	_base_torch_energies.clear()
+	_cached_night_glow_entries.clear()
 	if not is_inside_tree():
 		return
 	for grp in ["tier_torch_primary", "tier_torch_secondary"]:
 		for n in get_tree().get_nodes_in_group(grp):
 			if n is OmniLight3D:
 				_base_torch_energies[n.get_instance_id()] = (n as OmniLight3D).light_energy
+	for gn in get_tree().get_nodes_in_group("tier_night_glow"):
+		if gn is MeshInstance3D:
+			var gmi := gn as MeshInstance3D
+			var gmat = gmi.get_meta("night_glow_mat", null)
+			_cached_night_glow_entries.append({
+				"node": gmi,
+				"mat": gmat if gmat is ShaderMaterial else null,
+				"max_a": float(gmi.get_meta("night_glow_max", 0.80)),
+			})
 
 
 func _spawn_sunbeams(world_root: Node3D) -> void:
@@ -331,26 +342,17 @@ func apply_now(_dt: float) -> void:
 		env.fog_density = float(st["fog_d"])
 		env.tonemap_exposure = float(st["exp"])
 
-	# Modulate warm Village / Bridge / Wall Lanterns, Torches, Glowing Halos & Ground Light Pools smoothly by night_warmth!
-	if is_inside_tree():
-		var lamp_mult: float = lerpf(0.14, 2.25, current_night_warmth)
-		for grp in ["tier_torch_primary", "tier_torch_secondary"]:
-			for n in get_tree().get_nodes_in_group(grp):
-				if n is OmniLight3D:
-					var ol := n as OmniLight3D
-					var iid: int = ol.get_instance_id()
-					if not _base_torch_energies.has(iid):
-						_base_torch_energies[iid] = ol.light_energy
-					ol.light_energy = float(_base_torch_energies[iid]) * lamp_mult
+	# Modulate warm Village / Bridge / Wall Glowing Halos & Ground Light Pools using pre-cached refs (ZERO per-frame group scans; torch OmniLights are distance-culled & flickered in iron_crypt_main.gd!)
+	if not _cached_night_glow_entries.is_empty():
 		var glow_fac: float = clampf((current_night_warmth - 0.35) / 0.65, 0.0, 1.0)
-		for gn in get_tree().get_nodes_in_group("tier_night_glow"):
-			if gn is MeshInstance3D:
-				var gmi := gn as MeshInstance3D
-				gmi.visible = glow_fac > 0.02
-				var gmat = gmi.get_meta("night_glow_mat", null)
-				if gmat is ShaderMaterial:
-					var gmax: float = float(gmi.get_meta("night_glow_max", 0.80))
-					(gmat as ShaderMaterial).set_shader_parameter("glow_alpha", glow_fac * gmax)
+		var show_glow: bool = glow_fac > 0.02
+		for ge in _cached_night_glow_entries:
+			var gmi: MeshInstance3D = ge["node"] as MeshInstance3D
+			if gmi != null and is_instance_valid(gmi):
+				if gmi.visible != show_glow:
+					gmi.visible = show_glow
+				if show_glow and ge["mat"] != null:
+					(ge["mat"] as ShaderMaterial).set_shader_parameter("glow_alpha", glow_fac * float(ge["max_a"]))
 
 	# Slanted Sunbeams (bright at Dawn & Golden Sunset, hidden at Night!)
 	var beam_a: float = float(st["beam_a"])

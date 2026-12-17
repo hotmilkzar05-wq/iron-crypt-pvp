@@ -7,15 +7,15 @@ extends RefCounted
 ##   1) PvP LUK Crit DMG capped at +15% (combined with Burst Gate 65%/0.5s -> ZERO 1-shots!)
 ##   2) AGI grants ZERO PvP Move-Speed advantage (only ASPD + stand_time trim + Dash CDR -> prevents uncatchable ranged kite!)
 ##   3) DEX Stage-2 Charge Speed capped at +26% (min ~0.95s -> enemies can always react-dodge!)
-##   4) Combined CDR (INT + Hat + Pet + Roulette) hard-floored at 0.60x (max 40% CDR -> prevents perma-CC spam!)
+##   4) Combined CDR (INT + Hat + Pet + Roulette + Mastery) hard-floored at 0.55x (max 45% CDR -> prevents perma-CC spam!)
 ##   5) Lifesteal capped at 6% Max HP/sec (prevents AGI60 brainless boss drain-tanking!)
 ##   6) LUK affects combat ONLY (Crit/CritDMG/LuckyGuard/Roulette) — NEVER forging/crafting/market drops (NO boring LUK mule alts!)
 
 const SAVE_PATH := "user://ro_stats_v1.json"
 const MIN_STAT: int = 1
 const MAX_STAT: int = 60
-const BASE_POINTS_LV1: int = 12
-const POINTS_PER_LEVEL: float = 3.30 # Lv.55 = 12 + floor(54 * 3.30) = 190 total points!
+const BASE_POINTS_LV1: int = 0
+const POINTS_PER_LEVEL: float = 3.52 # Lv.1 = 0 pts (ALL stats 1!), Lv.2 = 3 pts, ..., Lv.55 = floor(54 * 3.52) = 190 total points!
 
 const STAT_KEYS: Array[String] = ["STR", "AGI", "VIT", "INT", "DEX", "LUK"]
 
@@ -53,19 +53,42 @@ const STAT_META: Dictionary = {
 }
 
 const PRESETS: Array[Dictionary] = [
-	{"id": "crit_agi", "lbl": "🗡 ฟันไวคริ", "col": Color(0.98, 0.36, 0.38), "weights": {"AGI": 42, "LUK": 34, "STR": 28, "VIT": 18, "DEX": 1, "INT": 1}},
-	{"id": "bruiser_str", "lbl": "⚔ กึ่งแทงค์", "col": Color(0.98, 0.76, 0.26), "weights": {"STR": 40, "VIT": 36, "AGI": 28, "LUK": 18, "DEX": 1, "INT": 1}},
-	{"id": "sniper_dex", "lbl": "🔫 ชาร์จยิงไว", "col": Color(0.76, 0.50, 1.00), "weights": {"DEX": 44, "LUK": 32, "AGI": 28, "VIT": 18, "STR": 1, "INT": 1}},
-	{"id": "medic_int", "lbl": "💚 หมอฮีลไว", "col": Color(0.28, 0.94, 0.58), "weights": {"INT": 44, "DEX": 34, "VIT": 32, "AGI": 14, "STR": 1, "LUK": 1}},
-	{"id": "tank_vit", "lbl": "🛡 แทงค์อมตะ", "col": Color(0.42, 0.78, 1.00), "weights": {"VIT": 50, "STR": 30, "INT": 24, "AGI": 16, "DEX": 1, "LUK": 1}},
+	{"id": "crit_agi", "lbl": "» ฟันไวคริ", "col": Color(0.98, 0.36, 0.38), "weights": {"AGI": 42, "LUK": 34, "STR": 28, "VIT": 18, "DEX": 1, "INT": 1}},
+	{"id": "bruiser_str", "lbl": "» กึ่งแทงค์", "col": Color(0.98, 0.76, 0.26), "weights": {"STR": 40, "VIT": 36, "AGI": 28, "LUK": 18, "DEX": 1, "INT": 1}},
+	{"id": "sniper_dex", "lbl": "» ชาร์จยิงไว", "col": Color(0.76, 0.50, 1.00), "weights": {"DEX": 44, "LUK": 32, "AGI": 28, "VIT": 18, "STR": 1, "INT": 1}},
+	{"id": "medic_int", "lbl": "» หมอฮีลไว", "col": Color(0.28, 0.94, 0.58), "weights": {"INT": 44, "DEX": 34, "VIT": 32, "AGI": 14, "STR": 1, "LUK": 1}},
+	{"id": "tank_vit", "lbl": "» แทงค์อมตะ", "col": Color(0.42, 0.78, 1.00), "weights": {"VIT": 50, "STR": 30, "INT": 24, "AGI": 16, "DEX": 1, "LUK": 1}},
 ]
 
 var stats: Dictionary = {"STR": 1, "AGI": 1, "VIT": 1, "INT": 1, "DEX": 1, "LUK": 1}
-var hero_level: int = 55
+var hero_level: int = 1
+var auto_persist: bool = true
+var force_all_ones: bool = false
 
 
-func _init() -> void:
-	load_saved()
+func _init(load_disk: bool = true) -> void:
+	if load_disk:
+		load_saved()
+
+
+func reset_to_all_ones(save_disk: bool = false) -> void:
+	for k in STAT_KEYS:
+		stats[k] = MIN_STAT
+	if save_disk and auto_persist:
+		save_stats()
+
+
+func clamp_to_level_budget() -> void:
+	var max_pts: int = get_total_points_for_level()
+	while get_spent_points() > max_pts:
+		var trimmed: bool = false
+		for k in ["LUK", "DEX", "INT", "VIT", "AGI", "STR"]:
+			if int(stats.get(k, MIN_STAT)) > MIN_STAT:
+				stats[k] = int(stats[k]) - 1
+				trimmed = true
+				break
+		if not trimmed:
+			break
 
 
 static func step_cost(cur_val: int) -> int:
@@ -113,7 +136,7 @@ func add_stat(key: String, count: int = 1) -> int:
 			break
 		stats[key] = cur + 1
 		added += 1
-	if added > 0:
+	if added > 0 and auto_persist:
 		save_stats()
 	return added
 
@@ -128,7 +151,7 @@ func sub_stat(key: String, count: int = 1) -> int:
 			break
 		stats[key] = cur - 1
 		removed += 1
-	if removed > 0:
+	if removed > 0 and auto_persist:
 		save_stats()
 	return removed
 
@@ -136,7 +159,8 @@ func sub_stat(key: String, count: int = 1) -> int:
 func reset_all() -> void:
 	for k in STAT_KEYS:
 		stats[k] = MIN_STAT
-	save_stats()
+	if auto_persist:
+		save_stats()
 
 
 func apply_preset(preset_id: String) -> bool:
@@ -160,17 +184,18 @@ func apply_preset(preset_id: String) -> bool:
 			if cur < tgt and cur < MAX_STAT and get_free_points() >= step_cost(cur):
 				stats[k] = cur + 1
 				progressed = true
-	save_stats()
+	if auto_persist:
+		save_stats()
 	return true
 
 
 func compute_bonuses(is_pvp: bool = false) -> Dictionary:
-	var str_v: int = clampi(int(stats.get("STR", 1)), MIN_STAT, MAX_STAT)
-	var agi_v: int = clampi(int(stats.get("AGI", 1)), MIN_STAT, MAX_STAT)
-	var vit_v: int = clampi(int(stats.get("VIT", 1)), MIN_STAT, MAX_STAT)
-	var int_v: int = clampi(int(stats.get("INT", 1)), MIN_STAT, MAX_STAT)
-	var dex_v: int = clampi(int(stats.get("DEX", 1)), MIN_STAT, MAX_STAT)
-	var luk_v: int = clampi(int(stats.get("LUK", 1)), MIN_STAT, MAX_STAT)
+	var str_v: int = MIN_STAT if force_all_ones else clampi(int(stats.get("STR", 1)), MIN_STAT, MAX_STAT)
+	var agi_v: int = MIN_STAT if force_all_ones else clampi(int(stats.get("AGI", 1)), MIN_STAT, MAX_STAT)
+	var vit_v: int = MIN_STAT if force_all_ones else clampi(int(stats.get("VIT", 1)), MIN_STAT, MAX_STAT)
+	var int_v: int = MIN_STAT if force_all_ones else clampi(int(stats.get("INT", 1)), MIN_STAT, MAX_STAT)
+	var dex_v: int = MIN_STAT if force_all_ones else clampi(int(stats.get("DEX", 1)), MIN_STAT, MAX_STAT)
+	var luk_v: int = MIN_STAT if force_all_ones else clampi(int(stats.get("LUK", 1)), MIN_STAT, MAX_STAT)
 
 	# STR: Melee Damage + Shield Break (Soft-capped +26%)
 	var melee_dmg_mult: float = 1.0 + minf(0.26, float(str_v - 1) * 0.0034 + floor(float(str_v) / 10.0) * 0.015)
@@ -201,10 +226,10 @@ func compute_bonuses(is_pvp: bool = false) -> Dictionary:
 	var ranged_dmg_mult: float = 1.0 + minf(0.28, float(dex_v - 1) * 0.0037 + floor(float(dex_v) / 10.0) * 0.015)
 	var charge_spd_add: float = minf(0.26, float(dex_v - 1) * 0.0034 + floor(float(dex_v) / 10.0) * 0.020)
 
-	# LUK: Crit Chance (+20%) + Crit DMG (+20% PvP / +22% PvE) + Lucky Guard + PvE Monster Buff Chest Instant Lv.2 Chance!
+	# LUK: Crit Chance (+20%) + Crit DMG (+15% PvP Guardrail #1 / +22% PvE) + Lucky Guard + PvE Monster Buff Chest Instant Lv.2 Chance!
 	# GUARDRAIL #6: Combat ONLY — ZERO Forge/Craft/Market Drop bonus!
 	var crit_chance_add: float = minf(0.20, float(luk_v - 1) * 0.0034)
-	var crit_dmg_add: float = minf(0.20 if is_pvp else 0.22, float(luk_v - 1) * (0.0028 if is_pvp else 0.0022) + floor(float(luk_v) / 10.0) * 0.015)
+	var crit_dmg_add: float = minf(0.15 if is_pvp else 0.22, float(luk_v - 1) * (0.0018 if is_pvp else 0.0022) + floor(float(luk_v) / 10.0) * (0.010 if is_pvp else 0.015))
 	var crit_def_reduce: float = minf(0.18, float(luk_v - 1) * 0.0030)
 	var buff_lv2_chance: float = 0.0 if is_pvp else minf(0.45, float(luk_v - 1) * 0.0076)
 
@@ -255,5 +280,4 @@ func load_saved() -> void:
 			if sd.has(k):
 				stats[k] = clampi(int(sd[k]), MIN_STAT, MAX_STAT)
 		# Guard against over-allocated corrupt saves
-		if get_spent_points() > get_total_points_for_level():
-			apply_preset("bruiser_str")
+		clamp_to_level_budget()

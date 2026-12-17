@@ -40,28 +40,33 @@ static func _ensure_loaded() -> void:
 	if not _kits.is_empty():
 		return
 
-	# === 1. SUBURBS & ROOKIE CAMP (Lv.1-12: Calm CDs 11-14s & Walk-Dodgeable Radii <= 1.9!) ===
+	# === 1. SUBURBS & ROOKIE CAMP (Lv.1-7: Matched 1:1 to real CC0 3D models & dodgeable telegraphs!) ===
 	_kits["leaf_slime"] = []
-	_kits["marsh_spirit_frog"] = [
-		_sk("1", "กระโดดทุบบึง", 11.5, 3.6, 1.35, "circle", 1.55, 1.30, "slow", 1.2, 0.0),
+	_kits["forest_mushnub"] = [
+		_sk("1", "พ่นสปอร์ง่วง", 10.5, 3.2, 1.35, "circle", 1.55, 1.25, "slow", 1.2, 0.0),
 	]
-	_kits["tusk_boar"] = []
+	_kits["marsh_spirit_frog"] = [
+		_sk("1", "กระโดดทุบบึง", 10.0, 3.6, 1.45, "circle", 1.65, 1.25, "slow", 1.2, 0.0),
+	]
+	_kits["tusk_boar"] = [
+		_sk("1", "ขวิดกระทิงคลั่ง", 10.5, 4.0, 1.50, "line", 0.90, 1.20, "slow", 1.0, 0.0),
+	]
 	_kits["blade_mantis"] = [
-		_sk("1", "ฟันก้ามไขว้", 11.0, 2.3, 1.45, "cone", 2.2, 1.25, "none", 0.0, 0.0, {"arc_deg": 82.0}),
+		_sk("1", "พุ่งเสียบเหล็กไนคู่", 10.0, 2.5, 1.55, "cone", 2.3, 1.20, "none", 0.0, 0.0, {"arc_deg": 82.0}),
 	]
 
-	# === 2. NORTH: EMERALD TIMBER PORT (Lv.13-34: MAX 1 Skill, Calm CDs & Crisp Radii <= 2.2!) ===
+	# === 2. EMERALD TIMBER & DARK JUNGLE (Lv.7-15: Matched 1:1 to Orc / PlantWarrior / Armabee / Yeti!) ===
 	_kits["orchard_monkey_raider"] = [
-		_sk("1", "ปาลูกมรกตระเบิด", 12.0, 5.4, 1.45, "circle", 1.75, 1.30, "slow", 1.2, 0.0),
+		_sk("1", "ขวานออร์คผ่าดิน", 10.5, 3.6, 1.55, "circle", 1.85, 1.25, "slow", 1.2, 0.0),
 	]
 	_kits["bamboo_spear_spirit"] = [
-		_sk("1", "แทงทวนไม้ไผ่", 11.5, 3.8, 1.50, "line", 0.80, 1.25, "none", 0.0, 0.0),
+		_sk("1", "แทงหนามพฤกษา", 10.5, 3.8, 1.55, "line", 0.85, 1.22, "none", 0.0, 0.0),
 	]
 	_kits["emerald_hornet"] = [
-		_sk("1", "ยิงเหล็กไนพิษ", 11.5, 5.8, 1.45, "line", 0.75, 1.25, "slow", 1.4, 0.0),
+		_sk("1", "ยิงเหล็กไนพิษ", 10.5, 5.6, 1.50, "line", 0.78, 1.22, "slow", 1.4, 0.0),
 	]
 	_kits["moss_shield_bear"] = [
-		_sk("1", "เกราะมอสฟื้นพลัง", 15.0, 2.4, 0.0, "self_heal", 2.0, 1.05, "none", 0.0, 0.0, {"heal_pct": 0.16}),
+		_sk("1", "คำรามเกราะมอสฟื้นพลัง", 14.0, 2.4, 0.0, "self_heal", 2.0, 1.05, "none", 0.0, 0.0, {"heal_pct": 0.16}),
 	]
 
 	# === 3. EAST: STEAM-CRYSTAL PORT (Lv.13-34) ===
@@ -92,29 +97,29 @@ static func _ensure_loaded() -> void:
 		_sk("1", "พ่นหมึกดำคลุมตา", 12.0, 5.4, 1.45, "circle", 1.9, 1.30, "slow", 1.6, 0.0),
 	]
 
-	# === 5. WEST: GHOST-MOON PORT (Lv.13-34) ===
+	# === 5. ANCIENT CAVERN & BLOODMOON SANCTUM (Matched 1:1 to Ghost Skull / Werewolf / BlackKnight!) ===
 	_kits["lantern_ghoul_wisp"] = [
-		_sk("1", "ไฟโคมผีหลอก", 12.0, 5.4, 1.50, "circle", 1.85, 1.30, "slow", 1.4, 0.0),
+		_sk("1", "เพลิงกะโหลกหลอกหลอน", 10.8, 5.4, 1.55, "circle", 1.85, 1.25, "slow", 1.4, 0.0),
 	]
 	_kits["talisman_marionette"] = [
 		_sk("1", "ยันต์ตรึงวิญญาณ", 12.5, 4.8, 1.55, "circle", 1.85, 1.28, "stun", 0.9, 0.0),
 	]
 	_kits["mist_weretiger"] = [
-		_sk("1", "กรงเล็บเสือสมิง", 11.5, 2.5, 1.65, "cone", 2.4, 1.22, "slow", 1.3, 0.0, {"arc_deg": 86.0}),
+		_sk("1", "กรงเล็บหมาป่าจันทรา", 10.5, 2.6, 1.65, "cone", 2.4, 1.20, "slow", 1.3, 0.0, {"arc_deg": 86.0}),
 	]
 	_kits["banyan_root_knight"] = [
-		_sk("1", "รากไทรโอบรัด", 13.5, 2.4, 1.70, "ring", 2.2, 1.35, "stun", 1.0, 0.0),
+		_sk("1", "ดาบทมิฬสะบั้นวง", 11.8, 2.6, 1.75, "ring", 2.3, 1.30, "stun", 0.95, 0.0),
 	]
 
-	# === 6. 4 BORDERLAND OUTPOST ELITES (MAX 1 Signature Skill Each, Tight Dodgeable Radius 2.2-2.6!) ===
+	# === 6. 4 ELITE CHAMPIONS (Matched 1:1 to Dragon Evolved & Gothic Elites!) ===
 	_kits["firefly_weretiger"] = [
-		_sk("1", "พายุหิ่งห้อยสังหาร", 13.0, 3.0, 2.15, "circle", 2.4, 1.40, "stun", 1.0, 0.0),
+		_sk("1", "พายุกรงเล็บคลั่ง", 13.0, 3.0, 2.15, "circle", 2.4, 1.40, "stun", 1.0, 0.0),
 	]
 	_kits["windmill_garuda"] = [
-		_sk("1", "ขนนกใบมีดไอน้ำ", 12.5, 6.2, 1.95, "line", 0.95, 1.35, "slow", 1.5, 0.0),
+		_sk("1", "คำสาปหม้อต้มอเวจี", 12.5, 6.2, 1.95, "line", 0.95, 1.35, "slow", 1.5, 0.0),
 	]
 	_kits["bone_pirate_captain"] = [
-		_sk("1", "ระดมยิงปืนใหญ่ผี", 13.5, 5.8, 2.20, "circle", 2.4, 1.42, "stun", 1.0, 0.0),
+		_sk("1", "ลมหายใจมังกรเพลิง", 11.5, 5.8, 2.15, "circle", 2.45, 1.35, "stun", 1.0, 0.0),
 	]
 	_kits["golden_pearl_sovereign"] = [
 		_sk("1", "ระเบิดแสงมุกจักรพรรดิ", 14.0, 2.7, 2.25, "ring", 2.6, 1.45, "stun", 1.1, 0.0),

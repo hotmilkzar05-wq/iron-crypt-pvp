@@ -106,7 +106,8 @@ static func build_panel(parent_ui: Control, sim: Object, on_changed: Callable) -
 			var atk_cd: float = float(h.get("atk_cd_base", 0.87))
 			var chg_s: float = 1.30 / maxf(0.5, sim.get_unit_charge_speed_mult(h))
 			var crit_pct: float = sim.get_unit_crit_chance(h) * 100.0
-			var crit_m: float = 1.65 + float(rb["crit_dmg_add"])
+			var base_cm: float = 1.40 if sim._has_pvp_context() else 1.65
+			var crit_m: float = base_cm * (1.0 + float(rb["crit_dmg_add"]))
 			sum_l.text = (
 				"⚔ พลังโจมตี (ATK):  %d\n" % int(round(float(h.get("dmg", 80.0)))) +
 				"⚡ ตีปกติ (ASPD):  %.2f วิ/ที  (+%.0f%%)\n" % [atk_cd, (float(rb["aspd_mult"]) - 1.0) * 100.0] +
@@ -117,15 +118,27 @@ static func build_panel(parent_ui: Control, sim: Object, on_changed: Callable) -
 				"⏱ ลด CD สกิล:  -%.0f%%  |  ลด CD พุ่ง: -%.0f%%\n" % [float(rb["skill_cdr_add"]) * 100.0, float(rb["dash_cdr_add"]) * 100.0] +
 				"💚 พลังฮีล:  +%.0f%%  |  ดื่มยา [F/D]: +%.0f%%\n\n" % [(float(rb["heal_mult"]) - 1.0) * 100.0, (float(rb["potion_heal_mult"]) - 1.0) * 100.0] +
 				"🔒 เกราะกันโกงเซิร์ฟจริงเปิดอยู่:\n" +
-				"• PvP Burst ≤65% HP | DR ≤50% | โล่ ≤40%\n" +
-				"• CDR รวม ≤40% | ดูดเลือด ≤6%/วิ | AGI ไม่บวกวิ่ง PvP"
+				"• PvP Burst ≤65% HP | DR ≤50% | โล่ ≤35%\n" +
+				"• CDR รวม ≤45% | ดูดเลือด 8%/4% (เกราะ) | AGI ไม่บวกวิ่ง PvP"
 			)
+
+	var can_edit_ro := func() -> bool:
+		if sim == null or sim.ro_stats == null or sim.hero.is_empty():
+			return false
+		if bool(sim.hero.get("pvp_equalized", false)) or sim._has_pvp_context():
+			return false
+		if not bool(sim.hero.get("alive", true)):
+			return false
+		if (sim.sim_time - float(sim.hero.get("last_combat_t", -99.0))) < 5.0:
+			return false
+		return true
 
 	for pr in StatData.PRESETS:
 		var pid: String = str(pr["id"])
 		var bp := _btn(str(pr["lbl"]), 12, 30, pr["col"] as Color)
 		bp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		bp.pressed.connect(func() -> void:
+			if not can_edit_ro.call(): return
 			sim.ro_stats.apply_preset(pid)
 			sim.sync_hero_stats_from_gear(false)
 			refresh_fn.call()
@@ -134,6 +147,7 @@ static func build_panel(parent_ui: Control, sim: Object, on_changed: Callable) -
 		pre_row.add_child(bp)
 
 	b_rst.pressed.connect(func() -> void:
+		if not can_edit_ro.call(): return
 		sim.ro_stats.reset_all()
 		sim.sync_hero_stats_from_gear(false)
 		refresh_fn.call()
@@ -196,6 +210,7 @@ static func build_panel(parent_ui: Control, sim: Object, on_changed: Callable) -
 		var bm := _btn("-", 15, 32, Color(0.84, 0.44, 0.44), Color(0.24, 0.12, 0.14, 0.95))
 		bm.custom_minimum_size = Vector2(30, 32)
 		bm.pressed.connect(func() -> void:
+			if not can_edit_ro.call(): return
 			if sim.ro_stats.sub_stat(sk_c, 1) > 0:
 				sim.sync_hero_stats_from_gear(false); refresh_fn.call()
 				if on_changed.is_valid(): on_changed.call()
@@ -205,6 +220,7 @@ static func build_panel(parent_ui: Control, sim: Object, on_changed: Callable) -
 		var bp1 := _btn("+", 15, 32, col, Color(0.14, 0.24, 0.18, 0.96))
 		bp1.custom_minimum_size = Vector2(32, 32)
 		bp1.pressed.connect(func() -> void:
+			if not can_edit_ro.call(): return
 			if sim.ro_stats.add_stat(sk_c, 1) > 0:
 				sim.sync_hero_stats_from_gear(false); refresh_fn.call()
 				if on_changed.is_valid(): on_changed.call()
@@ -214,6 +230,7 @@ static func build_panel(parent_ui: Control, sim: Object, on_changed: Callable) -
 		var bp5 := _btn("+5", 13, 32, COL_GOLD, Color(0.22, 0.18, 0.10, 0.96))
 		bp5.custom_minimum_size = Vector2(36, 32)
 		bp5.pressed.connect(func() -> void:
+			if not can_edit_ro.call(): return
 			if sim.ro_stats.add_stat(sk_c, 5) > 0:
 				sim.sync_hero_stats_from_gear(false); refresh_fn.call()
 				if on_changed.is_valid(): on_changed.call()

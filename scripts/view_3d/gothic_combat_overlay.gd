@@ -7,19 +7,77 @@ const SkillIcons := preload("res://scripts/ui/skill_icon_atlas.gd")
 const MechReg := preload("res://scripts/data/mech_registry.gd")
 const AnimeVfx := preload("res://scripts/view_3d/anime_vfx_drawer.gd")
 const Landmarks := preload("res://scripts/view_3d/gothic_hub_landmarks.gd")
+const GvgArena := preload("res://scripts/view_3d/gvg_arena_builder.gd")
 
 const SIM_OFFSET := Vector2(52.0, 52.0)
 
 static var _plump_dmg_font: FontVariation = null
+static var _cool_skill_font: FontVariation = null
+static var _unit_hp_fx: Dictionary = {} # key -> {"prev_hp": float, "heal_flash_t": float, "heal_from_hp": float, "pillar_t": float}
+static var _heal_arcs: Array[Dictionary] = [] # {"from": Vector2, "to": Vector2, "t": float, "dur": float}
+static var _scr_prev_hp: float = -1.0
+static var _scr_hit_flash: float = 0.0
+static var _scr_hit_power: float = 0.0
+static var _scr_heal_breath: float = 0.0
+static var _last_fx_t: float = -1.0
+
+
+static func _is_fast_mobile_overlay() -> bool:
+	return OS.has_feature("web") or OS.has_feature("ios") or OS.has_feature("android") or OS.has_feature("mobile")
+
+
+static func reset_static_state() -> void:
+	_unit_hp_fx.clear()
+	_heal_arcs.clear()
+	_scr_prev_hp = -1.0
+	_scr_hit_flash = 0.0
+	_scr_hit_power = 0.0
+	_scr_heal_breath = 0.0
+	_last_fx_t = -1.0
 
 
 static func _get_plump_dmg_font(base_f: Font) -> Font:
 	if _plump_dmg_font == null:
 		_plump_dmg_font = FontVariation.new()
 		_plump_dmg_font.base_font = base_f
-		_plump_dmg_font.variation_embolden = 0.62
+		_plump_dmg_font.variation_embolden = 0.30
 		_plump_dmg_font.spacing_glyph = 1
 	return _plump_dmg_font
+
+
+static func _get_cool_skill_font(base_f: Font) -> Font:
+	if _cool_skill_font == null:
+		var sf := SystemFont.new()
+		sf.font_names = PackedStringArray(["Bahnschrift", "Segoe UI", "Arial"])
+		sf.font_weight = 700
+		sf.antialiasing = TextServer.FONT_ANTIALIASING_GRAY
+		var fv := FontVariation.new()
+		fv.base_font = sf
+		fv.fallbacks = [base_f]
+		fv.variation_embolden = 0.24
+		fv.variation_transform = Transform2D(Vector2(1.06, 0.0), Vector2(-0.13, 1.0), Vector2.ZERO)
+		fv.spacing_glyph = 2
+		_cool_skill_font = fv
+	return _cool_skill_font
+
+
+static func _get_skill_branch_color(txt: String, is_mech_hint: bool = false) -> Color:
+	## 6-Branch Futuristic High-Readability Overhead Skill Palette (clear at a glance on sunny cobblestones!):
+	## Mech=#C4FBFF | Sword/Assassin=#FF5C72 | Hammer/Tank=#FFD447 | Scythe/Reaper=#C78BFF | Sniper=#4CEBFF | Staff/Heal=#4BFF9E
+	var t: String = txt.to_lower()
+	if is_mech_hint or t.contains("plasma") or t.contains("titan") or t.contains("grapple") or t.contains("astral") or t.contains("orbital") or t.contains("overdrive cyclone") or t.contains("หุ่น"):
+		return Color(0.77, 0.98, 1.00) # Mech Hologram White-Cyan (#C4FBFF)
+	if t.contains("crimson crescent") or t.contains("phantom crescent") or t.contains("bloodstorm") or t.contains("blood frenzy") or t.contains("shadow step"):
+		return Color(1.00, 0.36, 0.45) # Sword / Assassin Coral-Crimson (#FF5C72)
+	if t.contains("judgment") or t.contains("cataclysm") or t.contains("bastion") or t.contains("aegis") or t.contains("iron anchor") or t.contains("ปราการเหล็ก") or t.contains("ตราอัศวิน"):
+		return Color(1.00, 0.83, 0.28) # Hammer / Paladin Amber-Gold (#FFD447)
+	if t.contains("soul chain") or t.contains("tomb seal") or t.contains("shadow veil") or t.contains("blood surge") or t.contains("ม่านหมอก"):
+		return Color(0.78, 0.55, 1.00) # Scythe / Reaper Neon-Amethyst (#C78BFF)
+	if t.contains("railshot") or t.contains("railgun") or t.contains("rune grenade") or t.contains("rune overdrive") or t.contains("smoke dash"):
+		return Color(0.30, 0.92, 1.00) # Sniper Cyber-Cyan (#4CEBFF)
+	if t.contains("vortex") or t.contains("thunder") or t.contains("sanctuary") or t.contains("saint stride") or t.contains("พรวิหาร") or t.contains("sacred"):
+		return Color(0.29, 1.00, 0.62) # Staff / Healer Emerald-Mint (#4BFF9E)
+	return Color(0.96, 0.98, 1.00)
 
 
 static func _draw_fast_text(ci: CanvasItem, font: Font, pos: Vector2, txt: String, fs: int, col: Color, out_w: int, fast_web: bool) -> void:
@@ -100,8 +158,8 @@ static func _proj_box(cam: Camera3D, org: Vector2, tgt: Vector2, dir: Vector2, h
 	])
 
 
-static func _draw_rov_hp_shield_bar(ci: CanvasItem, r: Rect2, hp_v: float, max_hp_v: float, shield_v: float, hp_col: Color, segs: int = 4) -> void:
-	## Arena of Valor (RoV) Style HP + White Appended Shield Bar with crisp MOBA scale ticks!
+static func _draw_rov_hp_shield_bar(ci: CanvasItem, r: Rect2, hp_v: float, max_hp_v: float, shield_v: float, hp_col: Color, segs: int = 4, heal_flash_r: float = 0.0, heal_from_hp: float = -1.0) -> void:
+	## Arena of Valor (RoV) Style HP + White Appended Shield Bar + Luminous Mint-White Heal-Surge Flash!
 	var mh: float = maxf(1.0, max_hp_v)
 	var hp_c: float = clampf(hp_v, 0.0, mh)
 	var sh_c: float = maxf(0.0, shield_v)
@@ -109,22 +167,36 @@ static func _draw_rov_hp_shield_bar(ci: CanvasItem, r: Rect2, hp_v: float, max_h
 	var hp_w: float = r.size.x * clampf(hp_c / denom, 0.0, 1.0)
 	var sh_w: float = r.size.x * clampf(sh_c / denom, 0.0, maxf(0.0, 1.0 - hp_c / denom))
 
+	# Soft +1.5px pop when actively surging with a Heal!
+	var pop_h: float = sin(clampf(heal_flash_r, 0.0, 1.0) * PI) * 1.6 if heal_flash_r > 0.01 else 0.0
+	var rr := Rect2(r.position.x, r.position.y - pop_h * 0.5, r.size.x, r.size.y + pop_h)
+
 	# Outer dark frame
-	ci.draw_rect(Rect2(r.position - Vector2(1.0, 1.0), r.size + Vector2(2.0, 2.0)), Color(0.04, 0.05, 0.08, 0.94))
+	ci.draw_rect(Rect2(rr.position - Vector2(1.0, 1.0), rr.size + Vector2(2.0, 2.0)), Color(0.04, 0.05, 0.08, 0.94))
 	# HP Fill
 	if hp_w > 0.5:
-		ci.draw_rect(Rect2(r.position, Vector2(hp_w, r.size.y)), hp_col)
-		ci.draw_rect(Rect2(r.position, Vector2(hp_w, maxf(1.0, r.size.y * 0.34))), Color(1.0, 1.0, 1.0, 0.20))
+		ci.draw_rect(Rect2(rr.position, Vector2(hp_w, rr.size.y)), hp_col)
+		ci.draw_rect(Rect2(rr.position, Vector2(hp_w, maxf(1.0, rr.size.y * 0.34))), Color(1.0, 1.0, 1.0, 0.20))
+	# Luminous Mint-White Heal-Surge Slice Flash! (clearly visualizes exact HP restored!)
+	if heal_flash_r > 0.01 and hp_w > 0.5:
+		var prev_w: float = r.size.x * clampf(maxf(0.0, heal_from_hp) / denom, 0.0, 1.0) if heal_from_hp >= 0.0 else (hp_w * 0.72)
+		var sx_h: float = minf(prev_w, hp_w)
+		var sw_h: float = maxf(4.0, hp_w - sx_h)
+		if sx_h + sw_h > hp_w:
+			sx_h = maxf(0.0, hp_w - sw_h)
+		ci.draw_rect(Rect2(Vector2(rr.position.x + sx_h, rr.position.y), Vector2(sw_h, rr.size.y)), Color(0.84, 1.00, 0.92, clampf(heal_flash_r * 0.95, 0.0, 0.95)))
+		# Soft full-bar mint gleam sweep
+		ci.draw_rect(Rect2(rr.position, Vector2(hp_w, rr.size.y)), Color(0.76, 1.00, 0.88, clampf(heal_flash_r * 0.34, 0.0, 0.34)))
 	# RoV Bright White Shield Fill appended seamlessly at right edge of HP!
 	if sh_w > 0.5:
-		var sx: float = r.position.x + hp_w
-		ci.draw_rect(Rect2(Vector2(sx, r.position.y), Vector2(sh_w, r.size.y)), Color(0.95, 0.98, 1.0, 0.98))
-		ci.draw_line(Vector2(sx, r.position.y), Vector2(sx, r.position.y + r.size.y), Color(0.18, 0.24, 0.34, 0.85), 1.0)
+		var sx: float = rr.position.x + hp_w
+		ci.draw_rect(Rect2(Vector2(sx, rr.position.y), Vector2(sh_w, rr.size.y)), Color(0.95, 0.98, 1.0, 0.98))
+		ci.draw_line(Vector2(sx, rr.position.y), Vector2(sx, rr.position.y + rr.size.y), Color(0.18, 0.24, 0.34, 0.85), 1.0)
 	# Crisp MOBA scale tick lines
-	if segs > 1 and r.size.x >= 36.0:
+	if segs > 1 and rr.size.x >= 36.0:
 		for i in range(1, segs):
-			var tx: float = r.position.x + r.size.x * (float(i) / float(segs))
-			ci.draw_line(Vector2(tx, r.position.y), Vector2(tx, r.position.y + r.size.y * 0.68), Color(0.04, 0.05, 0.08, 0.55), 1.0)
+			var tx: float = rr.position.x + rr.size.x * (float(i) / float(segs))
+			ci.draw_line(Vector2(tx, rr.position.y), Vector2(tx, rr.position.y + rr.size.y * 0.68), Color(0.04, 0.05, 0.08, 0.55), 1.0)
 
 
 static func _draw_speed_boost_fx(_ci: CanvasItem, _cam: Camera3D, _sim, _u: Dictionary, _t_now: float) -> void:
@@ -133,9 +205,241 @@ static func _draw_speed_boost_fx(_ci: CanvasItem, _cam: Camera3D, _sim, _u: Dict
 	return
 
 
-static func _draw_player_foot_hud(ci: CanvasItem, cam: Camera3D, font: Font, u: Dictionary, is_local: bool, is_enemy: bool, t_now: float, gvg_overhead: bool = false, gvg_team_col: String = "", is_spectator_view: bool = false) -> void:
+static func _draw_class_emblem_badge(ci: CanvasItem, center: Vector2, wid: String, rad: float = 7.5) -> void:
+	## Clean Uniform Circular Class Emblem directly IN FRONT OF (left of) the Under-Foot HP Bar for EVERY character:
+	## - Same crisp circular badge for allies & enemies (zero extra frame clutter!)
+	## - Color-coded by the 5 Royal Jewel-Tone Class Colors + crisp ivory Vector 2D weapon icon inside!
+	var col: Color = Color(0.84, 0.24, 0.32) # cutlass Crimson Ruby
+	match wid:
+		"brass_hammer": col = Color(0.94, 0.74, 0.26) # Tank Royal Gold
+		"harpoon":      col = Color(0.68, 0.40, 0.90) # Reaper Royal Orchid-Amethyst
+		"steam_rifle":  col = Color(0.24, 0.76, 0.88) # Sniper Arctic Steel-Teal
+		"tide_staff":   col = Color(0.22, 0.78, 0.52) # Mage/Heal Forest Jade
+	var ico_col: Color = Color(0.97, 0.96, 0.93) # Crisp Ivory Silhouette
+	# Midnight backing + crisp class-colored rim
+	ci.draw_circle(center, rad + 1.2, Color(0.04, 0.05, 0.09, 0.96))
+	ci.draw_circle(center, rad, Color(0.07, 0.09, 0.15, 0.95))
+	ci.draw_arc(center, rad - 0.5, 0.0, TAU, 20, col, 1.85, true)
+	var s: float = rad * 0.56
+	match wid:
+		"brass_hammer":
+			# Bold War Hammer (heavy horizontal head + vertical handle)
+			ci.draw_rect(Rect2(center.x - s * 0.85, center.y - s * 0.80, s * 1.70, s * 0.72), ico_col)
+			ci.draw_line(center + Vector2(0.0, -s * 0.15), center + Vector2(0.0, s * 0.95), ico_col, 1.8, true)
+		"harpoon":
+			# Curved Scythe Crescent + Diagonal Handle
+			ci.draw_line(center + Vector2(-s * 0.65, s * 0.85), center + Vector2(s * 0.50, -s * 0.72), ico_col, 1.6, true)
+			ci.draw_arc(center + Vector2(s * 0.12, -s * 0.28), s * 0.66, -PI * 0.92, -PI * 0.10, 10, ico_col, 1.9, true)
+		"steam_rifle":
+			# Tactical Sniper Crosshair (circle + 4 cardinal ticks + dot)
+			ci.draw_arc(center, s * 0.64, 0.0, TAU, 14, ico_col, 1.35, true)
+			ci.draw_line(center + Vector2(-s * 1.02, 0.0), center + Vector2(-s * 0.34, 0.0), ico_col, 1.3, true)
+			ci.draw_line(center + Vector2(s * 0.34, 0.0), center + Vector2(s * 1.02, 0.0), ico_col, 1.3, true)
+			ci.draw_line(center + Vector2(0.0, -s * 1.02), center + Vector2(0.0, -s * 0.34), ico_col, 1.3, true)
+			ci.draw_line(center + Vector2(0.0, s * 0.34), center + Vector2(0.0, s * 1.02), ico_col, 1.3, true)
+			ci.draw_circle(center, 1.25, ico_col)
+		"tide_staff":
+			# 4-Pointed Arcane / Healer Star
+			var pts := PackedVector2Array([
+				center + Vector2(0.0, -s * 1.02), center + Vector2(s * 0.28, -s * 0.28),
+				center + Vector2(s * 1.02, 0.0),  center + Vector2(s * 0.28, s * 0.28),
+				center + Vector2(0.0, s * 1.02),  center + Vector2(-s * 0.28, s * 0.28),
+				center + Vector2(-s * 1.02, 0.0), center + Vector2(-s * 0.28, -s * 0.28),
+			])
+			ci.draw_colored_polygon(pts, ico_col)
+		_:
+			# Assassin Diagonal Sword Blade + Crossguard
+			ci.draw_line(center + Vector2(-s * 0.72, s * 0.72), center + Vector2(s * 0.80, -s * 0.80), ico_col, 2.0, true)
+			ci.draw_line(center + Vector2(-s * 0.68, s * 0.14), center + Vector2(-s * 0.14, s * 0.68), ico_col, 1.6, true)
+
+
+static func _track_unit_hp_fx(key: String, u: Dictionary, dt: float, healer_sources: Array[Vector2]) -> Dictionary:
+	## Detects real meaningful heals (>= 5% Max HP, 0.85s cooldown) -> drives HP-bar Mint Surge + Rising Life Pillar + Healer Arc (ZERO green body wash!)
+	var cur_hp: float = float(u.get("hp", 0.0))
+	var cur_mhp: float = maxf(1.0, float(u.get("max_hp", 1.0)))
+	if not _unit_hp_fx.has(key):
+		_unit_hp_fx[key] = {"prev_hp": cur_hp, "heal_flash_t": 0.0, "heal_from_hp": cur_hp, "pillar_t": 0.0, "heal_cd_t": 0.0}
+	var fx: Dictionary = _unit_hp_fx[key] as Dictionary
+	var prev_hp: float = float(fx["prev_hp"])
+	fx["heal_flash_t"] = maxf(0.0, float(fx["heal_flash_t"]) - dt)
+	fx["pillar_t"] = maxf(0.0, float(fx["pillar_t"]) - dt)
+	fx["heal_cd_t"] = maxf(0.0, float(fx.get("heal_cd_t", 0.0)) - dt)
+	u["heal_glow_t"] = 0.0
+	var delta_hp: float = cur_hp - prev_hp
+	# Trigger ONLY on real burst heals (>= 5% Max HP, ignoring passive base regen / tiny lifesteal ticks / respawn jumps!)
+	if prev_hp > 1.0 and float(fx["heal_cd_t"]) <= 0.0 and delta_hp >= maxf(35.0, cur_mhp * 0.05) and delta_hp < cur_mhp * 0.85:
+		if float(fx["heal_flash_t"]) <= 0.04:
+			fx["heal_from_hp"] = prev_hp
+		fx["heal_flash_t"] = 0.40
+		fx["pillar_t"] = 0.52
+		fx["heal_cd_t"] = 0.85
+		# Spawn a slender Golden-Emerald Healer-to-Target Light Arc if a nearby Healer/Sanctuary healed this unit!
+		if u.has("pos") and _heal_arcs.size() < 12:
+			var upos: Vector2 = u["pos"] as Vector2
+			var best_src := Vector2.ZERO
+			var best_d2: float = 64.0 # 8.0m radius
+			for hs in healer_sources:
+				var d2: float = upos.distance_squared_to(hs)
+				if d2 > 0.36 and d2 < best_d2:
+					best_d2 = d2
+					best_src = hs
+			if best_d2 < 64.0:
+				_heal_arcs.append({"from": best_src, "to": upos, "t": 0.44, "dur": 0.44})
+	fx["prev_hp"] = cur_hp
+	return fx
+
+
+static func _draw_unit_heal_surge(ci: CanvasItem, cam: Camera3D, u: Dictionary, pillar_t: float, t_now: float) -> void:
+	## 5-Sense Heal Visual #1: Rising Translucent Jade-Gold Life Pillar + 5 Floating `+` & Diamond Motes wrapping UP around the healed character!
+	if pillar_t <= 0.01 or not u.has("pos"):
+		return
+	var prog: float = clampf(1.0 - (pillar_t / 0.58), 0.0, 1.0)
+	var al: float = clampf(prog / 0.14, 0.0, 1.0) if prog < 0.14 else clampf((1.0 - prog) / 0.86, 0.0, 1.0)
+	if al <= 0.02:
+		return
+	var elev_u: float = float(u.get("elev_y", 0.0))
+	var p_foot: Vector3 = sim_to_3d(u["pos"] as Vector2, elev_u + 0.08)
+	var p_head: Vector3 = sim_to_3d(u["pos"] as Vector2, elev_u + 1.55)
+	if cam.is_position_behind(p_foot) or cam.is_position_behind(p_head):
+		return
+	var sp_f: Vector2 = cam.unproject_position(p_foot)
+	var sp_h: Vector2 = cam.unproject_position(p_head)
+	var col_h: float = maxf(34.0, sp_f.y - sp_h.y)
+	# Soft vertical translucent jade-gold life shaft rising cleanly through the character
+	var top_y: float = lerpf(sp_f.y - col_h * 0.25, sp_h.y - 16.0, minf(1.0, prog * 1.45))
+	ci.draw_line(Vector2(sp_f.x, sp_f.y), Vector2(sp_f.x, top_y), Color(0.24, 0.96, 0.62, al * 0.24), 24.0, true)
+	ci.draw_line(Vector2(sp_f.x, sp_f.y), Vector2(sp_f.x, top_y), Color(0.96, 0.92, 0.56, al * 0.28), 9.0, true)
+	# 5 crisp rising `+` cross & diamond light motes spiraling gently up past shoulders!
+	var seed_off: float = float(int(u.get("uid", 0)) % 7) * 0.9
+	for i in range(5):
+		var fi: float = float(i)
+		var ph: float = fmod(prog * 1.15 + fi * 0.17, 1.0)
+		var ma: float = al * sin(ph * PI)
+		if ma <= 0.05:
+			continue
+		var ang: float = seed_off + fi * 1.35 + t_now * 2.4
+		var mx: float = sp_f.x + cos(ang) * (14.0 + fi * 2.2)
+		var my: float = lerpf(sp_f.y - 4.0, sp_h.y - 18.0, ph)
+		var mc := Color(0.86, 1.00, 0.90, ma * 0.95) if (i % 2 == 0) else Color(1.00, 0.92, 0.54, ma * 0.92)
+		var sz: float = 4.2 if (i % 2 == 0) else 3.2
+		if i % 2 == 0:
+			# Crisp `+` healing cross mote
+			ci.draw_line(Vector2(mx - sz, my), Vector2(mx + sz, my), mc, 1.8, true)
+			ci.draw_line(Vector2(mx, my - sz), Vector2(mx, my + sz), mc, 1.8, true)
+		else:
+			# Glowing diamond mote
+			var dp := PackedVector2Array([Vector2(mx, my - sz), Vector2(mx + sz * 0.7, my), Vector2(mx, my + sz), Vector2(mx - sz * 0.7, my)])
+			ci.draw_colored_polygon(dp, mc)
+
+
+static func _draw_heal_arcs(ci: CanvasItem, cam: Camera3D, dt: float) -> void:
+	## 5-Sense Heal Visual #4: Slender Golden-Emerald Healer-to-Ally Light Arc + Travelling Orb!
+	if _heal_arcs.is_empty():
+		return
+	var keep: Array[Dictionary] = []
+	for arc in _heal_arcs:
+		var rem: float = float(arc["t"]) - dt
+		if rem <= 0.0:
+			continue
+		arc["t"] = rem
+		keep.append(arc)
+		var dur: float = maxf(0.1, float(arc["dur"]))
+		var prog: float = clampf(1.0 - rem / dur, 0.0, 1.0)
+		var al: float = sin(prog * PI)
+		if al <= 0.03:
+			continue
+		var p0: Vector3 = sim_to_3d(arc["from"] as Vector2, 0.95)
+		var p2: Vector3 = sim_to_3d(arc["to"] as Vector2, 0.95)
+		var p1: Vector3 = (p0 + p2) * 0.5 + Vector3(0.0, 1.45, 0.0)
+		if cam.is_position_behind(p0) and cam.is_position_behind(p2):
+			continue
+		var pts := PackedVector2Array()
+		for si in range(11):
+			var u_t: float = float(si) / 10.0
+			var omt: float = 1.0 - u_t
+			var wp: Vector3 = p0 * (omt * omt) + p1 * (2.0 * omt * u_t) + p2 * (u_t * u_t)
+			if not cam.is_position_behind(wp):
+				pts.append(cam.unproject_position(wp))
+		if pts.size() >= 2:
+			ci.draw_polyline(pts, Color(0.24, 0.96, 0.62, al * 0.34), 6.0, true)
+			ci.draw_polyline(pts, Color(0.98, 0.94, 0.62, al * 0.88), 2.0, true)
+			var orb_u: float = clampf(prog * 1.18, 0.0, 1.0)
+			var omt_o: float = 1.0 - orb_u
+			var orb_w: Vector3 = p0 * (omt_o * omt_o) + p1 * (2.0 * omt_o * orb_u) + p2 * (orb_u * orb_u)
+			if not cam.is_position_behind(orb_w):
+				var osp: Vector2 = cam.unproject_position(orb_w)
+				ci.draw_circle(osp, 6.2, Color(0.28, 0.98, 0.64, al * 0.45))
+				ci.draw_circle(osp, 3.0, Color(1.00, 0.99, 0.88, al * 0.98))
+	_heal_arcs = keep
+
+
+static func _draw_peripheral_screen_vignette(ci: CanvasItem, vp: Vector2, hero: Dictionary, t_now: float, dt: float) -> void:
+	## Symmetrical Zero-Clutter Outer-7% Screen Edge Feedback (100% clear center view!):
+	## - Hit Red Edge Flash (scales with hit damage!)
+	## - Low-HP <25% Crimson Heartbeat Pulse
+	## - Heal Emerald-Gold Life Breath (washes away redness when saved!)
+	var cur_hp: float = float(hero.get("hp", 1.0))
+	var max_hp: float = maxf(1.0, float(hero.get("max_hp", 1.0)))
+	var alive: bool = bool(hero.get("alive", true))
+	if _scr_prev_hp < 0.0:
+		_scr_prev_hp = cur_hp
+	var d_hp: float = cur_hp - _scr_prev_hp
+	if alive and _scr_prev_hp > 1.0:
+		if d_hp <= -maxf(6.0, max_hp * 0.008):
+			var dmg_r: float = clampf((-d_hp) / max_hp, 0.0, 0.6)
+			_scr_hit_flash = 1.0
+			_scr_hit_power = maxf(_scr_hit_power, clampf(0.42 + dmg_r * 3.0, 0.42, 1.00))
+		elif d_hp >= maxf(45.0, max_hp * 0.055) and d_hp < max_hp * 0.85:
+			_scr_heal_breath = 1.0
+	_scr_prev_hp = cur_hp
+
+	_scr_hit_flash = maxf(0.0, _scr_hit_flash - dt / 0.26)
+	if _scr_hit_flash <= 0.01:
+		_scr_hit_power = 0.0
+	_scr_heal_breath = maxf(0.0, _scr_heal_breath - dt / 0.40)
+
+	var hp_ratio: float = clampf(cur_hp / max_hp, 0.0, 1.0)
+	var low_hp_pulse: float = 0.0
+	if alive and hp_ratio < 0.25 and hp_ratio > 0.001:
+		var sev: float = clampf((0.25 - hp_ratio) / 0.20, 0.25, 1.0)
+		var beat1: float = pow(maxf(0.0, sin(t_now * 4.6)), 4.0)
+		var beat2: float = pow(maxf(0.0, sin(t_now * 4.6 - 0.62)), 6.0) * 0.55
+		low_hp_pulse = sev * (0.22 + 0.52 * maxf(beat1, beat2))
+
+	# Draw soft 4-step outer edge border (ONLY outer ~7% of viewport — center stays 100% crisp!)
+	var red_a: float = maxf(_scr_hit_flash * _scr_hit_power * 0.52, low_hp_pulse * 0.44) * (1.0 - _scr_heal_breath * 0.70)
+	var heal_a: float = sin(clampf(_scr_heal_breath, 0.0, 1.0) * PI) * 0.36
+	var edge_w: float = clampf(minf(vp.x, vp.y) * 0.075, 26.0, 74.0)
+
+	if red_a > 0.015:
+		var rcol := Color(0.88, 0.10, 0.14, 1.0)
+		for li in range(4):
+			var frac: float = float(li + 1) / 4.0
+			var th: float = edge_w * frac
+			var la: float = red_a * (1.0 - float(li) * 0.24) * 0.38
+			var rc := Color(rcol.r, rcol.g, rcol.b, la)
+			ci.draw_rect(Rect2(0.0, 0.0, vp.x, th), rc)
+			ci.draw_rect(Rect2(0.0, vp.y - th, vp.x, th), rc)
+			ci.draw_rect(Rect2(0.0, th, th, maxf(0.0, vp.y - th * 2.0)), rc)
+			ci.draw_rect(Rect2(vp.x - th, th, th, maxf(0.0, vp.y - th * 2.0)), rc)
+
+	if heal_a > 0.015:
+		var hcol := Color(0.28, 0.96, 0.62, 1.0).lerp(Color(0.96, 0.88, 0.48, 1.0), 0.30)
+		for li in range(4):
+			var frac_h: float = float(li + 1) / 4.0
+			var th_h: float = edge_w * frac_h
+			var la_h: float = heal_a * (1.0 - float(li) * 0.24) * 0.36
+			var hc := Color(hcol.r, hcol.g, hcol.b, la_h)
+			ci.draw_rect(Rect2(0.0, 0.0, vp.x, th_h), hc)
+			ci.draw_rect(Rect2(0.0, vp.y - th_h, vp.x, th_h), hc)
+			ci.draw_rect(Rect2(0.0, th_h, th_h, maxf(0.0, vp.y - th_h * 2.0)), hc)
+			ci.draw_rect(Rect2(vp.x - th_h, th_h, th_h, maxf(0.0, vp.y - th_h * 2.0)), hc)
+
+
+static func _draw_player_foot_hud(ci: CanvasItem, cam: Camera3D, font: Font, u: Dictionary, is_local: bool, is_enemy: bool, t_now: float, gvg_overhead: bool = false, gvg_team_col: String = "", is_spectator_view: bool = false, heal_flash_r: float = 0.0, heal_from_hp: float = -1.0, defer_txts: Variant = null) -> void:
 	## Ragnarok Online Style:
-	## - HP + White Shield + Mech Bar sits cleanly UNDER FEET (Self=Green, Allies=Blue, Enemies=ALWAYS Red!)
+	## - Class Emblem Badge directly IN FRONT OF (left of) HP + White Shield + Mech Bar UNDER FEET!
+	## - Self=Green, Allies=Blue, Enemies=ALWAYS Red!
 	## - BIG Overhead Nameplate (15px) + Glowing 5-Pointed Vector Gold Star (★) for Real Human Players sits ABOVE HEAD!
 	if not bool(u.get("alive", true)):
 		return
@@ -150,23 +454,34 @@ static func _draw_player_foot_hud(ci: CanvasItem, cam: Camera3D, font: Font, u: 
 	var head_sp: Vector2 = cam.unproject_position(head_p3) if not cam.is_position_behind(head_p3) else (foot_sp + Vector2(0.0, -56.0))
 
 	var bw: float = 68.0 if in_mech else (58.0 if gvg_overhead else 56.0)
-	var bx: float = foot_sp.x - bw * 0.5
+	if is_local:
+		bw += 6.0
+	var hp_h: float = (8.5 if gvg_overhead else 7.5) if is_local else (7.0 if gvg_overhead else 6.0)
+	var badge_r: float = (8.0 if gvg_overhead else 7.5) if is_local else (7.5 if gvg_overhead else 7.0)
+	var bx: float = foot_sp.x - bw * 0.5 + 5.0
 	var by: float = foot_sp.y + 10.0
 
+	# 0. Uniform Class Emblem Badge directly in front of (left of) Under-Foot HP + Mech Bar!
+	var u_wid: String = str(u.get("weapon_id", "cutlass"))
+	var bar_mid_y: float = by + (hp_h + 4.5) * 0.5
+	_draw_class_emblem_badge(ci, Vector2(bx - badge_r - 3.0, bar_mid_y), u_wid, badge_r)
+
 	# 1. RoV/RO Under-Feet HP + White Shield Bar:
-	#    Self = Bright Emerald Green | Your Team = Bright Blue | Opponents = ALWAYS Blazing Red!
+	#    Self = Bright Emerald Green + Sleek Gold Outer Trim | Your Team = Bright Blue | Opponents = ALWAYS Blazing Red!
 	#    (Spectator Bot-vs-Bot view shows Blue side vs Red side so both teams read clearly.)
 	var hp_col: Color = Color(1.00, 0.18, 0.20) if is_enemy else (Color(0.24, 0.96, 0.48) if is_local else Color(0.18, 0.72, 1.00))
 	if gvg_overhead and is_spectator_view:
 		hp_col = Color(1.00, 0.18, 0.20) if gvg_team_col == "red" else Color(0.18, 0.72, 1.00)
+	if is_local:
+		ci.draw_rect(Rect2(bx - 2.2, by - 2.2, bw + 4.4, hp_h + 9.2), Color(0.96, 0.82, 0.42, 0.96), false, 1.6)
 	_draw_rov_hp_shield_bar(
-		ci, Rect2(bx, by, bw, 7.0 if gvg_overhead else 6.0),
+		ci, Rect2(bx, by, bw, hp_h),
 		float(u.get("hp", 1)), float(u.get("max_hp", 1)), float(u.get("shield", 0.0)),
-		hp_col, 4
+		hp_col, 4, heal_flash_r, heal_from_hp
 	)
 
 	# 2. Shared Mech Bar directly attached under HP Bar (4px — visible to ALL players!)
-	var my: float = by + (8.0 if gvg_overhead else 7.0)
+	var my: float = by + hp_h + 1.0
 	ci.draw_rect(Rect2(bx - 1.0, my - 1.0, bw + 2.0, 5.5), Color(0.04, 0.05, 0.09, 0.94))
 	if in_mech:
 		var mt: float = float(u.get("mech_active_t", 0.0))
@@ -178,6 +493,13 @@ static func _draw_player_foot_hud(ci: CanvasItem, cam: Camera3D, font: Font, u: 
 			var fl: float = 0.55 + 0.45 * absf(sin(t_now * 14.0))
 			mc = mc.lerp(Color(1.0, 0.96, 0.72), fl)
 		ci.draw_rect(Rect2(bx, my, bw * mr, 3.5), mc)
+		# Dedicated Breakable Cyan Mech Armor Shield Bar right below Mech duration bar!
+		var msh_m_ov: float = float(u.get("mech_shield_max", 0.0))
+		var msh_ov: float = float(u.get("mech_shield", 0.0))
+		if msh_m_ov > 0.5 and msh_ov > 0.0:
+			var msy_ov: float = my + 5.0
+			ci.draw_rect(Rect2(bx - 1.0, msy_ov - 1.0, bw + 2.0, 4.8), Color(0.04, 0.06, 0.11, 0.95))
+			ci.draw_rect(Rect2(bx, msy_ov, bw * clampf(msh_ov / msh_m_ov, 0.0, 1.0), 3.0), Color(0.46, 0.96, 1.00))
 	else:
 		var mg: float = clampf(float(u.get("mech_gauge", 0.0)) / 100.0, 0.0, 1.0)
 		var gc: Color = Color(0.28, 0.84, 1.00)
@@ -187,7 +509,7 @@ static func _draw_player_foot_hud(ci: CanvasItem, cam: Camera3D, font: Font, u: 
 		if mg > 0.01:
 			ci.draw_rect(Rect2(bx, my, bw * mg, 3.5), gc)
 		# Flashing "READY!" directly under our local character when Mech [R] reaches 100% (Fixed font_size=20 + GPU transform pulse -> 0 FreeType re-rasterization!)
-		var fast_web_hud: bool = OS.has_feature("web")
+		var fast_web_hud: bool = _is_fast_mobile_overlay()
 		if is_local and mg >= 0.999:
 			var rdy_wave: float = 0.5 + 0.5 * sin(t_now * 11.5)
 			var rdy_fs: int = 20
@@ -202,53 +524,86 @@ static func _draw_player_foot_hud(ci: CanvasItem, cam: Camera3D, font: Font, u: 
 			_draw_fast_text(ci, font, Vector2(-rdy_w * 0.5, float(rdy_fs) * 0.36), rdy_txt, rdy_fs, rdy_col, 6, fast_web_hud)
 			ci.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
-	var fast_web_nm: bool = OS.has_feature("web")
-	# 3. BIG Crisp Overhead Nameplate (16px!) + Real Glowing 5-Pointed Vector Gold Star ONLY on Real Human Players!
+	var fast_web_nm: bool = _is_fast_mobile_overlay()
+	# 3. Clean Borderless Nameplate (ZERO black box!) — Pure White + Bold Black Outline by default; Vivid Red ONLY for active PvP enemies!
 	var is_human: bool = is_local or (not bool(u.get("is_bot", true)))
 	var nm: String = str(u.get("name_th", "อัศวินของคุณ" if is_local else "พันธมิตร"))
 	var name_fs: int = 16 if gvg_overhead else 14
 	var nw: float = font.get_string_size(nm, HORIZONTAL_ALIGNMENT_LEFT, -1, name_fs).x
 	var ny: float = (head_sp.y - 6.0) if gvg_overhead else (my + (38.0 if (is_local and not in_mech and float(u.get("mech_gauge", 0.0)) >= 99.9) else 17.0))
 	var show_red_nm: bool = (gvg_team_col == "red") if (gvg_overhead and is_spectator_view) else is_enemy
-	var nc: Color = Color(1.0, 0.95, 0.46) if is_human else (Color(1.0, 0.58, 0.56) if show_red_nm else Color(0.78, 0.94, 1.0))
-	var star_pad: float = 18.0 if (gvg_overhead and is_human) else 0.0
-	var pill_w: float = nw + star_pad + 16.0
-	var pill_h: float = float(name_fs) + 7.0
-	var pill_x: float = (head_sp.x if gvg_overhead else foot_sp.x) - pill_w * 0.5
-	ci.draw_rect(Rect2(pill_x, ny - float(name_fs) - 1.0, pill_w, pill_h), Color(0.03, 0.04, 0.08, 0.86))
+	var nc: Color = Color(1.0, 0.26, 0.24) if (show_red_nm and not is_local) else Color(1.0, 1.0, 1.0)
+	var star_pad: float = 16.0 if (gvg_overhead and is_human) else 0.0
+	var total_w: float = nw + star_pad
+	var text_left: float = (head_sp.x if gvg_overhead else foot_sp.x) - total_w * 0.5
 	if gvg_overhead and is_human:
-		var sc_st := Vector2(pill_x + 11.0, ny - float(name_fs) * 0.36)
+		var sc_st := Vector2(text_left + 6.5, ny - float(name_fs) * 0.36)
 		var pts := PackedVector2Array()
 		for si in range(10):
 			var sa: float = -PI * 0.5 + float(si) * (PI / 5.0)
-			var sr: float = 6.5 if (si % 2 == 0) else 3.0
+			var sr: float = 6.2 if (si % 2 == 0) else 2.8
 			pts.append(sc_st + Vector2(cos(sa) * sr, sin(sa) * sr))
 		ci.draw_colored_polygon(pts, Color(1.0, 0.90, 0.24, 1.0))
-	_draw_fast_text(ci, font, Vector2(pill_x + 8.0 + star_pad, ny), nm, name_fs, nc, 4, fast_web_nm)
+	if defer_txts is Array and not is_local:
+		(defer_txts as Array).append([Vector2(text_left + star_pad, ny), nm, name_fs, nc, 5, fast_web_nm])
+	else:
+		_draw_fast_text(ci, font, Vector2(text_left + star_pad, ny), nm, name_fs, nc, 5, fast_web_nm)
 
-	# 3B. Overhead Skill Bar on ALL Other Players & Bots whenever they cast a skill!
+	# 3A. Self Crown Pointer (`▼` Bold Emerald-White Neon Chevron ONLY above OUR local hero's head -> 0.05s instant tracking in chaotic brawls!)
+	if is_local:
+		var bob_y: float = sin(t_now * 5.2) * 2.8
+		var tip_y: float = ((ny - float(name_fs) - 14.0) if gvg_overhead else (head_sp.y - 28.0)) + bob_y
+		var tip := Vector2(head_sp.x, tip_y)
+		var out_tri := PackedVector2Array([
+			tip + Vector2(0.0, 3.6),
+			tip + Vector2(-16.0, -16.2),
+			tip + Vector2(0.0, -10.6),
+			tip + Vector2(16.0, -16.2),
+		])
+		var grn_tri := PackedVector2Array([
+			tip,
+			tip + Vector2(-12.6, -13.4),
+			tip + Vector2(0.0, -8.8),
+			tip + Vector2(12.6, -13.4),
+		])
+		var hi_tri := PackedVector2Array([
+			tip + Vector2(0.0, -3.2),
+			tip + Vector2(-6.6, -10.8),
+			tip + Vector2(0.0, -8.2),
+			tip + Vector2(6.6, -10.8),
+		])
+		ci.draw_colored_polygon(out_tri, Color(0.02, 0.05, 0.03, 0.98))
+		ci.draw_colored_polygon(grn_tri, Color(0.16, 1.00, 0.44, 1.00))
+		ci.draw_colored_polygon(hi_tri, Color(0.86, 1.00, 0.90, 0.98))
+
+	# 3B. Clean Floating Pure-White Overhead Skill Name (ZERO charge-bar box!) + PvE-style 4-Point Anime Star Glint ("แสงปิ้ง ✦")!
 	if not is_local:
 		var sb_t: float = float(u.get("skill_bar_t", 0.0))
 		var sb_txt: String = str(u.get("skill_bar_txt", ""))
 		if sb_t > 0.02 and not sb_txt.is_empty():
 			var sb_max: float = maxf(0.1, float(u.get("skill_bar_max", 1.15)))
 			var sb_prog: float = clampf(1.0 - (sb_t / sb_max), 0.0, 1.0)
-			var sb_a: float = clampf(sb_t / 0.22, 0.0, 1.0)
-			var fill_r: float = clampf(sb_prog / 0.38, 0.22, 1.0)
-			var sk_fs: int = 15
-			var sk_tw: float = font.get_string_size(sb_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, sk_fs).x
-			var sb_w: float = maxf(92.0, sk_tw + 20.0)
-			var sb_h: float = 23.0
-			var sb_cx: float = head_sp.x
-			var sb_top: float = (ny - float(name_fs) - sb_h - 5.0) if gvg_overhead else (head_sp.y - sb_h - 6.0)
-			var sb_x: float = sb_cx - sb_w * 0.5
-			var fill_c: Color = Color(0.92, 0.22, 0.20, 0.88 * sb_a) if show_red_nm else Color(0.18, 0.64, 0.98, 0.86 * sb_a)
-			var bd_c: Color = Color(1.0, 0.64, 0.36, 0.98 * sb_a) if show_red_nm else Color(0.58, 0.94, 1.0, 0.98 * sb_a)
-			ci.draw_rect(Rect2(sb_x, sb_top, sb_w, sb_h), Color(0.03, 0.04, 0.09, 0.94 * sb_a))
-			ci.draw_rect(Rect2(sb_x + 2.0, sb_top + 2.0, (sb_w - 4.0) * fill_r, sb_h - 4.0), fill_c)
-			ci.draw_rect(Rect2(sb_x, sb_top, sb_w, sb_h), bd_c, false, 2.0)
-			var sk_tx_p := Vector2(sb_cx - sk_tw * 0.5, sb_top + sb_h - 6.0)
-			_draw_fast_text(ci, font, sk_tx_p, sb_txt, sk_fs, Color(1.0, 0.98, 0.86, sb_a), 4, fast_web_nm)
+			var sb_a: float = clampf(sb_prog / 0.09, 0.0, 1.0) if sb_prog < 0.09 else (1.0 if sb_prog < 0.72 else clampf(1.0 - (sb_prog - 0.72) / 0.28, 0.0, 1.0))
+			if sb_a > 0.02:
+				# Crisp PvE-style 4-Point Anime Star Glint ("แสงปิ้ง ✦") right on the caster's weapon/chest at cast onset!
+				if sb_prog < 0.38:
+					var gu: float = sb_prog / 0.38
+					var g_sc: float = sin(minf(gu * 2.2, 1.0) * PI * 0.5) * lerpf(1.0, 0.45, gu)
+					var g_a: float = pow(1.0 - gu, 0.75) * 0.94
+					var g_pos: Vector2 = head_sp.lerp(foot_sp, 0.40)
+					var g_col: Color = Color(1.0, 0.90, 0.36) if show_red_nm else Color(0.60, 0.96, 1.0)
+					AnimeVfx.draw_anime_star4(ci, g_pos, 26.0 * g_sc, 26.0 * g_sc, g_col, g_a, gu * 1.1)
+				var sk_font: Font = _get_cool_skill_font(font)
+				var sk_fs: int = 19
+				var sk_sc: float = 1.0 + clampf(1.0 - sb_prog / 0.14, 0.0, 1.0) * 0.16
+				var sk_sz: Vector2 = sk_font.get_string_size(sb_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, sk_fs)
+				var sk_anchor := Vector2(head_sp.x, ((ny - float(name_fs) - 10.0) if gvg_overhead else (head_sp.y - 12.0)) - minf(sb_prog * 14.0, 10.0))
+				var sb_col: Color = _get_skill_branch_color(sb_txt, float(u.get("mech_active_t", 0.0)) > 0.0)
+				ci.draw_set_transform(sk_anchor, 0.0, Vector2(sk_sc, sk_sc))
+				if not fast_web_nm:
+					ci.draw_string_outline(sk_font, Vector2(-sk_sz.x * 0.5 + 1.5, sk_sz.y * 0.25 + 2.5), sb_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, sk_fs, 6, Color(0.0, 0.0, 0.0, sb_a * 0.56))
+				_draw_fast_text(ci, sk_font, Vector2(-sk_sz.x * 0.5, sk_sz.y * 0.25), sb_txt, sk_fs, Color(sb_col.r, sb_col.g, sb_col.b, sb_a), 6, fast_web_nm)
+				ci.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 	# 4. Zero redundant floating status text boxes in PvP/GvG (full-body status tint + 3D posture already show Slow/Stun/Vanish cleanly!)
 	if not is_local and not gvg_overhead:
 		_draw_unit_status_pill(ci, font, foot_sp.x, by - 18.0, u, t_now, false)
@@ -306,10 +661,11 @@ static func _draw_unit_status_pill(ci: CanvasItem, font: Font, cx: float, top_y:
 
 static func _draw_ground_click_markers(ci: CanvasItem, cam: Camera3D, g: Node3D, hpos: Vector2, t_now: float) -> void:
 	## Crisp Ground Click / Tap Feedback (Walking Destination Ring + Animated Click Ripples & Pin Arrows!)
+	var is_gvg_clk: bool = ("_web_pvp_mode" in g and bool(g._web_pvp_mode)) or ("online_ws" in g and g.online_ws != null and bool(g.online_ws.gvg_active))
 	var h_ey_clk: float = float(g.sim.hero.get("elev_y", 0.0))
 	var mv_tgt: Vector2 = g.sim.hero.get("move_target", Vector2(-1.0, -1.0)) as Vector2
 	if mv_tgt.x >= 0.0 and mv_tgt.distance_to(hpos) > 0.35:
-		var mv_ey: float = Landmarks.sample_surface_y_sim(mv_tgt, h_ey_clk)
+		var mv_ey: float = GvgArena.sample_arena_y(mv_tgt) if is_gvg_clk else Landmarks.sample_surface_y_sim(mv_tgt, h_ey_clk)
 		var pulse_r: float = 0.42 + 0.08 * sin(t_now * 7.5)
 		var pts_dst := _proj_ring(cam, mv_tgt, pulse_r, 24, mv_ey + 0.06)
 		_draw_silky_border(ci, pts_dst, Color(0.32, 0.96, 0.72, 0.78), 4.5, 1.8)
@@ -326,7 +682,7 @@ static func _draw_ground_click_markers(ci: CanvasItem, cam: Camera3D, g: Node3D,
 		var prog: float = clampf(1.0 - lf / ml, 0.0, 1.0)
 		var al: float = clampf(1.0 - prog, 0.0, 1.0)
 		var cpos: Vector2 = cm["pos"] as Vector2
-		var c_ey: float = Landmarks.sample_surface_y_sim(cpos, h_ey_clk)
+		var c_ey: float = GvgArena.sample_arena_y(cpos) if is_gvg_clk else Landmarks.sample_surface_y_sim(cpos, h_ey_clk)
 		var col: Color = cm.get("col", Color(0.34, 0.98, 0.74)) as Color
 		var is_walk: bool = str(cm.get("kind", "walk")) == "walk"
 
@@ -366,11 +722,11 @@ static func _draw_ro_crit_starburst(ci: CanvasItem, center: Vector2, rx: float, 
 		var p := Vector2(center.x + cos(a) * rx * sc, center.y + sin(a) * ry * sc)
 		outer_pts.append(p)
 		inner_pts.append(Vector2(center.x + cos(a) * rx * sc * 0.72, center.y + sin(a) * ry * sc * 0.72))
-	ci.draw_colored_polygon(outer_pts, Color(0.96, 0.24, 0.06, al * 0.90))
-	ci.draw_colored_polygon(inner_pts, Color(1.0, 0.62, 0.12, al * 0.88))
+	ci.draw_colored_polygon(outer_pts, Color(0.94, 0.24, 0.08, al * 0.78))
+	ci.draw_colored_polygon(inner_pts, Color(1.0, 0.64, 0.14, al * 0.76))
 	var border_pts := PackedVector2Array(outer_pts)
 	border_pts.append(outer_pts[0])
-	ci.draw_polyline(border_pts, Color(0.14, 0.03, 0.02, al * 0.94), 1.8, true)
+	ci.draw_polyline(border_pts, Color(0.14, 0.04, 0.02, al * 0.84), 1.5, true)
 
 
 static func _draw_target_lock(ci: CanvasItem, cam: Camera3D, font: Font, g: Node3D, _hpos: Vector2, t_now: float) -> void:
@@ -445,7 +801,7 @@ static func draw_all(ci: CanvasItem, g: Node3D) -> void:
 	AnimeVfx._ref_elev_y = hero_ey
 	var in_mech_hero: bool = float(sim.hero.get("mech_active_t", 0.0)) > 0.0
 
-	# 0. Exact Combat Lab 4-Point Notched Ground Facing Chevron + Perfect Dodge Counter Ready Golden Arc!
+	# 0. Ground Facing Chevron + Perfect Dodge Counter Arc (Self-Beacon Emerald Ring is real depth-tested 3D under feet -> NEVER cuts across character body!)
 	if bool(sim.hero.get("alive", true)):
 		var fang: float = float(sim.hero.get("facing", -PI * 0.5))
 		var fdir := Vector2(cos(fang), sin(fang))
@@ -463,9 +819,9 @@ static func draw_all(ci: CanvasItem, g: Node3D) -> void:
 		var p_r: Vector3 = sim_to_3d(hpos_0 + fdir * (dist_m - 0.34) - fperp * 0.24, h_elev_0)
 		if not cam.is_position_behind(p_tip):
 			var chev := PackedVector2Array([cam.unproject_position(p_tip), cam.unproject_position(p_l), cam.unproject_position(p_n), cam.unproject_position(p_r)])
-			var f_col: Color = Color(0.32, 0.94, 1.0, 0.94) if g.aiming_slot >= 0 else (Color(1.0, 0.68, 0.22, 0.95) if in_mech_hero else Color(1.0, 0.88, 0.30, 0.92))
+			var f_col: Color = Color(0.32, 0.94, 1.0, 0.96) if g.aiming_slot >= 0 else Color(0.20, 1.00, 0.48, 0.96)
 			ci.draw_colored_polygon(chev, f_col)
-			ci.draw_polyline(PackedVector2Array([chev[0], chev[1], chev[2], chev[3], chev[0]]), Color(0.06, 0.06, 0.09, 0.88), 1.8, true)
+			ci.draw_polyline(PackedVector2Array([chev[0], chev[1], chev[2], chev[3], chev[0]]), Color(0.02, 0.06, 0.03, 0.92), 2.0, true)
 
 	# 0B. Priest/Healer Healing Zones are now rendered as real depth-tested 3D Shaders in AnimeSkillVfx3D (`_sync_heal_zones_3d`)!
 
@@ -496,7 +852,9 @@ static func draw_all(ci: CanvasItem, g: Node3D) -> void:
 				ci.draw_polyline(mb_pts, vc, 4.6 * sqrt(r_v), true)
 			var ab_p3 := sim_to_3d(p_mb, mb_ey + 0.72)
 			if not cam.is_position_behind(ab_p3):
-				AnimeVfx.draw_anime_star4(ci, cam.unproject_position(ab_p3), 24.0 * sqrt(r_v), 24.0 * sqrt(r_v), vc, r_v)
+				var ab_sc := cam.unproject_position(ab_p3)
+				ci.draw_circle(ab_sc, 18.0 * sqrt(r_v), Color(vc.r, vc.g, vc.b, r_v * 0.36))
+				ci.draw_circle(ab_sc, 9.0 * sqrt(r_v), Color(1.0, 1.0, 1.0, r_v * 0.72))
 			continue
 		if vk == "mech_burst":
 			# 3D Dome + Ground Ring handled by AnimeSkillVfx3D; add crisp 2D peak Sakuga impact flash!
@@ -558,12 +916,14 @@ static func draw_all(ci: CanvasItem, g: Node3D) -> void:
 	for fx in sim.slash_fx:
 		if bool(fx.get("remote_mirror", false)):
 			continue
+		if int(fx.get("vid", 0)) > 0 and str(fx.get("kind", "arc")) == "arc":
+			continue # Rendered cleanly in 3D Dark-Core + Neon-Rim by AnimeSkillVfx3D (zero 2D+3D overlap!)
 		AnimeVfx.draw_anime_slash(ci, cam, fx)
 
-	# 3B. Crisp Directional Anime Speed-Line Sparks & Diamonds (auto-reduced in >15 crowd GvG & Mobile Cool Mode!)
-	var fast_web_ov: bool = OS.has_feature("web")
+	# 3B. Crisp Directional Anime Speed-Line Sparks & Diamonds (Keep FULL 5-ray sparks + crit diamonds for player hits even in 10v10!)
+	var fast_web_ov: bool = _is_fast_mobile_overlay()
 	var mob_cool_ov: bool = ("_web_pvp_mode" in g and bool(g._web_pvp_mode)) and ("mobile_rov" in g and g.mobile_rov != null and g.mobile_rov.active_mobile_mode)
-	var sp_max: int = 4 if mob_cool_ov else (10 if crowd_heavy else 26)
+	var sp_max: int = 8 if mob_cool_ov else 26
 	var sp_start: int = maxi(0, sim.hit_sparks.size() - sp_max)
 	for spi in range(sp_start, sim.hit_sparks.size()):
 		var hs: Dictionary = sim.hit_sparks[spi]
@@ -576,7 +936,7 @@ static func draw_all(ci: CanvasItem, g: Node3D) -> void:
 		var hs_sc := cam.unproject_position(hs_p3)
 		var hs_c: Color = hs.get("col", Color(1.0, 0.92, 0.52)) as Color
 		var is_big_s: bool = bool(hs.get("big", false))
-		var rays: int = 5 if (is_big_s and not crowd_heavy) else 3
+		var rays: int = 5 if (is_big_s and not mob_cool_ov) else 3
 		var base_ang: float = float(hs.get("ang", 0.0))
 		var dist_s: float = (1.0 - hs_r) * (26.0 if is_big_s else 16.0)
 		for ri in range(rays):
@@ -586,7 +946,7 @@ static func draw_all(ci: CanvasItem, g: Node3D) -> void:
 			var p2 := hs_sc + rv * (dist_s + 9.0 * sqrt(hs_r))
 			ci.draw_line(p1, p2, Color(0.04, 0.05, 0.09, hs_r * 0.82), 4.0 * sqrt(hs_r), true)
 			ci.draw_line(p1, p2, Color(hs_c.r, hs_c.g, hs_c.b, hs_r * 0.96), 2.0 * sqrt(hs_r), true)
-		if is_big_s and not crowd_heavy:
+		if is_big_s and not mob_cool_ov:
 			AnimeVfx.draw_anime_diamond(ci, hs_sc + Vector2(cos(base_ang), sin(base_ang)) * (dist_s * 0.85), 4.2 * sqrt(hs_r), hs_c, hs_r)
 
 	# 4. Ground Loot & Type-A Multicolor Glowing Buff Orbs (ZERO text label!) + Homing Absorption Arc!
@@ -619,9 +979,7 @@ static func draw_all(ci: CanvasItem, g: Node3D) -> void:
 			ci.draw_texture_rect(tex, Rect2(sp - Vector2(14, 14), Vector2(28, 28)), false)
 		var ltxt: String = str(dr.get("name_th", "ไอเทมรูน"))
 		var tw: float = font.get_string_size(ltxt, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x
-		if not OS.has_feature("web"):
-			ci.draw_string_outline(font, sp + Vector2(-tw * 0.5, 22), ltxt, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, 3, Color.BLACK)
-		ci.draw_string(font, sp + Vector2(-tw * 0.5, 22), ltxt, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1.0, 0.90, 0.42))
+		_draw_fast_text(ci, font, sp + Vector2(-tw * 0.5, 22), ltxt, 12, Color(1.0, 0.90, 0.42), 3, _is_fast_mobile_overlay())
 
 	# 4a. Homing Colored Buff Orbs arcing smoothly from pickup point straight into Hero!
 	for ob in sim.buff_orbs:
@@ -671,14 +1029,44 @@ static func draw_all(ci: CanvasItem, g: Node3D) -> void:
 		_draw_speed_boost_fx(ci, cam, sim, al_sp, t_now)
 	_draw_target_lock(ci, cam, font, g, hpos_0, t_now)
 
-	# 5. RO Under-Feet HP + Shield + Mech Bar + BIG Overhead Nameplate (Enemies ALWAYS Red on ANY team!)
+	# 5. RO Under-Feet HP + Shield + Mech Bar + 5-Sense Heal Surge + Always-On-Top Local Hero!
+	var dt_fx: float = clampf(t_now - _last_fx_t, 0.0, 0.08) if _last_fx_t >= 0.0 else 0.016
+	_last_fx_t = t_now
+	var healer_sources: Array[Vector2] = []
+	for sv_h in sim.skill_vfx:
+		var vk_h: String = str(sv_h.get("kind", ""))
+		if vk_h == "heal_pulse" or vk_h == "heal_zone":
+			if sv_h.has("from"):
+				healer_sources.append(sv_h["from"] as Vector2)
+	if str(sim.hero.get("weapon_id", "")) == "tide_staff" or str(sim.hero.get("chest_id", "")) == "herbal_coat":
+		healer_sources.append(sim.hero["pos"] as Vector2)
+	if "online_ws" in g and g.online_ws != null:
+		for rp_hv in g.online_ws.remote_players.values():
+			if rp_hv is Dictionary and bool(rp_hv.get("alive", true)):
+				if not g.online_ws.is_remote_enemy(rp_hv) and (str(rp_hv.get("weapon_id", "")) == "tide_staff" or str(rp_hv.get("chest_id", "")) == "herbal_coat"):
+					healer_sources.append(rp_hv["pos"] as Vector2)
+
 	var gvg_on_ov: bool = ("online_ws" in g and g.online_ws != null and bool(g.online_ws.gvg_active))
 	var my_spec_ov: bool = (gvg_on_ov and bool(g.online_ws.my_spectator))
-	if not my_spec_ov:
-		_draw_player_foot_hud(ci, cam, font, sim.hero, true, false, t_now, gvg_on_ov, str(g.online_ws.my_team) if gvg_on_ov else "", false)
+	# 2-Pass 2D Batch Split: draw all untextured HP/shield/mech rects first, then flush all fighter & monster text together!
+	var deferred_ov_txts: Array = []
+	var ally_i: int = 0
 	for al in sim.party_allies:
-		_draw_player_foot_hud(ci, cam, font, al, false, false, t_now)
+		var al_uid: int = int(al.get("uid", ally_i))
+		var al_fx: Dictionary = _track_unit_hp_fx("ally_%d" % al_uid, al, dt_fx, healer_sources)
+		ally_i += 1
+		_draw_unit_heal_surge(ci, cam, al, float(al_fx["pillar_t"]), t_now)
+		_draw_player_foot_hud(ci, cam, font, al, false, false, t_now, false, "", false, clampf(float(al_fx["heal_flash_t"]) / 0.42, 0.0, 1.0), float(al_fx["heal_from_hp"]), deferred_ov_txts)
 	if "online_ws" in g and g.online_ws != null:
+		# Prune stale disconnected rp_* keys from _unit_hp_fx so long sessions never accumulate dead entries.
+		if _unit_hp_fx.size() > 24:
+			var active_rp_keys: Dictionary = {}
+			for rk_live in g.online_ws.remote_players.keys():
+				active_rp_keys["rp_%s" % str(rk_live)] = true
+			for fx_k in _unit_hp_fx.keys():
+				var fx_ks: String = str(fx_k)
+				if fx_ks.begins_with("rp_") and not active_rp_keys.has(fx_ks):
+					_unit_hp_fx.erase(fx_k)
 		var is_crowd: bool = g.online_ws.remote_players.size() > 14
 		var hpos_ov: Vector2 = sim.hero["pos"] as Vector2
 		# Tight Camera-Frustum AOI Cull: skip 2D foot bars & statuses for any remote fighter outside the visible camera view!
@@ -686,10 +1074,13 @@ static func draw_all(ci: CanvasItem, g: Node3D) -> void:
 		var cam_aoi_r2: float = cam_aoi_r * cam_aoi_r
 		var vp_ov: Vector2 = ci.get_viewport_rect().size
 		var scr_box := Rect2(-72.0, -72.0, vp_ov.x + 144.0, vp_ov.y + 144.0)
-		for rp_v in g.online_ws.remote_players.values():
+		for rp_k in g.online_ws.remote_players.keys():
+			var rp_v = g.online_ws.remote_players[rp_k]
 			if rp_v is Dictionary:
 				var rp_d: Dictionary = rp_v as Dictionary
 				if not bool(rp_d.get("alive", true)):
+					continue
+				if g.online_ws.is_remote_hidden_in_bush(rp_d, hpos_ov):
 					continue
 				var rp_p2: Vector2 = rp_d["pos"] as Vector2
 				if not my_spec_ov and hpos_ov.distance_squared_to(rp_p2) > cam_aoi_r2:
@@ -698,12 +1089,20 @@ static func draw_all(ci: CanvasItem, g: Node3D) -> void:
 				if cam.is_position_behind(rp_w3) or not scr_box.has_point(cam.unproject_position(rp_w3)):
 					continue
 				var is_en_r: bool = g.online_ws.is_remote_enemy(rp_d)
+				var rp_fx: Dictionary = _track_unit_hp_fx("rp_%s" % str(rp_k), rp_d, dt_fx, healer_sources if not is_en_r else ([] as Array[Vector2]))
 				if not mob_cool_ov:
 					AnimeVfx.draw_unit_anime_statuses(ci, cam, rp_d, t_now, is_crowd)
-				_draw_player_foot_hud(ci, cam, font, rp_d, false, is_en_r, t_now, gvg_on_ov, str(rp_d.get("gvg_team", "")) if gvg_on_ov else "", my_spec_ov)
+				_draw_unit_heal_surge(ci, cam, rp_d, float(rp_fx["pillar_t"]), t_now)
+				_draw_player_foot_hud(ci, cam, font, rp_d, false, is_en_r, t_now, gvg_on_ov, str(rp_d.get("gvg_team", "")) if gvg_on_ov else "", my_spec_ov, clampf(float(rp_fx["heal_flash_t"]) / 0.42, 0.0, 1.0), float(rp_fx["heal_from_hp"]), deferred_ov_txts)
+	# Slender Golden-Emerald Healer-to-Ally Light Arcs!
+	_draw_heal_arcs(ci, cam, dt_fx)
+	# (Local Hero HUD & Emerald Crown Pointer are drawn AFTER Damage Numbers below so numbers NEVER bury our own position in brawls!)
+	var hero_fx_top: Dictionary = _track_unit_hp_fx("hero", sim.hero, dt_fx, healer_sources) if not my_spec_ov else {}
 
-	# 6. Monsters & Bosses Overhead Names + Slim RoV HP/Shield Bars (hidden during Online GvG 20v20!)
+	# 6. Monsters & Bosses Overhead Names + Slim RoV HP/Shield Bars (2-Pass batched: bars first, text flushed in Pass 2!)
 	var hide_pve_mobs: bool = ("online_ws" in g and g.online_ws != null and bool(g.online_ws.gvg_active))
+	var fast_mob_ov: bool = _is_fast_mobile_overlay()
+	var deferred_mob_pills: Array = []
 	for m in ([] if hide_pve_mobs else sim.monsters):
 		if not bool(m.get("alive", false)): continue
 		var is_b: bool = str(m.get("category", "")) == "boss"
@@ -714,12 +1113,10 @@ static func draw_all(ci: CanvasItem, g: Node3D) -> void:
 		var bh: float = 6.0 if is_b else 5.0
 		var nm: String = "Lv.%d %s" % [int(m.get("lv", 1)), str(m.get("name_th", ""))]
 		var nw: float = font.get_string_size(nm, HORIZONTAL_ALIGNMENT_LEFT, -1, 11).x
-		if not OS.has_feature("web"):
-			ci.draw_string_outline(font, Vector2(sp.x - nw * 0.5, sp.y - 6), nm, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, 3, Color.BLACK)
-		else:
+		if fast_mob_ov:
 			ci.draw_rect(Rect2(sp.x - nw * 0.5 - 3.0, sp.y - 16.0, nw + 6.0, 12.0), Color(0.02, 0.03, 0.06, 0.52))
-		ci.draw_string(font, Vector2(sp.x - nw * 0.5, sp.y - 6), nm, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(1.0, 0.88, 0.88))
-		_draw_unit_status_pill(ci, font, sp.x, sp.y - 24.0, m, t_now, false)
+		deferred_ov_txts.append([Vector2(sp.x - nw * 0.5, sp.y - 6), nm, 11, Color(1.0, 0.88, 0.88), 3, fast_mob_ov])
+		deferred_mob_pills.append([sp.x, sp.y - 24.0, m])
 		_draw_rov_hp_shield_bar(
 			ci, Rect2(sp.x - bw * 0.5, sp.y - 1.0, bw, bh),
 			float(m["hp"]), float(m["max_hp"]), float(m.get("shield", 0.0)),
@@ -737,11 +1134,15 @@ static func draw_all(ci: CanvasItem, g: Node3D) -> void:
 				ci.draw_rect(Rect2(bx_s, sy_b, bw * clampf(brk_t / 3.2, 0.0, 1.0), 3.0), Color(1.0, 0.44 * fl_b + 0.14, 0.12, 0.98))
 				var b_lbl: String = "💥 BREAK!"
 				var blw: float = font.get_string_size(b_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10).x
-				ci.draw_string_outline(font, Vector2(sp.x - blw * 0.5, sy_b + 12.0), b_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, 3, Color.BLACK)
-				ci.draw_string(font, Vector2(sp.x - blw * 0.5, sy_b + 12.0), b_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(1.0, 0.88, 0.26))
+				deferred_ov_txts.append([Vector2(sp.x - blw * 0.5, sy_b + 12.0), b_lbl, 10, Color(1.0, 0.88, 0.26), 3, fast_mob_ov])
 			else:
 				var st_r: float = clampf(float(m.get("stagger_hp", stag_max)) / stag_max, 0.0, 1.0)
 				ci.draw_rect(Rect2(bx_s, sy_b, bw * st_r, 3.0), Color(1.0, 0.84, 0.24, 0.95))
+	# Pass 2: Flush all fighter/monster text labels first, then status pills ON TOP so Stun/Break pills are never buried!
+	for dt_it in deferred_ov_txts:
+		_draw_fast_text(ci, font, dt_it[0] as Vector2, str(dt_it[1]), int(dt_it[2]), dt_it[3] as Color, int(dt_it[4]), bool(dt_it[5]))
+	for mp_it in deferred_mob_pills:
+		_draw_unit_status_pill(ci, font, float(mp_it[0]), float(mp_it[1]), mp_it[2] as Dictionary, t_now, false)
 
 	# 7. HUGE CRISP WARP PORTAL BANNERS (Town Hub ONLY — hidden cleanly while fighting/spectating inside GvG Arena!)
 	var hero_w3: Vector3 = sim_to_3d(hpos_0, 0.0)
@@ -775,9 +1176,10 @@ static func draw_all(ci: CanvasItem, g: Node3D) -> void:
 		ci.draw_string_outline(font, Vector2(cx_b - tw_s * 0.5, by + 39), sub_s, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, 3, Color.BLACK)
 		ci.draw_string(font, Vector2(cx_b - tw_s * 0.5, by + 39), sub_s, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1.0, 0.96, 0.68) if dist_h <= 3.3 else Color(0.84, 0.88, 0.96))
 
-	# 8. BIG High-Contrast Battlefield Damage & Heal Numbers (PvP/GvG Mode = 100% VIVID RED Damage + Emerald Green Heals!)
+	# 8. Unified High-Contrast Battlefield Damage & Heal Numbers (100% IDENTICAL across PvE & PvP!)
+	#    Your hits = crisp White / Gold Crit Starburst / Cyan Counter; Background bot hits = compact muted coral!
 	#    LOCKED TO 3 FIXED FONT SIZES ONLY (28, 34, 42) + 100% GPU Transform Pop Scaling -> ZERO FreeType glyph rasterization spikes!
-	var is_pvp_red_mode: bool = ("_web_pvp_mode" in g and bool(g._web_pvp_mode)) or gvg_on_ov
+	var is_flat_pvp: bool = ("_web_pvp_mode" in g and bool(g._web_pvp_mode)) or gvg_on_ov
 	var dmg_font: Font = _get_plump_dmg_font(font)
 	var dn_total: int = sim.damage_numbers.size()
 	var max_dn_vis: int = 14 if mob_cool_ov else (22 if fast_web_ov else 30)
@@ -788,7 +1190,7 @@ static func draw_all(ci: CanvasItem, g: Node3D) -> void:
 		var max_l: float = maxf(0.1, float(dn.get("max_life", 0.62)))
 		var prog: float = clampf(1.0 - life_f / max_l, 0.0, 1.0)
 		var dn_p2: Vector2 = dn["pos"] as Vector2
-		var dp: Vector3 = sim_to_3d(dn_p2, (0.0 if is_pvp_red_mode else Landmarks.sample_surface_y_sim(dn_p2, hero_ey)) + 0.95)
+		var dp: Vector3 = sim_to_3d(dn_p2, (GvgArena.sample_arena_y(dn_p2) if is_flat_pvp else Landmarks.sample_surface_y_sim(dn_p2, hero_ey)) + 0.95)
 		if cam.is_position_behind(dp): continue
 		var base_sp: Vector2 = cam.unproject_position(dp)
 		var kind_s: String = str(dn.get("kind", "crit" if bool(dn.get("is_crit", false)) else "normal"))
@@ -800,9 +1202,10 @@ static func draw_all(ci: CanvasItem, g: Node3D) -> void:
 		var is_total_n: bool = (kind_s == "total")
 		var is_heal_n: bool = (kind_s == "heal")
 		var is_gold_n: bool = (kind_s == "gold")
-		var is_taken_n: bool = (kind_s == "taken" or kind_s == "enemy_hit")
+		var is_taken_n: bool = (kind_s == "taken" or kind_s == "enemy_hit" or kind_s == "player_hurt")
 		var is_miss_n: bool = (kind_s == "miss")
-		var is_ally_n: bool = (kind_s == "ally" or kind_s == "pvp_remote") or bool(dn.get("small", false))
+		var is_remote_n: bool = (kind_s == "pvp_remote")
+		var is_ally_n: bool = (kind_s == "ally" or is_remote_n) or bool(dn.get("small", false))
 		var stack_i: int = maxi(1, int(dn.get("stack_idx", 1)))
 
 		var arc_side: float = float(dn.get("arc_side", 1.0 if (di % 2 == 0) else -1.0))
@@ -834,13 +1237,19 @@ static func draw_all(ci: CanvasItem, g: Node3D) -> void:
 		elif prog < 0.16:
 			var pop_t: float = 1.0 - (prog / 0.16)
 			pop_sc = 1.0 + (0.20 if is_crit_n else 0.12) * pop_t
+		if is_remote_n:
+			pop_sc *= 0.70
+		elif is_heal_n:
+			pop_sc *= 0.78
 
-		var fs: int = 42 if (is_crit_n or is_total_n or is_brk_n) else (28 if (is_sub_n or is_ally_n) else 34)
+		var fs: int = 42 if (is_crit_n or is_total_n or is_brk_n) else (28 if (is_sub_n or is_ally_n or is_heal_n) else 34)
 		var al: float = 1.0
 		if is_sub_n:
 			al = 0.94 if prog <= 0.38 else clampf((1.0 - (prog - 0.38) / 0.62) * 0.94, 0.0, 1.0)
 		else:
 			al = 1.0 if prog <= 0.72 else clampf(1.0 - (prog - 0.72) / 0.28, 0.0, 1.0)
+		if is_remote_n:
+			al *= 0.62
 		var txt: String = str(dn.get("text", dn.get("txt", "")))
 		var tsz: Vector2 = dmg_font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs)
 		var local_draw_p := Vector2(-tsz.x * 0.5 + (9.0 if is_gold_n else 0.0), tsz.y * 0.35)
@@ -848,10 +1257,7 @@ static func draw_all(ci: CanvasItem, g: Node3D) -> void:
 		if is_crit_n and not (mob_cool_ov and (dn_total - dn_start) > 6):
 			var burst_rx: float = maxf(tsz.x * 0.62 + (20.0 if is_exec_n else 16.0), 48.0 if is_exec_n else 44.0)
 			var burst_ry: float = maxf(float(fs) * 0.85, 34.0 if is_exec_n else 30.0)
-			if is_pvp_red_mode:
-				AnimeVfx.draw_anime_star4(ci, sp, burst_rx * 0.96, burst_ry * 0.78, Color(1.0, 0.88, 0.24), al * 0.90, prog * 0.5)
-			else:
-				_draw_ro_crit_starburst(ci, sp, burst_rx, burst_ry, al)
+			_draw_ro_crit_starburst(ci, sp, burst_rx, burst_ry, al)
 			if not mob_cool_ov and (is_exec_n or is_cnt_n):
 				var fl_col_c: Color = Color(1.0, 0.42, 0.16) if is_exec_n else Color(0.36, 0.96, 1.0)
 				AnimeVfx.draw_anime_star4(ci, sp, burst_rx * 0.92, burst_ry * 0.72, fl_col_c, al * 0.85, prog * 0.6)
@@ -865,9 +1271,8 @@ static func draw_all(ci: CanvasItem, g: Node3D) -> void:
 		var c: Color = dn.get("col", Color.WHITE) as Color
 		if is_heal_n:
 			c = Color(0.24, 1.00, 0.50)
-		elif is_pvp_red_mode and not is_miss_n and not is_gold_n:
-			# ALL damage numbers in PvP/GvG mode are VIVID RED!
-			c = Color(1.00, 0.24, 0.20) if (is_crit_n or is_total_n) else Color(1.00, 0.18, 0.16)
+		elif is_remote_n:
+			c = Color(1.00, 0.46, 0.40)
 		elif is_gold_n:
 			c = Color(1.0, 0.90, 0.22)
 		elif is_total_n:
@@ -887,7 +1292,7 @@ static func draw_all(ci: CanvasItem, g: Node3D) -> void:
 		elif is_miss_n:
 			c = Color.WHITE
 		c.a = al
-		var out_w: int = 8 if not is_crit_n else 9
+		var out_w: int = 6 if is_heal_n else (8 if not is_crit_n else 9)
 		ci.draw_set_transform(sp, 0.0, Vector2(pop_sc, pop_sc))
 		if not fast_web_ov:
 			ci.draw_string_outline(dmg_font, local_draw_p + Vector2(0.0, 3.0), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, out_w, Color(0.0, 0.0, 0.0, al * 0.45))
@@ -924,6 +1329,11 @@ static func draw_all(ci: CanvasItem, g: Node3D) -> void:
 				_draw_fast_text(ci, dmg_font, Vector2(-lu_sz.x * 0.5, lu_sz.y * 0.32), lu_txt, lu_fs, Color(1.0, 1.0, 1.0, lu_a), 8, fast_web_ov)
 				ci.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
+	# 9B. TOPMOST Local Hero Self-HUD & Emerald Crown Pointer (ALWAYS ABOVE ALL Damage Numbers & Remote Units in 10v10/200v200 Brawls!)
+	if not my_spec_ov and not hero_fx_top.is_empty():
+		_draw_unit_heal_surge(ci, cam, sim.hero, float(hero_fx_top["pillar_t"]), t_now)
+		_draw_player_foot_hud(ci, cam, font, sim.hero, true, false, t_now, gvg_on_ov, str(g.online_ws.my_team) if gvg_on_ov else "", false, clampf(float(hero_fx_top["heal_flash_t"]) / 0.42, 0.0, 1.0), float(hero_fx_top["heal_from_hp"]))
+
 	# 11. Classic Ragnarok Online Overhead Skill Name Shouts (`ชื่อสกิลขึ้นเหนือหัวตอนใช้` — 1 crisp line, follows Hero!)
 	var shout_units: Array[Dictionary] = [sim.hero]
 	if not sim.gvg_sim.active:
@@ -946,124 +1356,25 @@ static func draw_all(ci: CanvasItem, g: Node3D) -> void:
 			continue
 		var su_mech: bool = float(su.get("mech_active_t", 0.0)) > 0.0
 		var su_is_hero: bool = (int(su.get("uid", -1)) == 0)
-		var sh_y: float = float(su.get("elev_y", 0.0)) + (1.68 if su_mech else 1.38) + minf(sh_p * 0.18, 0.12)
+		var sh_y: float = float(su.get("elev_y", 0.0)) + (1.52 if su_mech else 1.20) + minf(sh_p * 0.10, 0.06)
 		var sh_p3: Vector3 = sim_to_3d(su["pos"] as Vector2, sh_y)
 		if cam.is_position_behind(sh_p3):
 			continue
-		var sh_sp: Vector2 = cam.unproject_position(sh_p3) + Vector2(0.0, (-2.0 if (su_is_hero and has_lu_banner) else -14.0))
-		var sh_fs: int = 20 if su_is_hero else 16
-		var sh_sc: float = 1.0 + clampf(1.0 - sh_p / 0.12, 0.0, 1.0) * 0.14
-		var sh_sz: Vector2 = font.get_string_size(sh_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, sh_fs)
-		var sh_col: Color = su.get("skill_shout_col", Color(1.0, 0.96, 0.80)) as Color
-		sh_col.a = sh_a
+		var sk_font_h: Font = _get_cool_skill_font(font)
+		var sh_sp: Vector2 = cam.unproject_position(sh_p3) + Vector2(0.0, (2.0 if (su_is_hero and has_lu_banner) else -6.0))
+		var sh_fs: int = 22 if su_is_hero else 19
+		var sh_sc: float = 1.0 + clampf(1.0 - sh_p / 0.12, 0.0, 1.0) * 0.16
+		var sh_sz: Vector2 = sk_font_h.get_string_size(sh_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, sh_fs)
+		var sh_base: Color = _get_skill_branch_color(sh_txt, su_mech)
+		var sh_col := Color(sh_base.r, sh_base.g, sh_base.b, sh_a)
 		ci.draw_set_transform(sh_sp, 0.0, Vector2(sh_sc, sh_sc))
-		_draw_fast_text(ci, font, Vector2(-sh_sz.x * 0.5, sh_sz.y * 0.30), sh_txt, sh_fs, sh_col, 6, fast_web_ov)
+		if not fast_web_ov:
+			ci.draw_string_outline(sk_font_h, Vector2(-sh_sz.x * 0.5 + 1.5, sh_sz.y * 0.30 + 2.5), sh_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, sh_fs, 7, Color(0.0, 0.0, 0.0, sh_a * 0.58))
+		_draw_fast_text(ci, sk_font_h, Vector2(-sh_sz.x * 0.5, sh_sz.y * 0.30), sh_txt, sh_fs, sh_col, 7, fast_web_ov)
 		ci.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
-	# 12. Sleek Anime Combo Counter & Style Rank (`D -> C -> B -> A -> S -> SS -> SSS FEVER!`) + Adrenaline Edge Glow!
+	# 12. Multi-Kill Streak Banner (`DOUBLE KILL!`, `TRIPLE KILL!`, `MASSACRE! x5`) — Combo Buff/Style Rank HUD REMOVED!
 	var vp_sz_h: Vector2 = ci.get_viewport_rect().size
-	if int(sim.combo_hits) >= 2 and float(sim.combo_timer) > 0.02:
-		var sr: Dictionary = sim.get_style_rank_info()
-		var r_tier: int = int(sr.get("tier", 0))
-		var r_str: String = str(sr["rank"])
-		var r_col: Color = sr["col"] as Color
-		var r_acc: Color = sr["acc"] as Color
-		var r_fade: float = clampf(float(sim.combo_timer) / 0.65, 0.0, 1.0)
-		var pop_u: float = clampf(float(sim.combo_pop_t) / 0.24, 0.0, 1.0)
-		var rank_pop_sc: float = 1.0 + sin(pop_u * PI) * 0.22
-
-		# 12A. Translucent Adrenaline Screen-Edge Glow (`S / SS / SSS`) + Corner Anime Speed Lines (`SSS FEVER!`) — 100% open center!
-		if r_tier >= 4 and not mob_cool_ov:
-			var pulse_e: float = 0.78 + 0.22 * sin(t_now * (10.0 if r_tier >= 6 else (7.0 if r_tier == 5 else 4.8)))
-			var e_col: Color = Color(1.00, 0.36, 0.82) if r_tier >= 6 else (Color(1.00, 0.32, 0.16) if r_tier == 5 else Color(1.00, 0.72, 0.18))
-			var base_ea: float = (0.20 if r_tier >= 6 else (0.14 if r_tier == 5 else 0.09)) * pulse_e * r_fade
-			var thick_b: float = 34.0 if r_tier >= 6 else (24.0 if r_tier == 5 else 16.0)
-			for li in range(2):
-				var w_l: float = thick_b * (1.0 - float(li) * 0.55)
-				var a_l: float = base_ea * (0.55 if li == 0 else 0.85)
-				var ec := Color(e_col.r, e_col.g, e_col.b, a_l)
-				ci.draw_rect(Rect2(0.0, 0.0, vp_sz_h.x, w_l), ec)
-				ci.draw_rect(Rect2(0.0, vp_sz_h.y - w_l, vp_sz_h.x, w_l), ec)
-				ci.draw_rect(Rect2(0.0, 0.0, w_l, vp_sz_h.y), ec)
-				ci.draw_rect(Rect2(vp_sz_h.x - w_l, 0.0, w_l, vp_sz_h.y), ec)
-			if r_tier >= 6:
-				var scr_c: Vector2 = vp_sz_h * 0.5
-				var diag_r: float = scr_c.length()
-				for sli in range(20):
-					var base_a: float = float(sli) * (TAU / 20.0) + 0.14
-					if absf(sin(base_a)) < 0.28 or absf(cos(base_a)) < 0.28:
-						continue
-					var ph_sl: float = fmod(t_now * 4.5 + float(sli) * 0.31, 1.0)
-					var dir_sl := Vector2(cos(base_a), sin(base_a))
-					var p_out: Vector2 = scr_c + dir_sl * (diag_r * 1.04)
-					var p_in: Vector2 = scr_c + dir_sl * (diag_r * lerpf(0.84, 0.72, ph_sl))
-					var sl_a: float = sin(ph_sl * PI) * 0.34 * r_fade
-					var sl_c: Color = Color(1.0, 0.94, 0.58, sl_a) if (sli % 2 == 0) else Color(1.0, 0.48, 0.88, sl_a)
-					ci.draw_line(p_out, p_in, sl_c, 2.4, true)
-
-		var rx_edge: float = vp_sz_h.x - 96.0
-		var ry_base: float = vp_sz_h.y * 0.36
-		var shiver_off := Vector2.ZERO
-		if r_tier >= 5 and not mob_cool_ov:
-			var sh_amp: float = 1.9 if r_tier >= 6 else 1.0
-			shiver_off = Vector2(sin(t_now * 58.0) * sh_amp, cos(t_now * 67.0) * sh_amp)
-
-		var rf_t: float = float(sim.combo_rank_flash_t)
-		if rf_t > 0.01 and not mob_cool_ov:
-			var rf_u: float = 1.0 - clampf(rf_t / 0.58, 0.0, 1.0)
-			var rf_a: float = pow(1.0 - rf_u, 1.3) * r_fade
-			var sw_len: float = lerpf(110.0, 290.0, pow(rf_u, 0.5))
-			ci.draw_line(Vector2(rx_edge - sw_len, ry_base - 16.0), Vector2(rx_edge + 18.0, ry_base - 16.0), Color(r_acc.r, r_acc.g, r_acc.b, 0.65 * rf_a), 28.0 * (1.0 - rf_u * 0.6), true)
-			ci.draw_line(Vector2(rx_edge - sw_len * 0.9, ry_base - 16.0), Vector2(rx_edge + 12.0, ry_base - 16.0), Color(1.0, 1.0, 1.0, 0.92 * rf_a), 7.0 * (1.0 - rf_u * 0.5), true)
-
-		var bar_w: float = 148.0
-		var bx0: float = rx_edge - bar_w
-		ci.draw_line(Vector2(bx0 - 12.0, ry_base - 14.0), Vector2(rx_edge + 4.0, ry_base - 14.0), Color(r_col.r, r_col.g, r_col.b, (0.34 if r_tier >= 5 else 0.24) * r_fade), 26.0, true)
-		ci.draw_line(Vector2(bx0, ry_base - 14.0), Vector2(rx_edge, ry_base - 14.0), Color(r_acc.r, r_acc.g, r_acc.b, (0.62 if r_tier >= 5 else 0.48) * r_fade), 4.5, true)
-
-		# Fixed font_size=42 + GPU Transform Pop!
-		var rank_fs: int = 42
-		var rank_sz: Vector2 = dmg_font.get_string_size(r_str, HORIZONTAL_ALIGNMENT_LEFT, -1, rank_fs)
-		var rank_piv := Vector2(rx_edge - rank_sz.x * 0.5, ry_base - 10.0) + shiver_off
-		var rc_d := Color(r_col.r, r_col.g, r_col.b, r_fade)
-		ci.draw_set_transform(rank_piv, 0.0, Vector2(rank_pop_sc, rank_pop_sc))
-		_draw_fast_text(ci, dmg_font, Vector2(-rank_sz.x * 0.5, 10.0), r_str, rank_fs, rc_d, 9, fast_web_ov)
-		ci.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
-		if r_tier >= 5 and not mob_cool_ov:
-			var st_p := Vector2(rx_edge - rank_sz.x - 14.0, ry_base - 18.0)
-			var st_r: float = (12.0 if r_tier >= 6 else 8.5) * (0.85 + 0.15 * sin(t_now * 16.0))
-			AnimeVfx.draw_anime_star4(ci, st_p, st_r, st_r, r_acc, r_fade, t_now * 1.4)
-
-		# Hit Count (`24 HITS`) — Fixed font_size=22!
-		var hit_txt: String = "%d HITS" % int(sim.combo_hits)
-		var hit_fs: int = 22
-		var hit_sz: Vector2 = dmg_font.get_string_size(hit_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, hit_fs)
-		var hit_pos := Vector2(rx_edge - hit_sz.x, ry_base + 24.0)
-		_draw_fast_text(ci, dmg_font, hit_pos, hit_txt, hit_fs, Color(1.0, 0.98, 0.90, r_fade), 6, fast_web_ov)
-
-		var t_rat: float = clampf(float(sim.combo_timer) / 4.6, 0.0, 1.0)
-		var bar_y: float = ry_base + 32.0
-		ci.draw_rect(Rect2(bx0, bar_y, bar_w, 5.0), Color(0.04, 0.05, 0.09, 0.86 * r_fade))
-		ci.draw_rect(Rect2(bx0 + bar_w * (1.0 - t_rat), bar_y, bar_w * t_rat, 5.0), rc_d)
-
-		var sub_r: String = str(sr["title_th"])
-		var sub_sz: Vector2 = font.get_string_size(sub_r, HORIZONTAL_ALIGNMENT_LEFT, -1, 12)
-		var sub_pos := Vector2(rx_edge - sub_sz.x, bar_y + 18.0)
-		_draw_fast_text(ci, font, sub_pos, sub_r, 12, Color(r_acc.r, r_acc.g, r_acc.b, r_fade), 4, fast_web_ov)
-		var m_pct: int = int(round((float(sr.get("mech_mult", 1.0)) - 1.0) * 100.0))
-		var spd_pct: int = int(round(float(sr.get("atk_spd_add", 0.0)) * 100.0))
-		var cr_pct: int = int(round(float(sr.get("crit_add", 0.0)) * 100.0))
-		if m_pct > 0 or spd_pct > 0:
-			var stat_parts: PackedStringArray = PackedStringArray()
-			if spd_pct > 0: stat_parts.append("ไว+%d%%" % spd_pct)
-			if cr_pct > 0: stat_parts.append("คริ+%d%%" % cr_pct)
-			if m_pct > 0: stat_parts.append("หุ่น+%d%%" % m_pct)
-			var stat_s: String = " · ".join(stat_parts)
-			var st_sz: Vector2 = font.get_string_size(stat_s, HORIZONTAL_ALIGNMENT_LEFT, -1, 12)
-			var st_pos := Vector2(rx_edge - st_sz.x, bar_y + 33.0)
-			_draw_fast_text(ci, font, st_pos, stat_s, 12, Color(1.0, 0.94, 0.54, r_fade), 4, fast_web_ov)
-
-	# 13. Multi-Kill Streak Banner (`DOUBLE KILL!`, `TRIPLE KILL!`, `MASSACRE! x5`) — Fixed font_size=28 + GPU Transform Pop!
 	if float(sim.multi_kill_banner_t) > 0.02 and not str(sim.multi_kill_banner_txt).is_empty():
 		var mkt: float = float(sim.multi_kill_banner_t)
 		var mk_p: float = clampf(1.0 - mkt / 1.95, 0.0, 1.0)
@@ -1079,3 +1390,7 @@ static func draw_all(ci: CanvasItem, g: Node3D) -> void:
 		ci.draw_set_transform(mk_c, 0.0, Vector2(mk_sc, mk_sc))
 		_draw_fast_text(ci, dmg_font, Vector2(-mk_sz.x * 0.5, mk_sz.y * 0.28), mk_txt, mk_fs, Color(mk_col.r, mk_col.g, mk_col.b, mk_a), 8, fast_web_ov)
 		ci.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+	# 13. Symmetrical Peripheral Screen-Edge Vignette (Hit Red Edge + Low-HP <25% Heartbeat + Heal Jade-Gold Life Breath!)
+	if not my_spec_ov:
+		_draw_peripheral_screen_vignette(ci, vp_sz_h, sim.hero, t_now, dt_fx)

@@ -303,16 +303,6 @@ static func build_sanctuary_hub(world_root: Node3D, light_mobile: bool = false) 
 			"banner": "res://assets/models/dungeon/banner_patternA_blue.gltf",
 		},
 		{
-			"id": "pvp_siege",
-			"title_th": "🚪 2. ศึกชิงธง PvP / GvG",
-			"sub_th": "วาปย่อย: ชิงธง 1 ธง / 1 ธง + กำแพงปราสาท",
-			"world_pos": Vector3(13.6, 0.0, -6.8),
-			"rot_y": -0.58,
-			"col": Color(1.00, 0.32, 0.28),
-			"core_col": Color(1.00, 0.78, 0.24),
-			"banner": "res://assets/models/dungeon/banner_patternA_red.gltf",
-		},
-		{
 			"id": "gauntlet_road",
 			"title_th": "🚪 3. ทางยาวล่ามอนสเตอร์",
 			"sub_th": "มอนครบทุกตัว · ปาร์ตี้ช่วย · เซฟโซนแค่จุดเกิด",

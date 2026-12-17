@@ -23,7 +23,34 @@ const HERO_ARCHETYPES: Dictionary = {
 	"ninja":      "res://assets/models/characters/Ninja.glb",
 	"cleric":     "res://assets/models/characters/Cleric.glb",
 	"tiefling":   "res://assets/models/characters/Tiefling.glb",
+	"vampire":    "res://assets/models/dungeon/Vampire.glb",
+	"druid":      "res://assets/models/characters/Druid.glb",
 }
+
+const WEAPON_TO_HERO_MALE: Dictionary = {
+	"cutlass":      "barbarian",
+	"brass_hammer": "knight",
+	"harpoon":      "vampire",
+	"steam_rifle":  "marksman",
+	"tide_staff":   "druid",
+}
+
+const WEAPON_TO_HERO_FEMALE: Dictionary = {
+	"cutlass":      "ninja",
+	"brass_hammer": "cleric",
+	"harpoon":      "tiefling",
+	"steam_rifle":  "rogue",
+	"tide_staff":   "mage",
+}
+
+static var _cached_knight_cape_mesh: Mesh
+static var _cached_knight_cape_mat: Material
+
+
+static func get_hero_archetype(weapon_id: String, gender: String = "m") -> String:
+	if gender == "f":
+		return str(WEAPON_TO_HERO_FEMALE.get(weapon_id, "ninja"))
+	return str(WEAPON_TO_HERO_MALE.get(weapon_id, "barbarian"))
 
 const HIDE_BUNDLED_PROPS: Array[String] = [
 	"knife", "crossbow", "sword", "shield", "staff", "spellbook",
@@ -34,7 +61,37 @@ const HIDE_BUNDLED_PROPS: Array[String] = [
 static var _scene_cache: Dictionary = {}
 static var _tex_cache: Dictionary = {}
 static var _mat_cache: Dictionary = {}
+static var _smooth_mesh_cache: Dictionary = {}
 static var _selective_dye_shader: Shader
+
+
+static func _is_lite_platform() -> bool:
+	return OS.has_feature("web") or OS.has_feature("ios") or OS.has_feature("android")
+
+
+static func clear_non_hero_caches(evict_all_rigs: bool = false) -> void:
+	## Reclaims transient instance-ID material caches, smooth-normal meshes & non-hero PackedScenes on scene switch
+	## (prevents unbounded RAM/VRAM leaks across Boot <-> Open World <-> PvP Arena on 2GB phones & 8GB PCs!).
+	_smooth_mesh_cache.clear()
+	_mat_cache.clear()
+	if evict_all_rigs:
+		_scene_cache.clear()
+		_tex_cache.clear()
+		return
+	var drop_keys: Array[String] = []
+	for k in _scene_cache.keys():
+		var ks: String = str(k)
+		if ks.find("/monsters") >= 0 or ks.find("/props") >= 0:
+			drop_keys.append(ks)
+	for dk in drop_keys:
+		_scene_cache.erase(dk)
+	var drop_tk: Array[String] = []
+	for tk in _tex_cache.keys():
+		var tks: String = str(tk)
+		if tks.find("/monsters") >= 0 or tks.find("/props") >= 0:
+			drop_tk.append(tks)
+	for dtk in drop_tk:
+		_tex_cache.erase(dtk)
 static var _selective_dye_shader_2s: Shader
 static var _outline_shader: Shader
 static var _building_outline_shader: Shader
@@ -42,44 +99,178 @@ static var _building_detail_shader: Shader
 static var _xray_silhouette_shader: Shader
 static var _hero_xray_mat: ShaderMaterial
 
-const OUTLINE_WIDTH_BODY: float = 0.046
-const OUTLINE_WIDTH_FACE: float = 0.026
-const OUTLINE_WIDTH_LARGE: float = 0.056
+const OUTLINE_WIDTH_BODY: float = 0.030
+const OUTLINE_WIDTH_FACE: float = 0.022
+const OUTLINE_WIDTH_LARGE: float = 0.044
 
 
 class HeadLookModifier extends SkeletonModifier3D:
-	## Runs AFTER AnimationPlayer every frame so Idle Look-Up blends smoothly with zero overwrite!
+	## Runs AFTER AnimationPlayer every frame: blends Living Head Language AND Distinct Male vs Female Idle Stance + Walk/Run Gait!
 	var head_idx: int = -1
+	var hips_idx: int = -1
+	var spine_idx: int = -1
+	var chest_idx: int = -1
+	var uarm_l_idx: int = -1
+	var uarm_r_idx: int = -1
+	var uleg_l_idx: int = -1
+	var uleg_r_idx: int = -1
+	var lleg_l_idx: int = -1
+	var lleg_r_idx: int = -1
 	var pitch_rad: float = 0.0
 	var roll_rad: float = 0.0
 	var yaw_rad: float = 0.0
+	var use_gender_posture: bool = false
+	var is_female: bool = false
+	var posture_blend: float = 1.0 # 1.0 in idle/run -> smoothly drops to 0.15 during attacks/skills
+	var move_blend: float = 0.0    # 0.0 = idle stance, 1.0 = walk/run gait
+	var sit_blend: float = 0.0     # Procedural seated legs fallback when no native Sit_* clip exists
+	var phase_t: float = 0.0
+
+	func _add_rot(skel: Skeleton3D, idx: int, euler_deg: Vector3) -> void:
+		if idx < 0 or idx >= skel.get_bone_count():
+			return
+		if euler_deg.length_squared() < 0.0001:
+			return
+		var bq: Quaternion = skel.get_bone_pose_rotation(idx)
+		var aq: Quaternion = Quaternion.from_euler(Vector3(deg_to_rad(euler_deg.x), deg_to_rad(euler_deg.y), deg_to_rad(euler_deg.z)))
+		skel.set_bone_pose_rotation(idx, (bq * aq).normalized())
 
 	func _process_modification() -> void:
-		if head_idx < 0:
-			return
-		if absf(pitch_rad) < 0.0005 and absf(roll_rad) < 0.0005 and absf(yaw_rad) < 0.0005:
-			return
 		var skel: Skeleton3D = get_skeleton()
-		if skel == null or head_idx >= skel.get_bone_count():
+		if skel == null:
 			return
-		var base_q: Quaternion = skel.get_bone_pose_rotation(head_idx)
-		var add_q: Quaternion = Quaternion.from_euler(Vector3(pitch_rad, yaw_rad, roll_rad))
-		skel.set_bone_pose_rotation(head_idx, (base_q * add_q).normalized())
+		var bcnt: int = skel.get_bone_count()
+		# 1. Distinct Male vs Female Idle Stance + Walk/Run Gait (runs cleanly post-AnimationPlayer!)
+		if use_gender_posture and posture_blend > 0.01:
+			var pb: float = posture_blend
+			var mb: float = move_blend
+			var ib: float = 1.0 - mb
+			if is_female:
+				# FEMALE: Graceful S-Curve Contraposto Idle + Poised Upright Catwalk Hip-Sway Stride!
+				var br_f: float = sin(phase_t * 3.1) * 1.4
+				var step_s: float = sin(phase_t * 9.8)
+				var step_c: float = cos(phase_t * 9.8)
+				_add_rot(skel, hips_idx, Vector3(
+					(ib * 2.5 - mb * 2.0) * pb,
+					(ib * -8.5 + mb * step_s * 10.5) * pb,
+					(ib * 7.5 + mb * step_c * 9.5) * pb
+				))
+				_add_rot(skel, spine_idx, Vector3(
+					(ib * -2.0 + mb * 2.0) * pb,
+					(ib * 4.0 - mb * step_s * 4.5) * pb,
+					(ib * -3.5 - mb * step_c * 4.5) * pb
+				))
+				_add_rot(skel, chest_idx, Vector3(
+					(ib * (-3.5 + br_f) + mb * 2.5) * pb,
+					(ib * 6.5 - mb * step_s * 6.0) * pb,
+					(ib * -4.0 - mb * step_c * 4.0) * pb
+				))
+				# Slender poised limbs: tucked elbows/arms + narrow feminine stance
+				_add_rot(skel, uarm_l_idx, Vector3((ib * 4.0) * pb, 0.0, (ib * 7.5 + mb * 5.0) * pb))
+				_add_rot(skel, uarm_r_idx, Vector3((ib * 4.0) * pb, 0.0, (ib * -7.5 - mb * 5.0) * pb))
+				_add_rot(skel, uleg_l_idx, Vector3(0.0, 0.0, (ib * 4.8 + mb * 2.5) * pb))
+				_add_rot(skel, uleg_r_idx, Vector3(0.0, 0.0, (ib * -4.8 - mb * 2.5) * pb))
+				_add_rot(skel, head_idx, Vector3((ib * -3.0) * pb, (ib * -3.0) * pb, (ib * 4.5) * pb))
+			else:
+				# MALE: Broad-Shouldered Heroic Wide Idle + Heavy Warrior Forward-Lean Stride!
+				var br_m: float = sin(phase_t * 2.2) * 1.6
+				var step_m: float = sin(phase_t * 8.6)
+				_add_rot(skel, hips_idx, Vector3(
+					(mb * 3.5) * pb,
+					(mb * step_m * 3.0) * pb,
+					(mb * step_m * 2.0) * pb
+				))
+				_add_rot(skel, spine_idx, Vector3((ib * -1.5 + mb * 6.5) * pb, 0.0, 0.0))
+				_add_rot(skel, chest_idx, Vector3(
+					(ib * (-4.0 + br_m) + mb * 6.5) * pb,
+					(mb * -step_m * 9.5) * pb,
+					0.0
+				))
+				# Wide heroic shoulders & planted warrior stance
+				_add_rot(skel, uarm_l_idx, Vector3(0.0, 0.0, (ib * -10.5 - mb * 7.5) * pb))
+				_add_rot(skel, uarm_r_idx, Vector3(0.0, 0.0, (ib * 10.5 + mb * 7.5) * pb))
+				_add_rot(skel, uleg_l_idx, Vector3(0.0, 0.0, (ib * -6.8 - mb * 3.5) * pb))
+				_add_rot(skel, uleg_r_idx, Vector3(0.0, 0.0, (ib * 6.8 + mb * 3.5) * pb))
+
+		# 1B. Cozy Procedural Seated Pose Fallback (dangling bent legs + relaxed arms when no native Sit_* clip plays!)
+		if sit_blend > 0.01:
+			var sb: float = sit_blend
+			var sw_l: float = sin(phase_t * 2.1) * 5.0
+			var sw_r: float = sin(phase_t * 2.1 + 1.6) * 5.0
+			_add_rot(skel, uleg_l_idx, Vector3(-84.0 * sb, -6.0 * sb, 4.0 * sb))
+			_add_rot(skel, uleg_r_idx, Vector3(-84.0 * sb,  6.0 * sb, -4.0 * sb))
+			_add_rot(skel, lleg_l_idx, Vector3((82.0 + sw_l) * sb, 0.0, 0.0))
+			_add_rot(skel, lleg_r_idx, Vector3((82.0 + sw_r) * sb, 0.0, 0.0))
+			_add_rot(skel, spine_idx, Vector3(6.0 * sb, 0.0, 0.0))
+			_add_rot(skel, uarm_l_idx, Vector3(-24.0 * sb, 0.0, 14.0 * sb))
+			_add_rot(skel, uarm_r_idx, Vector3(-24.0 * sb, 0.0, -14.0 * sb))
+
+		# 2. Living Head Language (Idle Look-Up / Stun Wobble / Poison Droop / Mech Radar)
+		if head_idx >= 0 and head_idx < bcnt:
+			if absf(pitch_rad) >= 0.0005 or absf(roll_rad) >= 0.0005 or absf(yaw_rad) >= 0.0005:
+				var base_q: Quaternion = skel.get_bone_pose_rotation(head_idx)
+				var add_q: Quaternion = Quaternion.from_euler(Vector3(pitch_rad, yaw_rad, roll_rad))
+				skel.set_bone_pose_rotation(head_idx, (base_q * add_q).normalized())
+
+
+static func _bake_smooth_normals_cached(src: Mesh) -> ArrayMesh:
+	## Computes position-averaged smooth normals ONCE per unique ArrayMesh and packs into ARRAY_COLOR -> 100% watertight outlines with ZERO gaps or floating shards!
+	if src == null or not (src is ArrayMesh):
+		return null
+	var sid: int = src.get_instance_id()
+	if _smooth_mesh_cache.has(sid):
+		return _smooth_mesh_cache[sid] as ArrayMesh
+	var am_src := src as ArrayMesh
+	var out_m := ArrayMesh.new()
+	for si in range(am_src.get_surface_count()):
+		var arrays := am_src.surface_get_arrays(si)
+		if arrays.is_empty():
+			continue
+		var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		var norms: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+		if verts.is_empty() or norms.is_empty():
+			continue
+		var acc: Dictionary = {}
+		for i in range(verts.size()):
+			var v := verts[i]
+			var k := Vector3i(int(round(v.x * 2000.0)), int(round(v.y * 2000.0)), int(round(v.z * 2000.0)))
+			acc[k] = (acc.get(k, Vector3.ZERO) as Vector3) + norms[i]
+		var cols := PackedColorArray()
+		cols.resize(verts.size())
+		for i in range(verts.size()):
+			var v := verts[i]
+			var k := Vector3i(int(round(v.x * 2000.0)), int(round(v.y * 2000.0)), int(round(v.z * 2000.0)))
+			var sn: Vector3 = (acc[k] as Vector3).normalized()
+			if sn.length_squared() < 0.01:
+				sn = norms[i].normalized()
+			cols[i] = Color(sn.x * 0.5 + 0.5, sn.y * 0.5 + 0.5, sn.z * 0.5 + 0.5, 1.0)
+		arrays[Mesh.ARRAY_COLOR] = cols
+		var blend_shapes: Array[Array] = []
+		var lods: Dictionary = {}
+		out_m.add_surface_from_arrays(am_src.surface_get_primitive_type(si), arrays, blend_shapes, lods)
+		var orig_mat: Material = am_src.surface_get_material(si)
+		if orig_mat != null:
+			out_m.surface_set_material(si, orig_mat)
+	_smooth_mesh_cache[sid] = out_m
+	return out_m
 
 
 static func _get_outline_shader() -> Shader:
-	## Type-C Bold Comic/Toon Black Outline (Inverted-Hull next_pass — 60+ FPS even on iPhone X Low!).
+	## Watertight Smooth-Normal Toon Outline (reads averaged smooth normal from COLOR.rgb — ZERO split gaps or floating shards even at close zoom!).
 	if _outline_shader == null:
 		_outline_shader = Shader.new()
 		_outline_shader.code = """
 shader_type spatial;
 render_mode cull_front, unshaded, depth_draw_opaque, shadows_disabled;
 
-uniform float outline_width = 0.046;
-uniform vec4 outline_color : source_color = vec4(0.02, 0.02, 0.04, 1.0);
+uniform float outline_width = 0.030;
+uniform vec4 outline_color : source_color = vec4(0.05, 0.06, 0.10, 1.0);
 
 void vertex() {
-	VERTEX += normalize(NORMAL) * outline_width;
+	vec3 sn = COLOR.rgb * 2.0 - 1.0;
+	float sl = length(sn);
+	vec3 dir = (sl > 0.12 && sl < 1.35) ? (sn / sl) : normalize(NORMAL);
+	VERTEX += dir * outline_width;
 }
 
 void fragment() {
@@ -89,38 +280,48 @@ void fragment() {
 	return _outline_shader
 
 
-static func _get_outline_pass(width: float) -> ShaderMaterial:
-	var key: String = "outline_pass|%.3f" % width
+static func _get_outline_pass(width: float, outline_col: Color = Color(0.05, 0.06, 0.10, 1.0)) -> ShaderMaterial:
+	var key: String = "outline_pass|%.3f|%s" % [width, outline_col.to_html(false)]
 	if _mat_cache.has(key):
 		return _mat_cache[key] as ShaderMaterial
 	var om := ShaderMaterial.new()
 	om.shader = _get_outline_shader()
 	om.set_shader_parameter("outline_width", width)
-	om.set_shader_parameter("outline_color", Color(0.02, 0.02, 0.04, 1.0))
+	om.set_shader_parameter("outline_color", outline_col)
 	_mat_cache[key] = om
 	return om
 
 
-static func _apply_outline_to_meshes(meshes: Array, body_width: float = OUTLINE_WIDTH_BODY) -> void:
+static func _apply_outline_to_meshes(meshes: Array, body_width: float = OUTLINE_WIDTH_BODY, outline_col: Color = Color(0.05, 0.06, 0.10, 1.0)) -> void:
 	if body_width <= 0.001:
 		return
+	var col_hex: String = outline_col.to_html(false)
+	var width_scale: float = clampf(body_width / maxf(0.001, OUTLINE_WIDTH_BODY), 0.85, 1.45)
 	for m_obj in meshes:
 		var mi := m_obj as MeshInstance3D
 		if mi == null or not mi.visible or mi.mesh == null:
 			continue
 		var ln: String = mi.name.to_lower()
-		var use_w: float = OUTLINE_WIDTH_FACE if ln.ends_with("_head") else body_width
-		var out_pass: ShaderMaterial = _get_outline_pass(use_w)
+		var orig_surf_mats: Array[Material] = []
+		for si_r in range(mi.mesh.get_surface_count()):
+			orig_surf_mats.append(mi.get_active_material(si_r))
+		if mi.mesh is ArrayMesh:
+			var sm_baked: ArrayMesh = _bake_smooth_normals_cached(mi.mesh)
+			if sm_baked != null:
+				mi.mesh = sm_baked
+		var use_w: float = (OUTLINE_WIDTH_FACE * width_scale) if ln.ends_with("_head") else body_width
+		var out_pass: ShaderMaterial = _get_outline_pass(use_w, outline_col)
 		for si in range(mi.mesh.get_surface_count()):
-			var active_m: Material = mi.get_active_material(si)
+			var active_m: Material = orig_surf_mats[si] if si < orig_surf_mats.size() else mi.get_active_material(si)
 			if active_m == null:
 				continue
 			if active_m is StandardMaterial3D:
 				var sm_chk := active_m as StandardMaterial3D
 				var mn: String = sm_chk.resource_name.to_lower()
 				if mn.find("glass") >= 0 or mn.find("eye") >= 0 or sm_chk.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED:
+					mi.set_surface_override_material(si, active_m)
 					continue
-			var okey: String = "with_out|%d|%.3f" % [active_m.get_instance_id(), use_w]
+			var okey: String = "with_out|%d|%.3f|%s" % [active_m.get_instance_id(), use_w, col_hex]
 			if _mat_cache.has(okey):
 				mi.set_surface_override_material(si, _mat_cache[okey] as Material)
 				continue
@@ -172,10 +373,11 @@ static func _get_building_outline_pass(world_width: float, outline_col: Color) -
 
 static func apply_building_outline(root_node: Node, world_width: float = 0.042, outline_col: Color = Color(0.11, 0.08, 0.08, 1.0)) -> void:
 	## Applies crisp warm storybook ink outlines to every opaque MeshInstance3D inside a building, tower, stall, or archway!
-	## On WebGL2, skip double-pass building outlines -> cuts building draw calls in HALF & unlocks full StaticMeshBatcher batching!
-	if OS.has_feature("web") or root_node == null or world_width <= 0.001:
+	## On WebGL2 & Native Mobile (iOS/Android), skip double-pass building outlines -> cuts building draw calls in HALF!
+	if _is_lite_platform() or root_node == null or world_width <= 0.001:
 		return
 	var out_pass: ShaderMaterial = _get_building_outline_pass(world_width, outline_col)
+	var local_cache: Dictionary = {} # Scoped per-call so throwaway duplicated building materials NEVER leak into static _mat_cache!
 	var stack: Array[Node] = [root_node]
 	while not stack.is_empty():
 		var cur: Node = stack.pop_back()
@@ -184,13 +386,13 @@ static func apply_building_outline(root_node: Node, world_width: float = 0.042, 
 			if mi.visible and mi.mesh != null:
 				if mi.material_override != null:
 					var mo: Material = mi.material_override
-					var mkey: String = "bld_mo|%d|%.3f|%s" % [mo.get_instance_id(), world_width, outline_col.to_html(false)]
-					if _mat_cache.has(mkey):
-						mi.material_override = _mat_cache[mkey] as Material
+					var mkey: int = mo.get_instance_id()
+					if local_cache.has(mkey):
+						mi.material_override = local_cache[mkey] as Material
 					else:
 						var dup_mo: Material = mo.duplicate() as Material
 						dup_mo.next_pass = out_pass
-						_mat_cache[mkey] = dup_mo
+						local_cache[mkey] = dup_mo
 						mi.material_override = dup_mo
 				else:
 					for si in range(mi.mesh.get_surface_count()):
@@ -201,20 +403,20 @@ static func apply_building_outline(root_node: Node, world_width: float = 0.042, 
 							var sm_chk := active_m as StandardMaterial3D
 							if sm_chk.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED:
 								continue
-						var okey: String = "bld_so|%d|%.3f|%s" % [active_m.get_instance_id(), world_width, outline_col.to_html(false)]
-						if _mat_cache.has(okey):
-							mi.set_surface_override_material(si, _mat_cache[okey] as Material)
+						var okey: int = active_m.get_instance_id()
+						if local_cache.has(okey):
+							mi.set_surface_override_material(si, local_cache[okey] as Material)
 						else:
 							var dup_m: Material = active_m.duplicate() as Material
 							dup_m.next_pass = out_pass
-							_mat_cache[okey] = dup_m
+							local_cache[okey] = dup_m
 							mi.set_surface_override_material(si, dup_m)
 		for ch in cur.get_children():
 			stack.append(ch)
 
 
 static func get_hero_xray_material() -> ShaderMaterial:
-	## Albion / Hades / Diablo Type-1 X-Ray Silhouette (GLES3 depth_test_inverted — glows ONLY on pixels hidden behind buildings/trees!).
+	## Albion / Hades / Diablo Type-1 X-Ray Silhouette (GLES3 depth_test_inverted — glows ONLY on pixels hidden behind buildings/trees OR overlapping fighters/mechs in chaotic brawls!).
 	if _hero_xray_mat != null:
 		return _hero_xray_mat
 	if _xray_silhouette_shader == null:
@@ -223,8 +425,8 @@ static func get_hero_xray_material() -> ShaderMaterial:
 shader_type spatial;
 render_mode depth_test_inverted, depth_draw_never, blend_mix, unshaded, cull_back, shadows_disabled;
 
-uniform vec4 col_core : source_color = vec4(0.07, 0.44, 0.98, 1.0);
-uniform vec4 col_rim  : source_color = vec4(0.68, 0.96, 1.00, 1.0);
+uniform vec4 col_core : source_color = vec4(0.10, 0.96, 0.42, 1.0);
+uniform vec4 col_rim  : source_color = vec4(0.76, 1.00, 0.84, 1.0);
 uniform float xray_strength = 0.0;
 
 void fragment() {
@@ -232,24 +434,40 @@ void fragment() {
 		discard;
 	}
 	float ndv = clamp(abs(dot(normalize(NORMAL), normalize(VIEW))), 0.0, 1.0);
-	float fres = pow(1.0 - ndv, 1.45);
-	float pulse = 0.94 + 0.06 * sin(TIME * 4.2);
-	ALBEDO = mix(col_core.rgb, col_rim.rgb, clamp(fres * 0.82, 0.0, 1.0)) * pulse;
-	ALPHA = clamp((0.58 + fres * 0.36) * xray_strength, 0.0, 0.94);
+	float fres = pow(1.0 - ndv, 1.25);
+	float pulse = 0.94 + 0.06 * sin(TIME * 5.2);
+	ALBEDO = mix(col_core.rgb, col_rim.rgb, clamp(fres * 0.90, 0.0, 1.0)) * pulse;
+	ALPHA = clamp((0.62 + fres * 0.36) * xray_strength, 0.0, 0.94);
 }
 """
 	_hero_xray_mat = ShaderMaterial.new()
 	_hero_xray_mat.shader = _xray_silhouette_shader
 	_hero_xray_mat.render_priority = 6
+	_hero_xray_mat.set_meta("_is_hero_xray", true)
 	_hero_xray_mat.set_shader_parameter("xray_strength", 0.0)
 	return _hero_xray_mat
 
 
+static func reset_xray_strength() -> void:
+	if _hero_xray_mat != null:
+		_hero_xray_mat.set_shader_parameter("xray_strength", 0.0)
+
+
+static func restore_cached_outlines() -> void:
+	## Restores any Type-C ink outline next_pass stripped by Open-World LOW_MOBILE/MEDIUM before entering PvP 3D Arena!
+	for mk in _mat_cache.keys():
+		var m: Material = _mat_cache[mk] as Material
+		if m != null and m.has_meta("_base_np"):
+			m.next_pass = m.get_meta("_base_np") as Material
+
+
 static func apply_hero_xray_silhouette(root_node: Node) -> ShaderMaterial:
 	## Appends the local Hero X-Ray Silhouette pass safely onto every opaque mesh in Hero/Mech WITHOUT mutating shared monster/NPC outline passes!
+	## Tracks BASE materials in `_xray_base_mats` so dynamic attach/detach stays 100% consistent across WorldPerfProfile outline toggles!
 	var xray_m: ShaderMaterial = get_hero_xray_material()
 	if root_node == null:
 		return xray_m
+	var base_mats: Array[Material] = []
 	var stack: Array[Node] = [root_node]
 	while not stack.is_empty():
 		var cur: Node = stack.pop_back()
@@ -259,6 +477,8 @@ static func apply_hero_xray_silhouette(root_node: Node) -> ShaderMaterial:
 				if mi.material_override != null:
 					var dup_mo: Material = mi.material_override.duplicate() as Material
 					_append_xray_to_mat_chain(dup_mo, xray_m)
+					dup_mo.set_meta("_has_hero_xray", true)
+					base_mats.append(dup_mo)
 					mi.material_override = dup_mo
 				else:
 					for si in range(mi.mesh.get_surface_count()):
@@ -269,10 +489,56 @@ static func apply_hero_xray_silhouette(root_node: Node) -> ShaderMaterial:
 							continue
 						var dup_m: Material = active_m.duplicate() as Material
 						_append_xray_to_mat_chain(dup_m, xray_m)
+						dup_m.set_meta("_has_hero_xray", true)
+						base_mats.append(dup_m)
 						mi.set_surface_override_material(si, dup_m)
 		for ch in cur.get_children():
 			stack.append(ch)
+	root_node.set_meta("_xray_base_mats", base_mats)
+	root_node.set_meta("_xray_attached", true)
 	return xray_m
+
+
+static func set_hero_xray_attached(root_node: Node, attached: bool) -> void:
+	## Dynamically attaches/detaches Hero X-Ray on each live material chain tail (safe with WorldPerfProfile Tier 0/1/2 outline toggles!).
+	if root_node == null or not is_instance_valid(root_node) or not root_node.has_meta("_xray_base_mats"):
+		return
+	if bool(root_node.get_meta("_xray_attached", true)) == attached:
+		return
+	root_node.set_meta("_xray_attached", attached)
+	var xray_m: ShaderMaterial = get_hero_xray_material()
+	var base_mats: Array = root_node.get_meta("_xray_base_mats") as Array
+	for bm_v in base_mats:
+		var bm: Material = bm_v as Material
+		if bm == null:
+			continue
+		if attached:
+			# Walk live chain (e.g. bm -> outline OR bm alone in Tier 0/1) and append xray_m at tail if absent!
+			var cur: Material = bm
+			var already: bool = false
+			for _d in range(4):
+				if cur.next_pass == xray_m:
+					already = true
+					break
+				if cur.next_pass == null:
+					break
+				cur = cur.next_pass
+			if not already and cur != xray_m:
+				cur.next_pass = xray_m
+		else:
+			# Walk live chain (and cached _base_np outline if bypassed) to unlink xray_m cleanly!
+			var cur2: Material = bm
+			for _d2 in range(4):
+				if cur2 == null:
+					break
+				if cur2.next_pass == xray_m:
+					cur2.next_pass = null
+					break
+				cur2 = cur2.next_pass
+			if bm.has_meta("_base_np"):
+				var bnp: Material = bm.get_meta("_base_np") as Material
+				if bnp != null and bnp != xray_m and bnp.next_pass == xray_m:
+					bnp.next_pass = null
 
 
 static func _append_xray_to_mat_chain(mat: Material, xray_m: ShaderMaterial) -> void:
@@ -422,6 +688,7 @@ static func apply_storybook_building_detail(root_node: Node, world_width: float 
 								sm.set_shader_parameter("use_tex", 0.0)
 							sm.set_shader_parameter("albedo_col", sm_orig.albedo_color)
 							sm.next_pass = out_pass
+							sm.set_meta("batch_safe_world_shader", true)
 							_mat_cache[mkey] = sm
 							mi.material_override = sm
 				else:
@@ -446,6 +713,7 @@ static func apply_storybook_building_detail(root_node: Node, world_width: float 
 									sm.set_shader_parameter("use_tex", 0.0)
 								sm.set_shader_parameter("albedo_col", sm_chk.albedo_color)
 								sm.next_pass = out_pass
+								sm.set_meta("batch_safe_world_shader", true)
 								_mat_cache[okey] = sm
 								mi.set_surface_override_material(si, sm)
 		for ch in cur.get_children():
@@ -462,6 +730,8 @@ static func _get_selective_dye_shader(two_sided: bool = false) -> Shader:
 		if _selective_dye_shader != null:
 			return _selective_dye_shader
 	var cull_str: String = "cull_disabled" if two_sided else "cull_back"
+	# Only two-sided alpha-cutout capes/ghillie need `discard`; opaque armor/bodies omit `discard` to preserve Apple A14/Mali/Adreno TBDR Early-Z & HSR!
+	var cutout_snip: String = "\tif (tx.a < 0.45) {\n\t\tdiscard;\n\t}\n" if two_sided else ""
 	var sh := Shader.new()
 	sh.code = """
 shader_type spatial;
@@ -483,14 +753,18 @@ void vertex() {
 
 void fragment() {
 	vec4 tx = texture(albedo_tex, UV);
-	if (tx.a < 0.45) {
-		discard;
-	}
-	vec3 base_c = tx.rgb;
+	// Precompute screen-space derivatives BEFORE optional alpha cutout so 2x2 pixel quads stay 100% uniform on Adreno/Mali/Metal!
+	float fw_tx = length(fwidth(tx.rgb));
+	float fw_nrm = length(fwidth(NORMAL));
+""" + cutout_snip + """	vec3 base_c = tx.rgb;
 	float luma = dot(base_c, vec3(0.299, 0.587, 0.114));
 	float max_c = max(base_c.r, max(base_c.g, base_c.b));
 	float min_c = min(base_c.r, min(base_c.g, base_c.b));
 	float sat = (max_c > 0.001) ? ((max_c - min_c) / max_c) : 0.0;
+
+	// Protect smooth peach faces so crisp clothing ink never muddies character faces!
+	float face_protect = smoothstep(0.66, 0.80, base_c.r) * smoothstep(0.46, 0.62, base_c.g) * smoothstep(0.08, 0.22, base_c.r - base_c.b);
+	float is_steel_px = (1.0 - smoothstep(0.10, 0.22, sat)) * smoothstep(0.24, 0.36, luma) * (1.0 - smoothstep(0.74, 0.86, luma));
 
 	float m = 0.0;
 	if (mask_mode == 0) {
@@ -504,32 +778,127 @@ void fragment() {
 	} else if (mask_mode == 3) {
 		m = smoothstep(0.08, 0.20, base_c.g - max(base_c.r, base_c.b));
 	} else if (mask_mode == 4 || mask_mode == 6) {
+		// Rogue #17: Sleek gunmetal hood + Soft Pastel-Tinted Chest Tunic ("เปลี่ยนสีอ่อนๆ") + crisp class accent!
 		float is_green_cloth = smoothstep(0.03, 0.12, base_c.g - base_c.r) * smoothstep(0.16, 0.34, sat);
-		vec3 slate_cloth = vec3(0.17, 0.22, 0.30) * clamp(luma * 1.45 + 0.18, 0.26, 1.15);
-		base_c = mix(base_c, slate_cloth, is_green_cloth);
+		vec3 steel_slate = vec3(0.30, 0.34, 0.40) * clamp(luma * 1.45 + 0.14, 0.26, 1.10);
+		vec3 soft_tunic = vec3(0.62, 0.66, 0.72) * clamp(luma * 1.32 + 0.28, 0.44, 1.02);
 		if (mask_mode == 6) {
+			base_c = mix(base_c, soft_tunic, is_green_cloth);
+			is_steel_px = max(is_steel_px, is_green_cloth * 0.22);
 			float is_xtie = smoothstep(0.12, 0.26, base_c.r - base_c.b) * smoothstep(0.38, 0.56, sat) * smoothstep(0.75, 0.90, v_lpos.y);
-			m = is_xtie;
+			m = max(is_xtie, is_green_cloth * 0.50);
+		} else {
+			base_c = mix(base_c, mix(steel_slate, soft_tunic, 0.55), is_green_cloth);
+			is_steel_px = max(is_steel_px, is_green_cloth * 0.45);
+			m = is_green_cloth * 0.44;
 		}
 	} else if (mask_mode == 5) {
+		// Barbarian: Forged iron-grey mail tunic + Crimson Ruby belt/bracers!
+		float is_cream = (1.0 - smoothstep(0.18, 0.34, sat)) * smoothstep(0.54, 0.72, luma) * (1.0 - smoothstep(0.10, 0.22, base_c.r - base_c.b));
+		vec3 iron_mail = vec3(0.42, 0.45, 0.50) * clamp(luma * 1.12, 0.38, 0.96);
+		base_c = mix(base_c, iron_mail, is_cream * 0.88);
+		is_steel_px = max(is_steel_px, is_cream * 0.90);
 		float in_y = smoothstep(y_min - 0.03, y_min + 0.03, v_lpos.y) * (1.0 - smoothstep(y_max - 0.03, y_max + 0.03, v_lpos.y));
 		float is_brown = smoothstep(0.05, 0.14, base_c.r - base_c.b) * smoothstep(0.24, 0.42, sat) * (1.0 - smoothstep(0.45, 0.62, luma));
 		m = in_y * is_brown;
 	} else if (mask_mode == 7) {
 		float is_grey_trim = (1.0 - smoothstep(0.10, 0.20, sat)) * smoothstep(0.42, 0.54, luma) * (1.0 - smoothstep(0.78, 0.90, luma));
 		m = is_grey_trim;
+	} else if (mask_mode == 8) {
+		// Druid Forest-Green / Olive Cloth ONLY (white antlers & face 100% untouched!)
+		m = smoothstep(0.05, 0.14, base_c.g - base_c.b) * smoothstep(-0.08, 0.02, base_c.g - base_c.r) * (1.0 - smoothstep(0.56, 0.72, base_c.r));
+	} else if (mask_mode == 9) {
+		// Cleric: ONLY dark blue-slate cloth hood & tabard dyed; silver steel plates gleam as forged steel!
+		float is_cloth = smoothstep(0.05, 0.13, base_c.b - base_c.r) * (1.0 - smoothstep(0.38, 0.50, base_c.r));
+		float is_plate = (1.0 - is_cloth) * (1.0 - smoothstep(0.14, 0.26, sat)) * smoothstep(0.35, 0.50, luma);
+		base_c = mix(base_c, vec3(0.54, 0.58, 0.64) * clamp(luma * 1.22, 0.38, 1.04), is_plate * 0.55);
+		is_steel_px = max(is_steel_px, is_plate);
+		m = is_cloth;
+	} else if (mask_mode == 11) {
+		// Marksman: Forged gunmetal-steel tactical plates + Steel-Teal cloak trim!
+		float not_skin_m = 1.0 - smoothstep(0.58, 0.74, base_c.r) * smoothstep(0.10, 0.24, base_c.r - base_c.b);
+		float is_olive = smoothstep(0.01, 0.11, base_c.g - base_c.b) * (1.0 - smoothstep(0.56, 0.70, luma)) * not_skin_m;
+		vec3 gunmetal = vec3(0.34, 0.38, 0.44) * clamp(luma * 1.48 + 0.14, 0.28, 1.06);
+		base_c = mix(base_c, gunmetal, is_olive);
+		is_steel_px = max(is_steel_px, is_olive * 0.70);
+		m = is_olive;
+	} else if (mask_mode == 12) {
+		// Mage (Female): Replace ALL purple hat & robe cloth with Forest Jade / equipped class color + warm gold hat band!
+		float is_purple_cloth = smoothstep(0.05, 0.14, base_c.b - base_c.g) * smoothstep(0.14, 0.28, sat);
+		float is_hat_band = smoothstep(0.08, 0.22, base_c.r - base_c.b) * smoothstep(0.32, 0.52, sat) * (1.0 - smoothstep(0.55, 0.72, base_c.g));
+		base_c = mix(base_c, vec3(0.84, 0.68, 0.26) * clamp(luma * 1.2 + 0.15, 0.3, 1.05), is_hat_band * 0.85);
+		m = is_purple_cloth;
+	} else if (mask_mode == 13) {
+		// Tiefling Body/Arms: Bright Lavender Skin + Forged Steel Plates + Royal Amethyst Leather Vest!
+		float is_red_skin = smoothstep(0.28, 0.44, base_c.r - base_c.g) * smoothstep(0.22, 0.38, base_c.r - base_c.b) * smoothstep(0.55, 0.72, base_c.r);
+		face_protect = max(face_protect, is_red_skin);
+		vec3 lav_skin = vec3(0.84, 0.72, 0.98) * clamp(luma * 1.25 + 0.30, 0.45, 1.02);
+		base_c = mix(base_c, lav_skin, is_red_skin);
+		float is_armor_grey = (1.0 - is_red_skin) * (1.0 - smoothstep(0.14, 0.26, sat)) * smoothstep(0.26, 0.40, luma) * (1.0 - smoothstep(0.68, 0.80, luma));
+		base_c = mix(base_c, vec3(0.50, 0.54, 0.60) * clamp(luma * 1.25, 0.36, 1.02), is_armor_grey * 0.72);
+		is_steel_px = max(is_steel_px, is_armor_grey);
+		float not_white = 1.0 - (1.0 - smoothstep(0.10, 0.22, sat)) * smoothstep(0.68, 0.82, luma);
+		float is_vest = (1.0 - is_red_skin) * (1.0 - is_armor_grey) * not_white * (1.0 - smoothstep(0.62, 0.78, luma));
+		m = is_vest;
+	} else if (mask_mode == 14) {
+		// Tiefling Head: Luminous Lavender Skin + Dark Amethyst Horns + Midnight Plum Hair!
+		float is_red_skin = smoothstep(0.28, 0.44, base_c.r - base_c.g) * smoothstep(0.22, 0.38, base_c.r - base_c.b) * smoothstep(0.55, 0.72, base_c.r);
+		float is_horn_y = smoothstep(1.88, 2.02, v_lpos.y);
+		face_protect = max(face_protect, is_red_skin * (1.0 - is_horn_y));
+		vec3 lav_skin = vec3(0.84, 0.72, 0.98) * clamp(luma * 1.25 + 0.30, 0.45, 1.02);
+		vec3 horn_col = vec3(0.46, 0.22, 0.68) * clamp(luma * 1.35 + 0.12, 0.22, 0.95);
+		base_c = mix(base_c, mix(lav_skin, horn_col, is_horn_y), is_red_skin);
+		float is_teal_hair = smoothstep(0.06, 0.16, base_c.b - base_c.r) * (1.0 - smoothstep(0.38, 0.50, base_c.r));
+		vec3 dark_plum_hair = vec3(0.20, 0.13, 0.32) * clamp(luma * 1.55 + 0.10, 0.18, 0.88);
+		base_c = mix(base_c, dark_plum_hair, is_teal_hair);
+		m = is_teal_hair * 0.45;
+	} else if (mask_mode == 15) {
+		// Tiefling Legs/Tail: Lavender Skin + Dyed Boots
+		float is_red_skin = smoothstep(0.28, 0.44, base_c.r - base_c.g) * smoothstep(0.22, 0.38, base_c.r - base_c.b) * smoothstep(0.55, 0.72, base_c.r);
+		face_protect = max(face_protect, is_red_skin);
+		vec3 lav_skin = vec3(0.84, 0.72, 0.98) * clamp(luma * 1.25 + 0.30, 0.45, 1.02);
+		base_c = mix(base_c, lav_skin, is_red_skin);
+		float in_boot = smoothstep(y_min - 0.03, y_min + 0.03, v_lpos.y) * (1.0 - smoothstep(y_max - 0.03, y_max + 0.03, v_lpos.y));
+		m = in_boot * (1.0 - is_red_skin);
+	} else if (mask_mode == 16) {
+		// Brushed Forged-Steel Knight Helmet & Plate Armor!
+		vec3 forged_steel = vec3(0.56, 0.60, 0.67) * clamp(luma * 1.30 + 0.06, 0.34, 1.05);
+		base_c = mix(base_c, forged_steel, 0.82);
+		is_steel_px = 1.0;
+		m = 1.0;
+	} else if (mask_mode == 17) {
+		// Vampire Head: Dye ONLY swept-back dark hair to Helmet color while keeping pale face & eyes 100% crisp!
+		float is_pale_face = smoothstep(0.36, 0.54, luma);
+		face_protect = max(face_protect, is_pale_face);
+		float is_dark_hair = (1.0 - smoothstep(0.24, 0.38, luma));
+		// Protect front eyes/eyebrows/mouth (lower-front face zone) while dyeing crown, bangs & back hair cleanly!
+		float in_eye_zone = smoothstep(0.18, 0.28, v_lpos.z) * (1.0 - smoothstep(1.66, 1.76, v_lpos.y)) * smoothstep(1.18, 1.30, v_lpos.y);
+		float hair_m = is_dark_hair * (1.0 - in_eye_zone);
+		luma = mix(luma, clamp(luma * 1.65 + 0.44, 0.44, 0.78), hair_m);
+		m = hair_m;
 	}
 
-	// Subtle micro-fabric weave shading on cloth/armor (zero whiteout, preserves crisp faces & eyes!)
-	vec3 dyed = dye_col.rgb * clamp(luma * 1.15 + 0.26, 0.24, 0.98);
+	float shade = clamp(pow(max(luma, 0.04), 0.76) * 1.22 + 0.08, 0.16, 1.06);
+	vec3 eff_dye_col = (mask_mode == 6) ? mix(dye_col.rgb, vec3(0.92, 0.94, 0.98), 0.38) : dye_col.rgb;
+	vec3 dyed = eff_dye_col * shade;
 	vec3 out_col = mix(base_c, dyed, clamp(m * dye_strength, 0.0, 1.0));
-	// Soft cap bright white cloth/metal slightly so faces & clothing folds ALWAYS stay razor-sharp under sunlight!
-	ALBEDO = min(out_col, vec3(0.88, 0.87, 0.86));
-	ROUGHNESS = 0.86;
-	METALLIC = 0.05;
-	SPECULAR = 0.08;
-	RIM = 0.05;
-	RIM_TINT = 0.45;
+
+	// Crisp Interior Clothing Seam & 3D Armor Crease Ink (protects cute faces 100%!)
+	float tex_edge = smoothstep(0.08, 0.24, fw_tx);
+	float geo_crease = smoothstep(0.20, 0.48, fw_nrm);
+	float ndv = clamp(abs(dot(normalize(NORMAL), normalize(VIEW))), 0.0, 1.0);
+	float rim_ink = smoothstep(0.22, 0.08, ndv) * 0.72;
+	float cloth_mask = 1.0 - face_protect * 0.82;
+	float ink_w = clamp(max(max(tex_edge * 0.82, geo_crease * 0.76), rim_ink) * cloth_mask, 0.0, 0.88);
+	out_col = mix(out_col, vec3(0.04, 0.05, 0.08), ink_w);
+
+	ALBEDO = min(out_col, vec3(0.90, 0.90, 0.91));
+	float steel_eff = clamp(is_steel_px * (1.0 - m * dye_strength * 0.65) * (1.0 - ink_w), 0.0, 1.0);
+	METALLIC = mix(0.05, 0.42, steel_eff);
+	ROUGHNESS = mix(0.86, 0.46, steel_eff);
+	SPECULAR = mix(0.10, 0.48, steel_eff);
+	RIM = mix(0.06, 0.16, steel_eff);
+	RIM_TINT = 0.35;
 	if (emit_boost > 0.01 && m > 0.25) {
 		EMISSION = dye_col.rgb * emit_boost * m;
 	}
@@ -584,61 +953,118 @@ static func _apply_selective_gear_rec(node: Node, arch: String, h_col: Color, c_
 			var emit_boost: float = 0.0
 			var matched: bool = true
 
-			if ln.find("leg") >= 0 or ln.find("foot") >= 0:
-				target_c = b_col; strength = 0.90; mask_mode = 1; y_min = -0.20; y_max = 0.26
-			elif is_cape:
-				target_c = c_col; strength = 0.94; mask_mode = 0
+			if arch == "tiefling":
+				# Tiefling V4: Bright Lavender Skin + Dark Amethyst Horns + Forged Steel Plates + Royal Amethyst Vest/Boots!
+				if ln.ends_with("_head"):
+					target_c = h_col; strength = 0.85; mask_mode = 14
+				elif ln.find("body") >= 0 or ln.find("arm") >= 0:
+					target_c = c_col; strength = 0.88; mask_mode = 13
+				elif ln.find("leg") >= 0 or ln.find("foot") >= 0:
+					target_c = b_col; strength = 0.84; mask_mode = 15; y_min = -0.20; y_max = 0.24
+				elif ln.find("tail") >= 0:
+					target_c = b_col; strength = 0.0; mask_mode = 15; y_min = -10.0; y_max = -9.0
+				else:
+					matched = false
 			elif arch == "mage":
-				if ln.find("hat") >= 0:
-					target_c = h_col; strength = 0.96; mask_mode = 2 # ONLY hat band! Hat stays deep royal indigo!
-				elif ln.find("arm") >= 0 or ln.find("body") >= 0:
-					target_c = c_col; strength = 0.88; mask_mode = 7 # ONLY grey cuff/hem/button trim!
+				# Mage (Female) V4: Full Forest Jade Witch Hat + Robe + Cape (ZERO purple!) + Warm Gold Hat Band + Ink Detail!
+				if ln.find("leg") >= 0 or ln.find("foot") >= 0:
+					target_c = b_col; strength = 0.84; mask_mode = 1; y_min = -0.20; y_max = 0.23
+				elif is_cape:
+					target_c = c_col; strength = 0.90; mask_mode = 0
+				elif ln.find("hat") >= 0:
+					target_c = h_col; strength = 0.92; mask_mode = 12
+				elif ln.find("body") >= 0 or ln.find("arm") >= 0:
+					target_c = c_col; strength = 0.92; mask_mode = 12
 				elif ln.ends_with("_head"):
-					matched = false # Keep Mage face & black hair 100% untouched!
+					target_c = Color.WHITE; strength = 0.0; mask_mode = 0 # Crisp ink outline/detail while keeping face & black hair 100% natural!
 				else:
 					matched = false
+			elif ln.find("leg") >= 0 or ln.find("foot") >= 0:
+				target_c = b_col; strength = 0.82; mask_mode = 1; y_min = -0.20; y_max = 0.23
+			elif is_cape:
+				target_c = c_col; strength = 0.90; mask_mode = 0
 			elif arch == "knight":
-				if ln.find("helmet") >= 0:
-					target_c = h_col; strength = 0.78; mask_mode = 1; y_min = 2.02; y_max = 2.45
+				# Forged Brushed-Steel Knight Armor + Subtle Gold Visor Specular + Blazing Royal Gold Cape & Chest Wax Crest!
+				if ln.find("visor") >= 0:
+					target_c = h_col; strength = 0.26; mask_mode = 16
+				elif ln.find("helmet") >= 0:
+					target_c = h_col; strength = 0.10; mask_mode = 16
 				elif ln.find("body") >= 0:
-					target_c = c_col; strength = 0.96; mask_mode = 2 # ONLY chest wax-seal crest!
+					target_c = c_col; strength = 0.92; mask_mode = 2
+				elif ln.find("arm") >= 0:
+					target_c = c_col; strength = 0.0; mask_mode = 16
 				else:
-					matched = false
+					target_c = Color.WHITE; strength = 0.0; mask_mode = 0
 			elif arch == "rogue":
 				if ln.find("mask") >= 0:
-					target_c = h_col; strength = 0.94; mask_mode = 0
+					target_c = h_col; strength = 0.88; mask_mode = 0
 				elif ln.find("body") >= 0:
-					target_c = c_col; strength = 0.94; mask_mode = 6 # Sleek charcoal-navy tunic + dyed chest X-tie!
+					target_c = c_col; strength = 0.90; mask_mode = 6
 				elif ln.find("head") >= 0 or ln.find("arm") >= 0:
-					target_c = c_col; strength = 0.0; mask_mode = 4 # Sleek charcoal-navy hood/sleeves, preserves brown hair & skin!
+					target_c = h_col if ln.find("head") >= 0 else c_col; strength = 0.86; mask_mode = 4
 				else:
 					matched = false
 			elif arch == "barbarian":
 				if ln.find("bearhat") >= 0:
-					target_c = h_col; strength = 0.94; mask_mode = 2 # ONLY war-stripe on bear hat!
+					target_c = h_col; strength = 0.92; mask_mode = 2
 				elif ln.find("body") >= 0:
-					target_c = c_col; strength = 0.92; mask_mode = 5; y_min = 0.42; y_max = 0.80 # Waist belt sash!
+					target_c = c_col; strength = 0.92; mask_mode = 5; y_min = 0.42; y_max = 0.82
 				elif ln.find("arm") >= 0:
-					target_c = c_col; strength = 0.90; mask_mode = 5; y_min = 0.85; y_max = 1.30 # Leather wrist bracers!
+					target_c = c_col; strength = 0.90; mask_mode = 5; y_min = 0.85; y_max = 1.30
 				else:
-					matched = false
+					target_c = Color.WHITE; strength = 0.0; mask_mode = 0
 			elif arch == "marksman":
 				if ln.find("goggle") >= 0:
-					target_c = h_col; strength = 0.98; mask_mode = 3; emit_boost = 0.72 # ONLY glowing goggle lens!
-				elif ln.find("body") >= 0 and not is_ghillie:
-					target_c = c_col; strength = 0.82; mask_mode = 1; y_min = 0.76; y_max = 1.10 # Clean chest armor band!
+					target_c = h_col; strength = 0.98; mask_mode = 3; emit_boost = 0.85
 				elif is_ghillie:
-					target_c = Color.WHITE; strength = 0.0; mask_mode = 0 # Alpha-cutout ghillie leaves stay crisp!
+					target_c = h_col if ln.find("head") >= 0 else c_col; strength = 0.44; mask_mode = 11
+				elif ln.find("head") >= 0:
+					target_c = h_col; strength = 0.36; mask_mode = 11
+				elif ln.find("body") >= 0 or ln.find("arm") >= 0:
+					target_c = c_col; strength = 0.40; mask_mode = 11
+				else:
+					matched = false
+			elif arch == "ninja":
+				if ln.find("headband") >= 0:
+					target_c = h_col; strength = 0.90; mask_mode = 2
+				elif ln.find("mask") >= 0:
+					target_c = h_col; strength = 0.68; mask_mode = 0
+				elif ln.find("chest") >= 0 or ln.find("arm") >= 0:
+					target_c = c_col; strength = 0.90; mask_mode = 2
+				else:
+					target_c = Color.WHITE; strength = 0.0; mask_mode = 0
+			elif arch == "cleric":
+				if ln.ends_with("_head"):
+					target_c = h_col; strength = 0.82; mask_mode = 9
+				elif ln.find("body") >= 0:
+					target_c = c_col; strength = 0.80; mask_mode = 9
+				elif ln.find("arm") >= 0:
+					target_c = c_col; strength = 0.0; mask_mode = 16
+				else:
+					matched = false
+			elif arch == "vampire":
+				if ln.find("wing") >= 0:
+					target_c = c_col; strength = 0.88; mask_mode = 0
+				elif ln.find("head") >= 0:
+					target_c = h_col; strength = 0.90; mask_mode = 17
+				elif ln.find("body") >= 0 or ln.find("arm") >= 0:
+					target_c = c_col; strength = 0.90; mask_mode = 2
+				else:
+					target_c = Color.WHITE; strength = 0.0; mask_mode = 0
+			elif arch == "druid":
+				if ln.ends_with("_head"):
+					target_c = h_col; strength = 0.84; mask_mode = 8
+				elif ln.find("body") >= 0 or ln.find("arm") >= 0 or ln.find("backpack") >= 0:
+					target_c = c_col; strength = 0.84; mask_mode = 8
 				else:
 					matched = false
 			else:
-				# Generic fallback for Cleric/Paladin/Ninja/Lorekeeper/Tiefling
 				if ln.ends_with("_head"):
 					matched = false
 				elif ln.find("hat") >= 0 or ln.find("helmet") >= 0 or ln.find("visor") >= 0:
-					target_c = h_col; strength = 0.78; mask_mode = 1; y_min = 1.72; y_max = 2.45
+					target_c = h_col; strength = 0.42; mask_mode = 0
 				elif ln.find("body") >= 0:
-					target_c = c_col; strength = 0.65; mask_mode = 1; y_min = 0.68; y_max = 0.94
+					target_c = c_col; strength = 0.65; mask_mode = 2
 				else:
 					matched = false
 
@@ -701,18 +1127,31 @@ static func load_gltf_packed(res_path: String) -> PackedScene:
 		return null
 	if _scene_cache.has(res_path):
 		return _scene_cache[res_path] as PackedScene
-	var abs_p: String = ProjectSettings.globalize_path(res_path)
-	if not FileAccess.file_exists(abs_p):
-		return null
+	if ResourceLoader.exists(res_path):
+		var res_ps = ResourceLoader.load(res_path)
+		if res_ps is PackedScene:
+			_scene_cache[res_path] = res_ps
+			return res_ps as PackedScene
 	var doc := GLTFDocument.new()
 	var st := GLTFState.new()
-	st.base_path = abs_p.get_base_dir()
-	if doc.append_from_file(abs_p, st, 0, st.base_path) != OK:
+	var loaded_ok: bool = false
+	var abs_p: String = ProjectSettings.globalize_path(res_path)
+	var base_dir_used: String = abs_p.get_base_dir()
+	if FileAccess.file_exists(abs_p):
+		st.base_path = base_dir_used
+		loaded_ok = (doc.append_from_file(abs_p, st, 0, base_dir_used) == OK)
+	if not loaded_ok and FileAccess.file_exists(res_path):
+		var buf: PackedByteArray = FileAccess.get_file_as_bytes(res_path)
+		if not buf.is_empty():
+			base_dir_used = res_path.get_base_dir() + "/"
+			st.base_path = base_dir_used
+			loaded_ok = (doc.append_from_buffer(buf, base_dir_used, st) == OK)
+	if not loaded_ok:
 		return null
 	var scn: Node = doc.generate_scene(st)
 	if scn == null:
 		return null
-	_dedup_node_textures(scn, st.base_path)
+	_dedup_node_textures(scn, base_dir_used)
 	_set_owner_rec(scn, scn)
 	var ps := PackedScene.new()
 	if ps.pack(scn) == OK:
@@ -733,10 +1172,24 @@ static func load_png_texture(res_path: String) -> Texture2D:
 		return null
 	if _tex_cache.has(res_path):
 		return _tex_cache[res_path] as Texture2D
-	var abs_p: String = ProjectSettings.globalize_path(res_path)
-	if not FileAccess.file_exists(abs_p):
-		return null
-	var img := Image.load_from_file(abs_p)
+	if ResourceLoader.exists(res_path):
+		var res_tx = ResourceLoader.load(res_path)
+		if res_tx is Texture2D:
+			_tex_cache[res_path] = res_tx
+			return res_tx as Texture2D
+	var img: Image = null
+	if FileAccess.file_exists(res_path):
+		var buf: PackedByteArray = FileAccess.get_file_as_bytes(res_path)
+		if not buf.is_empty():
+			var tmp := Image.new()
+			var ok_i: int = tmp.load_png_from_buffer(buf) if res_path.to_lower().ends_with(".png") else tmp.load_jpg_from_buffer(buf)
+			if ok_i == OK:
+				img = tmp
+	if img == null or img.is_empty():
+		var abs_p: String = ProjectSettings.globalize_path(res_path)
+		if not FileAccess.file_exists(abs_p):
+			return null
+		img = Image.load_from_file(abs_p)
 	if img == null or img.is_empty():
 		return null
 	var tx := ImageTexture.create_from_image(img)
@@ -920,8 +1373,8 @@ static func build_thrown_scythe_model(is_mech: bool) -> Node3D:
 	return root
 
 
-static func _attach_head_life(skel: Skeleton3D) -> Dictionary:
-	## Attaches HeadLookModifier ONLY (NO eye-blinking -> 100% original KayKit face art!).
+static func _attach_head_life(skel: Skeleton3D, arch_id: String = "") -> Dictionary:
+	## Attaches HeadLookModifier + Distinct Male/Female Posture & Gait bones (NO eye-blinking -> 100% original KayKit face art!).
 	var out := {"head_mod": null}
 	if skel == null:
 		return out
@@ -930,6 +1383,18 @@ static func _attach_head_life(skel: Skeleton3D) -> Dictionary:
 		var hmod := HeadLookModifier.new()
 		hmod.name = "HeadLookModifier"
 		hmod.head_idx = hi
+		if not arch_id.is_empty():
+			hmod.use_gender_posture = true
+			hmod.is_female = (arch_id in ["ninja", "cleric", "tiefling", "rogue", "mage"])
+			hmod.hips_idx = skel.find_bone("hips")
+			hmod.spine_idx = skel.find_bone("spine")
+			hmod.chest_idx = skel.find_bone("chest")
+			hmod.uarm_l_idx = skel.find_bone("upperarm.l")
+			hmod.uarm_r_idx = skel.find_bone("upperarm.r")
+			hmod.uleg_l_idx = skel.find_bone("upperleg.l")
+			hmod.uleg_r_idx = skel.find_bone("upperleg.r")
+			hmod.lleg_l_idx = skel.find_bone("lowerleg.l")
+			hmod.lleg_r_idx = skel.find_bone("lowerleg.r")
 		skel.add_child(hmod)
 		out["head_mod"] = hmod
 	return out
@@ -965,11 +1430,21 @@ static func _get_status_tint_overlay(mode: String) -> StandardMaterial3D:
 		sm.albedo_color = Color(1.00, 0.96, 0.84, 0.68)
 		sm.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
 	elif mode == "broken":
-		# Armor-Broken Golden Vulnerability Sheen (+40% Damage taken!)
-		sm.albedo_color = Color(1.00, 0.78, 0.18, 0.34)
+		# Unmistakable Armor-Broken Fiery Orange-Red Vulnerability Glow (replaces tiny unreadable shoulder icon!)
+		sm.albedo_color = Color(1.00, 0.26, 0.06, 0.62)
+		sm.rim = 0.92
+		sm.rim_tint = 0.85
 		sm.emission_enabled = true
-		sm.emission = Color(1.00, 0.72, 0.16)
-		sm.emission_energy_multiplier = 0.42
+		sm.emission = Color(1.00, 0.34, 0.06)
+		sm.emission_energy_multiplier = 0.96
+	elif mode == "heal_glow":
+		# Warm Jade-Gold Revitalizing Body Aura (brief 0.28s life surge whenever healed!)
+		sm.albedo_color = Color(0.28, 0.96, 0.62, 0.34)
+		sm.rim = 0.90
+		sm.rim_tint = 0.85
+		sm.emission_enabled = true
+		sm.emission = Color(0.36, 1.00, 0.72)
+		sm.emission_energy_multiplier = 0.58
 	elif mode == "vanish":
 		# Ghost Hood Stealth: silky translucent violet-crimson phantom shader (100% works in GLES3!)
 		sm.albedo_color = Color(0.62, 0.26, 0.58, 0.36)
@@ -1002,7 +1477,46 @@ static func _sync_status_tint(pack: Dictionary, want_mode: String) -> void:
 				mi.material_overlay = ov
 
 
-static func build_hero_rig(archetype_id: String, weapon_id: String, gear_plus: int = 0, head_id: String = "", chest_id: String = "", boots_id: String = "", is_local_hero: bool = true) -> Dictionary:
+static func _attach_knight_cape_to_cleric(skel: Skeleton3D, meshes_out: Array) -> void:
+	if skel == null:
+		return
+	if _cached_knight_cape_mesh == null:
+		var k_ps: PackedScene = load_gltf_packed(HERO_ARCHETYPES["knight"])
+		if k_ps != null:
+			var k_inst: Node3D = k_ps.instantiate() as Node3D
+			var stack: Array[Node] = [k_inst]
+			while not stack.is_empty():
+				var cur: Node = stack.pop_back()
+				if cur is MeshInstance3D and cur.name.to_lower().find("cape") >= 0:
+					var mi_k := cur as MeshInstance3D
+					_cached_knight_cape_mesh = mi_k.mesh
+					if _cached_knight_cape_mesh != null and _cached_knight_cape_mesh.get_surface_count() > 0:
+						_cached_knight_cape_mat = mi_k.get_active_material(0)
+					break
+				for ch in cur.get_children():
+					stack.append(ch)
+			k_inst.free()
+	if _cached_knight_cape_mesh == null:
+		return
+	var chest_idx: int = skel.find_bone("chest")
+	if chest_idx < 0:
+		return
+	var ba := BoneAttachment3D.new()
+	ba.name = "ClericCapeAttach"
+	ba.bone_name = "chest"
+	skel.add_child(ba)
+	var cape_mi := MeshInstance3D.new()
+	cape_mi.name = "Cleric_KnightCape"
+	cape_mi.mesh = _cached_knight_cape_mesh
+	if _cached_knight_cape_mat != null:
+		cape_mi.set_surface_override_material(0, _cached_knight_cape_mat)
+	cape_mi.transform = skel.get_bone_global_rest(chest_idx).affine_inverse()
+	cape_mi.position += Vector3(0.0, 0.02, -0.04)
+	ba.add_child(cape_mi)
+	meshes_out.append(cape_mi)
+
+
+static func build_hero_rig(archetype_id: String, weapon_id: String, gear_plus: int = 0, head_id: String = "", chest_id: String = "", boots_id: String = "", is_local_hero: bool = true, is_enemy_outline: bool = false) -> Dictionary:
 	var res_p: String = str(HERO_ARCHETYPES.get(archetype_id, HERO_ARCHETYPES["barbarian"]))
 	var ps: PackedScene = load_gltf_packed(res_p)
 	if ps == null:
@@ -1019,6 +1533,8 @@ static func build_hero_rig(archetype_id: String, weapon_id: String, gear_plus: i
 
 	var found := {"anim_player": null, "skeleton": null, "meshes": []}
 	_scan_rig_nodes(inst, found, true)
+	if archetype_id == "cleric":
+		_attach_knight_cape_to_cleric(found["skeleton"] as Skeleton3D, found["meshes"] as Array)
 	_apply_toon_rim_and_optional_tex(found["meshes"])
 
 	# Selective Per-Part Gear Dye (keeps original KayKit base colors + dyes Head/Chest/Boots accents!)
@@ -1036,8 +1552,12 @@ static func build_hero_rig(archetype_id: String, weapon_id: String, gear_plus: i
 			if ln_o.find("cape") >= 0 or ln_o.find("ghillie") >= 0 or ln_o.find("facenet") >= 0:
 				continue
 			out_meshes.append(mi_o)
-	if is_local_hero or not OS.has_feature("web"):
-		_apply_outline_to_meshes(out_meshes, OUTLINE_WIDTH_BODY)
+	# Painterly Ink Outline: Local Hero = Deep Warm-Ink (blends naturally into Ghibli world!), Enemy = Deep Scarlet, Ally = Midnight Ink!
+	var is_self_out: bool = is_local_hero and not is_enemy_outline
+	var out_col: Color = Color(0.78, 0.12, 0.18, 1.0) if is_enemy_outline else (Color(0.08, 0.07, 0.10, 1.0) if is_self_out else Color(0.05, 0.06, 0.10, 1.0))
+	var out_w: float = (OUTLINE_WIDTH_BODY * 1.08) if is_self_out else ((OUTLINE_WIDTH_BODY * 1.16) if is_enemy_outline else OUTLINE_WIDTH_BODY)
+	if is_local_hero or not _is_lite_platform():
+		_apply_outline_to_meshes(out_meshes, out_w, out_col)
 
 	var skel: Skeleton3D = found["skeleton"] as Skeleton3D
 	var w_def: Dictionary = EquipReg.get_item_def("weapon", weapon_id)
@@ -1065,7 +1585,11 @@ static func build_hero_rig(archetype_id: String, weapon_id: String, gear_plus: i
 		if gear_plus >= 8:
 			sp_cnt = 3
 	var w_node: Node3D = _attach_gltf_weapon(skel, "handslot.r", w_path, w_rot, w_pos, w_sc, glow_c, sp_cnt)
-	var life_d: Dictionary = _attach_head_life(skel)
+	# True Dual Blades ("ดาบคู่") — mount matching off-hand Runeblade in handslot.l for Cutlass heroes!
+	if weapon_id == "cutlass":
+		_attach_gltf_weapon(skel, "handslot.l", w_path, Vector3(-8.0, 180.0, 10.0), Vector3(0.0, 0.02, 0.04), w_sc * 0.96, glow_c, 0)
+	# Attach procedural HeadLookModifier ONLY on local Hero (saves 390+ GDScript bone rotations/frame across 20v20 PvP bots!)
+	var life_d: Dictionary = _attach_head_life(skel, archetype_id) if is_local_hero else {"head_mod": null}
 
 	var ap: AnimationPlayer = AnimBank.ensure_player_and_inject(inst, skel, found["anim_player"] as AnimationPlayer)
 	if ap != null:
@@ -1125,9 +1649,12 @@ static func build_mech_rig(mech_id: String, skin_idx: int = 0, gear_plus: int = 
 	var tex_path: String = str(mdef.get("tex_alt" if skin_idx == 1 else "tex_default", ""))
 	var ov_tex: Texture2D = load_png_texture(tex_path)
 	var ac: Color = mdef.get("aura_col", Color(1.0, 0.68, 0.20)) as Color
-	_apply_toon_rim_and_optional_tex(found["meshes"], ov_tex, Color.WHITE, Color(ac.r, ac.g, ac.b, 0.14))
-	if is_local_hero or not OS.has_feature("web"):
-		_apply_outline_to_meshes(found["meshes"], OUTLINE_WIDTH_LARGE if is_large_rig else OUTLINE_WIDTH_BODY)
+	var body_tint: Color = (mdef.get("body_tint", Color.WHITE) as Color) if skin_idx == 0 else Color.WHITE
+	_apply_toon_rim_and_optional_tex(found["meshes"], ov_tex, body_tint, Color(ac.r, ac.g, ac.b, 0.14))
+	if is_local_hero or not _is_lite_platform():
+		var m_out_col: Color = Color(0.14, 1.00, 0.42, 1.0) if is_local_hero else Color(0.05, 0.06, 0.10, 1.0)
+		var m_out_w: float = (OUTLINE_WIDTH_LARGE if is_large_rig else OUTLINE_WIDTH_BODY) * (1.36 if is_local_hero else 1.0)
+		_apply_outline_to_meshes(found["meshes"], m_out_w, m_out_col)
 
 	var wr_p: String = str(mdef.get("weapon_r_gltf", ""))
 	var wl_p: String = str(mdef.get("weapon_l_gltf", ""))
@@ -1143,25 +1670,26 @@ static func build_mech_rig(mech_id: String, skin_idx: int = 0, gear_plus: int = 
 
 	match eff_id:
 		"blade_bot":
-			# Robot_Two + SpaceRanger_Blade (#W43)
+			# Robot_Two + Twin SpaceRanger_Blade (#W43)
 			wr_rot = Vector3(-10.0, 180.0, -8.0); wr_pos = Vector3(0.0, 0.04, 0.05); wr_sc = 1.12
+			wl_rot = Vector3(-10.0, 180.0, 8.0);  wl_pos = Vector3(0.0, 0.04, 0.05); wl_sc = 1.08
 		"clanker":
 			# Clanker (Rig_Large normalized 0.58x) + hammer_A (#W10) — sweet-spot 1.95x chunky Titan Warhammer angled clearly OUTWARD from body!
 			wr_rot = Vector3(68.0, 180.0, 34.0); wr_pos = Vector3(0.08, 0.04, 0.12); wr_sc = 1.95
 		"shotgun_bot":
-			# Robot_Two Blue + Skeleton_Scythe (#W18) — raised curved Reaper Scythe clear of floor & body!
-			wr_rot = Vector3(14.0, 180.0, -48.0); wr_pos = Vector3(0.0, 0.04, -0.04); wr_sc = 1.18
+			# Robot_Two Blue + Skeleton_Scythe (#W18) — lifted & angled cleanly so handle NEVER clips below floor (y >= 0.0m)!
+			wr_rot = Vector3(28.0, 180.0, -72.0); wr_pos = Vector3(0.0, 0.68, 0.24); wr_sc = 1.16
 		"plasma_trooper":
 			# Robot_One White + sniper.glb (#W51) — pistol grip in right hand & handguard resting on left hand!
 			wr_rot = Vector3(0.0, 90.0, 0.0);     wr_pos = Vector3(0.32, -0.25, -0.06); wr_sc = 2.15
 		"arcane_orb":
-			# Robot_Two Yellow + staff_D (#W31)
-			wr_rot = Vector3(-12.0, 180.0, -8.0); wr_pos = Vector3(0.0, 0.06, -0.04); wr_sc = 1.18
+			# Robot_Two Yellow + staff_D (#W31) — lifted cleanly so staff butt never dips below floor (y >= 0.0m)!
+			wr_rot = Vector3(-10.0, 180.0, -8.0); wr_pos = Vector3(0.0, 0.98, 0.22); wr_sc = 1.16
 
 	var w_node: Node3D = _attach_gltf_weapon(skel, "handslot.r", wr_p, wr_rot, wr_pos, wr_sc, w_glow, m_sp_cnt)
 	if not wl_p.is_empty():
 		_attach_gltf_weapon(skel, "handslot.l", wl_p, wl_rot, wl_pos, wl_sc, w_glow, 0)
-	var m_life: Dictionary = _attach_head_life(skel)
+	var m_life: Dictionary = _attach_head_life(skel) if is_local_hero else {"head_mod": null}
 
 	var ap: AnimationPlayer = AnimBank.ensure_player_and_inject(inst, skel, found["anim_player"] as AnimationPlayer)
 	var prof: Dictionary = get_weapon_or_mech_anim_profile("cutlass", true, eff_id)
@@ -1215,8 +1743,27 @@ static func build_monster_rig(mob_id: String, is_phase2: bool = false) -> Dictio
 	_scan_rig_nodes(inst, found, false)
 
 	var skel: Skeleton3D = found["skeleton"] as Skeleton3D
-	var is_large_m: bool = (skel != null and AnimBank.detect_rig_size(skel) == "large")
-	if is_large_m:
+	var is_cc0_native: bool = (glb_p.find("monsters_cc0/") >= 0)
+	var is_large_m: bool = (not is_cc0_native) and (skel != null and AnimBank.detect_rig_size(skel) == "large")
+	if is_cc0_native:
+		# Auto-normalize CC0 Quaternius monster visual height to match Chibi Heroes & KayKit Monsters cleanly!
+		var min_y: float = 999.0
+		var max_y: float = -999.0
+		for mi_c in found["meshes"]:
+			if mi_c is MeshInstance3D and (mi_c as MeshInstance3D).mesh != null:
+				var ab: AABB = (mi_c as MeshInstance3D).mesh.get_aabb()
+				min_y = minf(min_y, ab.position.y)
+				max_y = maxf(max_y, ab.position.y + ab.size.y)
+		var raw_h: float = maxf(0.6, max_y - min_y) if max_y > min_y else 2.2
+		var want_h: float = float(mdef.get("target_h", 0.0))
+		if want_h <= 0.05:
+			want_h = 2.85 if cat == "boss" else (2.45 if cat == "elite" else 1.95)
+		sc = want_h / raw_h
+		if is_phase2:
+			sc *= 1.14
+		if min_y < -0.02 and min_y > -2.0:
+			inst.position.y = -min_y
+	elif is_large_m:
 		sc *= 0.58
 	pivot.scale = Vector3(sc, sc, sc)
 
@@ -1228,20 +1775,38 @@ static func build_monster_rig(mob_id: String, is_phase2: bool = false) -> Dictio
 		var pc: Color = mdef.get("placeholder_color", Color(1.0, 0.25, 0.30)) as Color
 		em = Color(pc.r, pc.g, pc.b, 0.16)
 	_apply_toon_rim_and_optional_tex(found["meshes"], ov_tex, Color.WHITE, em)
-	# On WebGL2, skip double-pass inverted-hull outline on monsters (cuts 41-bone skinned GPU passes by 50% while Hero/Mech stay crisp!).
-	if not OS.has_feature("web"):
+	# On WebGL2 & Native Mobile, skip double-pass inverted-hull outline on monsters (cuts skinned passes by 50% while Hero/Mech stay crisp!).
+	if not _is_lite_platform():
 		_apply_outline_to_meshes(found["meshes"], OUTLINE_WIDTH_LARGE if is_large_m else OUTLINE_WIDTH_BODY)
 
-	var m_hlife: Dictionary = _attach_head_life(skel)
-	var ap: AnimationPlayer = AnimBank.ensure_player_and_inject(inst, skel, found["anim_player"] as AnimationPlayer)
+	var m_hlife: Dictionary = {"head_mod": null}
+	var ap: AnimationPlayer = found["anim_player"] as AnimationPlayer
 	var init_clip: String = "Idle_A"
-	if ap != null:
-		init_clip = AnimBank.pick_clip(ap, ["Skeletons_Idle", "Idle_B", "Idle_A", "Idle"])
-		ap.play(init_clip)
+	if is_cc0_native:
+		# Preserve native CC0 Quaternius animations (Idle/Walk/Run/Flying/Bite/Headbutt/Punch/Death) without KayKit bone injection!
+		if ap != null:
+			for anm_n in ap.get_animation_list():
+				var anm_s: String = str(anm_n)
+				var low_a: String = anm_s.to_lower()
+				if low_a.find("idle") >= 0 or low_a.find("walk") >= 0 or low_a.find("run") >= 0 or low_a.find("flying") >= 0 or low_a.find("gallop") >= 0:
+					var a_res: Animation = ap.get_animation(anm_n)
+					if a_res != null:
+						a_res.loop_mode = Animation.LOOP_LINEAR
+			init_clip = AnimBank.pick_clip(ap, ["Flying_Idle", "Flying", "Idle", "Idle_2"], "Idle")
+			if not init_clip.is_empty():
+				ap.play(init_clip)
+	else:
+		if cat == "boss":
+			m_hlife = _attach_head_life(skel)
+		ap = AnimBank.ensure_player_and_inject(inst, skel, ap)
+		if ap != null:
+			init_clip = AnimBank.pick_clip(ap, ["Skeletons_Idle", "Idle_B", "Idle_A", "Idle"])
+			ap.play(init_clip)
 
 	return {
 		"kind": "monster",
 		"mob_id": mob_id,
+		"is_native_cc0": is_cc0_native,
 		"phase2": is_phase2,
 		"root": root,
 		"model_pivot": pivot,
@@ -1400,9 +1965,86 @@ static func get_weapon_or_mech_anim_profile(wid: String, in_mech: bool, mech_id:
 			}
 
 
+static func _animate_native_cc0_monster_rig(pack: Dictionary, ap: AnimationPlayer, st: Dictionary) -> void:
+	## Drives native CC0 Quaternius monster skeletons (Blob/Big/Flying/Animals) with their built-in clips + hit squash-pop!
+	var alive: bool = bool(st.get("alive", true))
+	var stun_t: float = float(st.get("stun_t", 0.0))
+	var hurt_t: float = float(st.get("hurt_t", 0.0))
+	var atk_t: float = float(st.get("atk_t", 0.0))
+	var is_moving: bool = bool(st.get("is_moving", false))
+	var slow_t: float = float(st.get("slow_t", 0.0))
+	var hitstop_t: float = float(st.get("hitstop_t", 0.0))
+	var hit_flash_t: float = float(st.get("hit_flash_t", 0.0))
+	var broken_t: float = float(st.get("broken_t", 0.0))
+	var poison_t: float = float(st.get("poison_t", 0.0))
+
+	var candidates: Array[String] = ["Flying_Idle", "Flying", "Idle", "Idle_2"]
+	var speed_sc: float = 1.0
+	var blend: float = 0.09
+	if not alive:
+		candidates = ["Death", "HitReact", "HitRecieve"]
+		speed_sc = 1.15; blend = 0.05
+	elif stun_t > 0.02 or hurt_t > 0.02:
+		candidates = ["HitReact", "HitRecieve", "Idle_HitReact1", "Idle"]
+		speed_sc = 1.35 if hurt_t > 0.02 else 0.75; blend = 0.04
+	elif atk_t > 0.01:
+		candidates = ["Attack_Headbutt", "Headbutt", "Bite_Front", "Punch", "Weapon", "Attack_Kick", "Jump"]
+		speed_sc = 1.45; blend = 0.04
+	elif is_moving:
+		candidates = ["Fast_Flying", "Flying", "Gallop", "Run", "Walk"]
+		speed_sc = 1.12 * (0.48 if slow_t > 0.02 else 1.0); blend = 0.08
+	else:
+		candidates = ["Flying_Idle", "Flying", "Idle", "Idle_2"]
+		speed_sc = 0.92 * (0.50 if slow_t > 0.02 else 1.0); blend = 0.12
+
+	var target_clip: String = AnimBank.pick_clip(ap, candidates, "Idle")
+	if not target_clip.is_empty():
+		var prev_clip: String = str(pack.get("last_clip", ""))
+		if target_clip != prev_clip or (not ap.is_playing() and alive):
+			ap.speed_scale = 0.0 if (hitstop_t > 0.004) else speed_sc
+			ap.play(target_clip, blend, 1.0)
+			pack["last_clip"] = target_clip
+		else:
+			ap.speed_scale = 0.0 if (hitstop_t > 0.004) else speed_sc
+
+	var mp: Node3D = pack.get("model_pivot", null) as Node3D
+	if mp != null:
+		var bs: float = float(pack.get("base_scale", 0.92))
+		if hit_flash_t > 0.005:
+			var hfk: float = clampf(hit_flash_t / 0.16, 0.0, 1.0)
+			mp.scale = Vector3(bs * (1.0 + 0.15 * hfk), bs * (1.0 - 0.12 * hfk), bs * (1.0 + 0.15 * hfk))
+		else:
+			mp.scale = Vector3(bs, bs, bs)
+		mp.position = Vector3.ZERO
+		mp.rotation = Vector3.ZERO
+
+	var want_sm: String = "hit_flash" if hit_flash_t > 0.01 else ("broken" if broken_t > 0.02 else ("stun" if stun_t > 0.02 else ("slow" if slow_t > 0.02 else ("poison" if poison_t > 0.02 else "none"))))
+	_sync_status_tint(pack, want_sm)
+
+
+static func set_rig_active(pack: Dictionary, active: bool) -> void:
+	## Halts AnimationPlayer + SkeletonModifier3D bone-skinning on hidden/offscreen rigs (0.00ms CPU when culled!)
+	if pack.is_empty():
+		return
+	var prev_st: Variant = pack.get("_rig_active_state", null)
+	if prev_st != null and bool(prev_st) == active:
+		return
+	pack["_rig_active_state"] = active
+	var ap: AnimationPlayer = pack.get("anim_player", null) as AnimationPlayer
+	if ap != null and is_instance_valid(ap):
+		ap.active = active
+		ap.process_mode = Node.PROCESS_MODE_INHERIT if active else Node.PROCESS_MODE_DISABLED
+	var hmod: Object = pack.get("head_mod", null)
+	if hmod != null and is_instance_valid(hmod) and hmod is SkeletonModifier3D:
+		(hmod as SkeletonModifier3D).active = active
+
+
 static func animate_unit_rig(pack: Dictionary, time_acc: float, st: Dictionary) -> void:
 	var ap: AnimationPlayer = pack.get("anim_player", null) as AnimationPlayer
 	if ap == null:
+		return
+	if bool(pack.get("is_native_cc0", false)):
+		_animate_native_cc0_monster_rig(pack, ap, st)
 		return
 	var forced_clip: String = str(st.get("forced_clip", ""))
 	var candidates: Array[String] = ["Idle_A", "Idle"]
@@ -1436,6 +2078,7 @@ static func animate_unit_rig(pack: Dictionary, time_acc: float, st: Dictionary) 
 	var combo_step: int = int(st.get("combo_step", 0))
 	var charge_r: float = float(st.get("charge_ratio", 0.0))
 	var is_moving: bool = bool(st.get("is_moving", false))
+	var is_sitting: bool = bool(st.get("is_sitting", false))
 	var speed_boost: bool = bool(st.get("speed_boost", false))
 	var mech_tr_t: float = float(st.get("mech_transform_t", 0.0))
 	var aspd_m: float = clampf(float(st.get("aspd_mult", 1.0)), 0.75, 1.55)
@@ -1450,6 +2093,9 @@ static func animate_unit_rig(pack: Dictionary, time_acc: float, st: Dictionary) 
 	elif not alive:
 		candidates = ["Death_A", "Skeletons_Death", "Death_B"]
 		speed_sc = 1.20; blend = 0.05
+	elif is_sitting and not in_mech:
+		candidates = ["Sit_Chair_Idle", "Sit_Floor_Idle", "Idle_A", "Idle"]
+		speed_sc = 0.85; blend = 0.14
 	elif mech_tr_t > 0.01:
 		# Dramatic 0.75s Mech Transformation Emote!
 		if mech_tr_t > MechReg.MECH_TRANSFORM_SWAP_AT:
@@ -1537,7 +2183,8 @@ static func animate_unit_rig(pack: Dictionary, time_acc: float, st: Dictionary) 
 			speed_sc = 0.0
 	elif is_moving:
 		candidates = prof["run"] as Array[String]
-		speed_sc = float(prof["run_speed"])
+		var is_fem_run: bool = str(pack.get("arch", "")) in ["ninja", "cleric", "tiefling", "rogue", "mage"]
+		speed_sc = float(prof["run_speed"]) * (1.08 if is_fem_run else 0.98)
 		# Realistic Slow-Motion Trudge when Slowed (0.42x) / Brisk Foot Cadence when Speed-Boosted (1.38x, same walk pose!)
 		if slow_t > 0.02:
 			speed_sc *= 0.42
@@ -1702,13 +2349,14 @@ static func animate_unit_rig(pack: Dictionary, time_acc: float, st: Dictionary) 
 						mp.scale = Vector3(bs * (1.0 + 0.11 * sq_hp), bs * (1.0 - 0.13 * sq_hp), bs * (1.0 + 0.11 * sq_hp))
 						wep_pop = lerpf(1.44, 1.0, slam_h)
 				elif skill_id in ["rifle_w", "plasma_fan_q"]:
-					# Rifle Q (RMB): Grounded tactical wide-fan sweep + backstep brace!
-					var sw_u: float = clampf(sk_prog * 1.35, 0.0, 1.0)
-					var sq_r: float = maxf(0.0, 1.0 - sk_prog * 1.9)
-					mp.scale = Vector3(bs * (1.0 + 0.06 * sq_r), bs * (1.0 - 0.08 * sq_r), bs * (1.0 + 0.06 * sq_r))
-					mp.rotation.y = deg_to_rad(lerpf(-20.0, 20.0, sw_u) * (1.0 - sk_prog * 0.45))
-					mp.rotation.x = deg_to_rad(-13.0 * (1.0 - sk_prog))
-					wep_pop = lerpf(1.22, 1.0, sk_prog)
+					# Silver Railshot / Plasma Railgun: Crisp sniper brace -> sharp straight-back railgun recoil kick!
+					var kick_u: float = clampf(1.0 - sk_prog * 1.45, 0.0, 1.0)
+					mp.position.z = -0.16 * kick_u
+					mp.position.y = 0.05 * sin(minf(1.0, sk_prog * 2.2) * PI)
+					mp.rotation.x = deg_to_rad(-16.0 * kick_u)
+					mp.scale = Vector3(bs * (1.0 + 0.05 * kick_u), bs * (1.0 - 0.06 * kick_u), bs * (1.0 + 0.05 * kick_u))
+					wep_pos_off = Vector3(0.0, 0.02 * kick_u, -0.10 * kick_u)
+					wep_pop = lerpf(1.24, 1.0, sk_prog)
 				elif skill_id in ["rifle_e", "plasma_cannon_e"]:
 					# Rifle E (Shift): Overhead Rune Grenade / Plasma Bomb Throw — back-coil -> explosive overhead whip-throw -> balanced follow-through!
 					if sk_prog < 0.28:
@@ -1738,22 +2386,80 @@ static func animate_unit_rig(pack: Dictionary, time_acc: float, st: Dictionary) 
 					mp.rotation.x = deg_to_rad(-14.0 + 16.0 * maxf(0.0, -bolt_snap))
 					wep_pop = 1.24 + 0.18 * absf(bolt_snap)
 			elif atk_t > 0.001:
-				# Crisp Weapon-Matched Normal Attack Feel (3rd finisher gets bold 1.28x weapon pop!)
+				# Crisp 3-Hit Anime Combo Choreography (Coil -> Fast Snap -> Clean Follow-Through, easy on the eyes!)
 				var a_prog: float = clampf(1.0 - atk_t / atk_dur, 0.0, 1.0)
-				if atk_step == 3:
-					wep_pop = lerpf(1.28, 1.0, a_prog)
-					if wid == "brass_hammer":
-						mp.position.y = sin(a_prog * PI) * 0.22
-						mp.rotation.x = deg_to_rad(14.0 * sin(a_prog * PI))
-					elif wid == "steam_rifle" or (in_mech and mech_id == "plasma_trooper"):
-						# Beloved Rifle Hop-Shot Recoil moved onto Left-Click Special 3rd-Hit Finisher!
-						mp.position.y = sin(a_prog * PI) * 0.26
-						mp.rotation.x = deg_to_rad(-22.0 * (1.0 - a_prog))
+				var is_rf_na: bool = (wid == "steam_rifle" or (in_mech and mech_id == "plasma_trooper"))
+				var is_st_na: bool = (wid == "tide_staff" or (in_mech and mech_id == "arcane_orb"))
+				if is_rf_na:
+					if atk_step == 3:
+						# Sniper 3rd-Hit Overcharge Finisher: crisp hop-shot recoil!
+						mp.position.y = sin(a_prog * PI) * 0.24
+						mp.position.z = -0.12 * (1.0 - a_prog)
+						mp.rotation.x = deg_to_rad(-20.0 * (1.0 - a_prog))
 						wep_pop = lerpf(1.26, 1.0, a_prog)
 					else:
-						mp.rotation.x = deg_to_rad(12.0 * sin(a_prog * PI))
-				elif wid == "steam_rifle" or (in_mech and mech_id == "plasma_trooper"):
-					mp.rotation.x = deg_to_rad(-7.0 * (1.0 - a_prog))
+						var rk_n: float = clampf(1.0 - a_prog * 1.6, 0.0, 1.0)
+						mp.position.z = -0.08 * rk_n
+						mp.rotation.x = deg_to_rad(-9.0 * rk_n)
+						wep_pop = lerpf(1.12, 1.0, a_prog)
+				elif is_st_na:
+					# Staff 3-Hit Cast Flourish (graceful alternating wrist-twirl -> 3rd-hit arcane lift!)
+					var st_dir: float = -1.0 if (atk_step == 2) else 1.0
+					var st_sw: float = sin(minf(1.0, a_prog * 1.45) * PI)
+					mp.rotation.y = deg_to_rad(22.0 * st_dir * st_sw)
+					mp.rotation.x = deg_to_rad((-12.0 if atk_step == 3 else 6.0) * st_sw)
+					if atk_step == 3:
+						mp.position.y = st_sw * 0.12
+						wep_pop = lerpf(1.24, 1.0, a_prog)
+					else:
+						wep_pop = lerpf(1.12, 1.0, a_prog)
+				else:
+					# Melee 3-Hit Combo (Cutlass / Hammer / Harpoon Scythe): distinct coil -> snap -> follow-through!
+					var wind_end: float = 0.26 if wid == "brass_hammer" else 0.20
+					if atk_step == 3:
+						if a_prog < wind_end:
+							var wu3: float = a_prog / wind_end
+							mp.position.y = wu3 * (0.28 if wid == "brass_hammer" else 0.16)
+							mp.rotation.x = deg_to_rad((-20.0 if wid == "brass_hammer" else -12.0) * wu3)
+							mp.rotation.y = deg_to_rad(-34.0 * wu3)
+							wep_pop = 1.0 + 0.24 * wu3
+						else:
+							var su3: float = clampf((a_prog - wind_end) / (1.0 - wind_end), 0.0, 1.0)
+							var snap3: float = minf(1.0, su3 * 2.4)
+							var decay3: float = 1.0 - maxf(0.0, (su3 - 0.45) / 0.55)
+							var sq3: float = maxf(0.0, 1.0 - su3 * 2.2)
+							if wid == "brass_hammer":
+								mp.position.y = maxf(0.0, (1.0 - snap3) * 0.28)
+								mp.rotation.x = deg_to_rad(22.0 * decay3)
+								mp.scale = Vector3(bs * (1.0 + 0.11 * sq3), bs * (1.0 - 0.12 * sq3), bs * (1.0 + 0.11 * sq3))
+								wep_pop = lerpf(1.36, 1.0, su3)
+							elif wid == "harpoon":
+								mp.rotation.y = deg_to_rad(lerpf(-40.0, 50.0, snap3) * decay3)
+								mp.rotation.x = deg_to_rad(14.0 * decay3)
+								mp.position.z = 0.10 * sin(su3 * PI)
+								wep_pop = lerpf(1.32, 1.0, su3)
+							else:
+								mp.position.y = sin(su3 * PI) * 0.14
+								mp.rotation.y = deg_to_rad(lerpf(-34.0, 42.0, snap3) * decay3)
+								mp.rotation.x = deg_to_rad(15.0 * decay3)
+								mp.position.z = 0.12 * sin(su3 * PI)
+								wep_pop = lerpf(1.34, 1.0, su3)
+					else:
+						# Hit 1 (Right->Left diagonal) & Hit 2 (Reverse Backhand Left->Right)!
+						var sgn_c: float = 1.0 if atk_step == 1 else -1.0
+						if a_prog < wind_end:
+							var wu: float = a_prog / wind_end
+							mp.rotation.y = deg_to_rad(-24.0 * sgn_c * wu)
+							mp.rotation.x = deg_to_rad(-6.0 * wu)
+							wep_pop = 1.0 + 0.10 * wu
+						else:
+							var su: float = clampf((a_prog - wind_end) / (1.0 - wind_end), 0.0, 1.0)
+							var snap_c: float = minf(1.0, su * 2.5)
+							var dec_c: float = 1.0 - maxf(0.0, (su - 0.45) / 0.55)
+							mp.rotation.y = deg_to_rad(lerpf(-24.0, 30.0, snap_c) * sgn_c * dec_c)
+							mp.rotation.x = deg_to_rad(11.0 * dec_c)
+							mp.position.z = 0.08 * sin(su * PI)
+							wep_pop = lerpf(1.20 if atk_step == 2 else 1.18, 1.0, su)
 			elif charge_r > 0.01:
 				# Progressive Hold-to-Charge Weapon Wind-Up (0% -> 100%) + subtle Stage-2 power tremor!
 				var cr_e: float = clampf(charge_r, 0.0, 1.0)
@@ -1822,11 +2528,11 @@ static func animate_unit_rig(pack: Dictionary, time_acc: float, st: Dictionary) 
 				mp.scale = Vector3(bs * (1.0 + 0.11 * sq_r), bs * (1.0 - 0.11 * sq_r), bs * (1.0 + 0.11 * sq_r))
 				mp.rotation.x -= deg_to_rad(16.0 * ru)
 				mp.position.z -= 0.16 * ru
-				if hitstop_t > 0.004 and str(pack.get("kind", "")) == "monster":
+				if hitstop_t > 0.004:
 					mp.position.x += sin(time_acc * 92.0) * 0.065
 
 		# Apply Weapon Impact Pop + Progressive Wind-Up Offset + Scythe Throw Visibility + Forge Sparkles + Combo3 Glint!
-		if bool(st.get("weapon_thrown", false)):
+		if bool(st.get("weapon_thrown", false)) or is_sitting:
 			wep_hide = true
 		var wn_f: Node3D = pack.get("weapon_node", null) as Node3D
 		if wn_f != null and is_instance_valid(wn_f):
@@ -1852,7 +2558,7 @@ static func animate_unit_rig(pack: Dictionary, time_acc: float, st: Dictionary) 
 					c3_n.rotation.y = time_acc * 4.8
 					c3_n.rotation.z = time_acc * 3.1
 
-	# Diegetic Status Body Color Tint (Hit Flash = bright white-gold impact pop, Vanish, Broken, Poison, Slow)
+	# Diegetic Status Body Color Tint (Hit Flash = bright white-gold impact pop, Vanish, Broken, Poison, Slow — NO green body wash on heals!)
 	var vanish_t: float = float(st.get("vanish_t", 0.0))
 	var want_tint: String = "none"
 	if alive:
@@ -1868,7 +2574,7 @@ static func animate_unit_rig(pack: Dictionary, time_acc: float, st: Dictionary) 
 			want_tint = "slow"
 	_sync_status_tint(pack, want_tint)
 
-	# Living Head Language: Stun Dizzy Wobble / Poison Droop / Hero Idle Look-Up / Style-1 Mech Radar Scan!
+	# Living Head Language + Male/Female Distinct Idle & Walk/Run Posture Modifier!
 	_update_idle_life(pack, time_acc, st)
 
 
@@ -1882,9 +2588,24 @@ static func _update_idle_life(pack: Dictionary, time_acc: float, st: Dictionary)
 	pack["last_t"] = time_acc
 
 	var alive: bool = bool(st.get("alive", true))
+	var is_sitting: bool = bool(st.get("is_sitting", false))
 	var stun_t: float = float(st.get("stun_t", 0.0))
 	var poison_t: float = float(st.get("poison_t", 0.0))
 	var kind_s: String = str(pack.get("kind", ""))
+	var ap_s: AnimationPlayer = pack.get("anim_player", null) as AnimationPlayer
+	var playing_native_sit: bool = (ap_s != null and str(ap_s.current_animation).begins_with("Sit_"))
+	var want_proc_sit: float = 1.0 if (is_sitting and not playing_native_sit) else 0.0
+	hmod.sit_blend = lerpf(hmod.sit_blend, want_proc_sit, minf(1.0, dt * 10.0))
+
+	# Update Male vs Female Posture & Walk Gait continuously!
+	if hmod.use_gender_posture:
+		var combat_act: bool = (not alive) or stun_t > 0.02 or float(st.get("atk_t", 0.0)) > 0.01 or float(st.get("skill_t", 0.0)) > 0.01 or float(st.get("dash_t", 0.0)) > 0.01 or float(st.get("charge_ratio", 0.0)) > 0.01
+		var want_pb: float = 0.14 if combat_act else 1.0
+		var want_mb: float = 1.0 if bool(st.get("is_moving", false)) else 0.0
+		var force_snap: bool = bool(st.get("force_posture_snap", false))
+		hmod.posture_blend = want_pb if force_snap else lerpf(hmod.posture_blend, want_pb, minf(1.0, dt * 12.0))
+		hmod.move_blend = want_mb if force_snap else lerpf(hmod.move_blend, want_mb, minf(1.0, dt * 10.0))
+		hmod.phase_t = time_acc
 
 	# Diegetic Status Head Pose takes top priority (Stun = dizzy head wobble, Poison = sickly drooped head!)
 	if alive and stun_t > 0.02:

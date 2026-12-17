@@ -130,7 +130,7 @@ static func build_lobby(
 	hdr.add_child(title_box)
 
 	var lbl_title := Label.new()
-	lbl_title.text = "IRON CRYPT · PVP 10v10"
+	lbl_title.text = "หุ่นเหล็กไหล (WATER IRON) · PVP 10v10"
 	lbl_title.add_theme_font_size_override("font_size", 20 if is_mob else 26)
 	lbl_title.add_theme_color_override("font_color", Color(1.0, 0.90, 0.38))
 	title_box.add_child(lbl_title)
@@ -214,23 +214,40 @@ static func build_lobby(
 	btn_cfg.pressed.connect(on_open_settings)
 	top_bar.add_child(btn_cfg)
 
-	if is_pc:
-		var btn_pck := Button.new()
-		btn_pck.text = "ปุ่ม PC"
-		btn_pck.focus_mode = Control.FOCUS_NONE
-		btn_pck.custom_minimum_size = Vector2(118, 46)
-		btn_pck.add_theme_font_size_override("font_size", 17)
-		btn_pck.add_theme_stylebox_override("normal", _sb(Color(0.15, 0.12, 0.26, 0.96), Color(0.84, 0.62, 1.0), 2, 10))
-		btn_pck.pressed.connect(on_open_pc_keys)
-		top_bar.add_child(btn_pck)
+	var btn_pck := Button.new()
+	btn_pck.text = "ปุ่ม PC"
+	btn_pck.focus_mode = Control.FOCUS_NONE
+	btn_pck.custom_minimum_size = Vector2(104 if is_mob else 118, 38 if is_mob else 46)
+	btn_pck.add_theme_font_size_override("font_size", 16 if is_mob else 17)
+	btn_pck.add_theme_stylebox_override("normal", _sb(Color(0.15, 0.12, 0.26, 0.96), Color(0.84, 0.62, 1.0), 2, 10))
+	btn_pck.pressed.connect(on_open_pc_keys)
+	btn_pck.visible = is_pc
+	top_bar.add_child(btn_pck)
 
 	var state: Dictionary = {
 		"weapon": str(init_loadout.get("weapon", "cutlass")),
 		"head": str(init_loadout.get("head", "ghost_hood")),
 		"chest": str(init_loadout.get("chest", "pirate_coat")),
 		"boots": str(init_loadout.get("boots", "captain_boots")),
+		"pet": str(init_loadout.get("pet", "clockwork_parrot")),
+		"gender": str(init_loadout.get("gender", "m")),
 	}
 	var btn_groups: Dictionary = {"weapon": {}, "head": {}, "chest": {}, "boots": {}}
+
+	# Male / Female Character Gender Toggle right in Lobby Top Bar (clean 2-pill switcher!)
+	var btn_gen_m := Button.new()
+	btn_gen_m.text = "ชาย"
+	btn_gen_m.focus_mode = Control.FOCUS_NONE
+	btn_gen_m.custom_minimum_size = Vector2(56 if is_mob else 68, 38 if is_mob else 46)
+	btn_gen_m.add_theme_font_size_override("font_size", 15 if is_mob else 17)
+	top_bar.add_child(btn_gen_m)
+
+	var btn_gen_f := Button.new()
+	btn_gen_f.text = "หญิง"
+	btn_gen_f.focus_mode = Control.FOCUS_NONE
+	btn_gen_f.custom_minimum_size = Vector2(56 if is_mob else 68, 38 if is_mob else 46)
+	btn_gen_f.add_theme_font_size_override("font_size", 15 if is_mob else 17)
+	top_bar.add_child(btn_gen_f)
 
 	# === TWO WIZARD PAGES ===
 	var page_weapons := VBoxContainer.new()
@@ -287,7 +304,12 @@ static func build_lobby(
 		var wm_cur: Dictionary = WEAPON_META.get(cur_w, WEAPON_META["cutlass"]) as Dictionary
 		step2_w_icon.texture = SkillIcons.get_skill_icon(str(wm_cur["icon"]))
 		step2_m_icon.texture = SkillIcons.get_skill_icon(str(wm_cur["m_icon"]))
-		step2_title.text = "จัดสาย — %s (%s)" % [str(wm_cur["lbl"]), str(wm_cur["sub"])]
+		var is_f: bool = (str(state.get("gender", "m")) == "f")
+		btn_gen_m.add_theme_stylebox_override("normal", _sb(Color(0.10, 0.24, 0.42, 0.98) if not is_f else Color(0.08, 0.10, 0.17, 0.94), Color(0.32, 0.86, 1.0) if not is_f else Color(0.30, 0.36, 0.48), 3 if not is_f else 2, 10))
+		btn_gen_m.add_theme_color_override("font_color", Color(0.86, 0.98, 1.0) if not is_f else Color(0.68, 0.72, 0.82))
+		btn_gen_f.add_theme_stylebox_override("normal", _sb(Color(0.36, 0.12, 0.26, 0.98) if is_f else Color(0.08, 0.10, 0.17, 0.94), Color(1.0, 0.50, 0.78) if is_f else Color(0.30, 0.36, 0.48), 3 if is_f else 2, 10))
+		btn_gen_f.add_theme_color_override("font_color", Color(1.0, 0.90, 0.96) if is_f else Color(0.68, 0.72, 0.82))
+		step2_title.text = "จัดสาย — %s (%s · %s)" % [str(wm_cur["lbl"]), str(wm_cur["sub"]), "หญิง" if is_f else "ชาย"]
 
 		for slot_k in ["weapon", "head", "chest", "boots"]:
 			var cur_id: String = str(state[slot_k])
@@ -302,6 +324,15 @@ static func build_lobby(
 				b_it.add_theme_stylebox_override("normal", _sb(bg_c, accent, 3 if sel else 2, 12))
 				b_it.add_theme_stylebox_override("hover", _sb(bg_c.lightened(0.08), accent.lightened(0.20), 3, 12))
 		on_loadout_changed.call(state.duplicate())
+
+	btn_gen_m.pressed.connect(func():
+		state["gender"] = "m"
+		refresh_ui.call()
+	)
+	btn_gen_f.pressed.connect(func():
+		state["gender"] = "f"
+		refresh_ui.call()
+	)
 
 	# =========================================================================
 	# PAGE 1: STEP 1/2 — 5 LARGE WEAPON & MECH CLASS CARDS (BIG MINIMAL TEXT!)
@@ -436,13 +467,14 @@ static func build_lobby(
 	p1_act.add_child(btn_watch)
 
 	var btn_lv := Button.new()
-	btn_lv.text = "ตีมอน (เร็วๆ นี้)"
+	btn_lv.text = "« โลก Open-World"
 	btn_lv.focus_mode = Control.FOCUS_NONE
 	btn_lv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	btn_lv.custom_minimum_size = Vector2(114 if is_mob else 168, 50 if is_mob else 58)
-	btn_lv.add_theme_font_size_override("font_size", 14 if is_mob else 16)
-	btn_lv.add_theme_color_override("font_color", Color(0.68, 0.74, 0.84))
-	btn_lv.add_theme_stylebox_override("normal", _sb(Color(0.10, 0.11, 0.16, 0.92), Color(0.36, 0.42, 0.54), 1, 12))
+	btn_lv.custom_minimum_size = Vector2(126 if is_mob else 178, 50 if is_mob else 58)
+	btn_lv.add_theme_font_size_override("font_size", 15 if is_mob else 17)
+	btn_lv.add_theme_color_override("font_color", Color(0.56, 1.00, 0.74))
+	btn_lv.add_theme_stylebox_override("normal", _sb(Color(0.08, 0.20, 0.16, 0.96), Color(0.36, 0.92, 0.62), 2, 12))
+	btn_lv.add_theme_stylebox_override("hover", _sb(Color(0.12, 0.28, 0.22, 1.0), Color(0.58, 1.00, 0.78), 2, 12))
 	btn_lv.pressed.connect(on_leveling_soon)
 	p1_act.add_child(btn_lv)
 
@@ -579,31 +611,47 @@ static func build_lobby(
 	# Attach PINNED Sticky Footer OUTSIDE ScrollContainer at the very bottom of card_vb!
 	card_vb.add_child(footer_panel)
 
-	var apply_viewport_layout: Callable = func(vp_w: float, left_pad: float, right_pad: float):
+	var apply_viewport_layout: Callable = func(vp_w: float, left_pad: float, right_pad: float, top_pad: float = 0.0, bot_pad: float = 0.0):
 		var narrow_cols: int = 2 if vp_w < 580.0 else 5
 		w_row.columns = narrow_cols
 		for gg in gear_grids:
 			gg.columns = narrow_cols
 		outer_mg.add_theme_constant_override("margin_left", maxi(8 if is_mob else 16, int(round(left_pad))))
 		outer_mg.add_theme_constant_override("margin_right", maxi(8 if is_mob else 16, int(round(right_pad))))
+		outer_mg.add_theme_constant_override("margin_top", maxi(6 if is_mob else 12, int(round(top_pad))))
+		outer_mg.add_theme_constant_override("margin_bottom", maxi(6 if is_mob else 12, int(round(bot_pad))))
 
 	refresh_ui.call()
 	show_step.call(1)
 	return {
 		"root": bg,
+		"hdr": hdr,
+		"online_pill": online_pill,
 		"lbl_online": lbl_online,
 		"inp_name": inp_name,
+		"btn_pc_keys": btn_pck,
 		"state": state,
 		"show_step": show_step,
 		"apply_viewport_layout": apply_viewport_layout,
 	}
 
 
-static func update_online_label(refs: Dictionary, tot: int, _pc_cnt: int, _mob_cnt: int, ping_ms: int) -> void:
+static func update_online_label(refs: Dictionary, tot: int, _pc_cnt: int, _mob_cnt: int, ping_ms: int, is_connected: bool = true, is_connecting: bool = false) -> void:
 	if refs.is_empty() or not refs.has("lbl_online"):
 		return
 	var lbl: Label = refs["lbl_online"] as Label
 	if lbl == null or not is_instance_valid(lbl):
 		return
-	var p_txt: String = (" · %dms" % ping_ms) if ping_ms > 0 else ""
-	lbl.text = "ออนไลน์ %d คน%s" % [maxi(1, tot), p_txt]
+	var txt: String
+	var col: Color
+	if not is_connected:
+		txt = "กำลังเชื่อมต่อ..." if is_connecting else "ออฟไลน์ (กำลังเชื่อมใหม่...)"
+		col = Color(1.0, 0.82, 0.36) if is_connecting else Color(1.0, 0.56, 0.52)
+	else:
+		var p_txt: String = (" · %dms" % ping_ms) if ping_ms > 0 else ""
+		txt = "ออนไลน์ %d คน%s" % [maxi(1, tot), p_txt]
+		col = Color(0.55, 0.98, 0.72)
+	if lbl.text == txt:
+		return
+	lbl.text = txt
+	lbl.add_theme_color_override("font_color", col)

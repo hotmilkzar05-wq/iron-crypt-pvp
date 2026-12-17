@@ -152,7 +152,9 @@ func quick_set_tier_and_plus(tier: int, plus: int) -> void:
 func craft_stone(stone_id: String) -> Dictionary:
 	if stone_id == "weapon_stone":
 		if int(materials["steam_crystal"]) < 2 or int(materials["moon_talisman"]) < 2 or silver < 100:
-			return {"ok": false, "msg": "ต้องการ ผลึกไอน้ำ ×2 + ยันต์จันทร์ ×2 + 100 Silver"}
+			var m1: String = str(EquipReg.MATS.get("steam_crystal", {}).get("name_th", "ผลึกแกนรูน"))
+			var m2: String = str(EquipReg.MATS.get("moon_talisman", {}).get("name_th", "ตรารัตติกาล"))
+			return {"ok": false, "msg": "ต้องการ %s ×2 + %s ×2 + 100 Silver" % [m1, m2]}
 		materials["steam_crystal"] = int(materials["steam_crystal"]) - 2
 		materials["moon_talisman"] = int(materials["moon_talisman"]) - 2
 		silver -= 100
@@ -160,7 +162,9 @@ func craft_stone(stone_id: String) -> Dictionary:
 		return {"ok": true, "msg": "คราฟ หินตีอาวุธ ×1 สำเร็จ!"}
 	elif stone_id == "armor_stone":
 		if int(materials["emerald_wood"]) < 2 or int(materials["gold_scale"]) < 2 or silver < 100:
-			return {"ok": false, "msg": "ต้องการ ไม้มรกต ×2 + เกล็ดทอง ×2 + 100 Silver"}
+			var m3: String = str(EquipReg.MATS.get("emerald_wood", {}).get("name_th", "ไม้โอ๊กต้องสาป"))
+			var m4: String = str(EquipReg.MATS.get("gold_scale", {}).get("name_th", "โลหะเงินศักดิ์สิทธิ์"))
+			return {"ok": false, "msg": "ต้องการ %s ×2 + %s ×2 + 100 Silver" % [m3, m4]}
 		materials["emerald_wood"] = int(materials["emerald_wood"]) - 2
 		materials["gold_scale"] = int(materials["gold_scale"]) - 2
 		silver -= 100
@@ -170,6 +174,12 @@ func craft_stone(stone_id: String) -> Dictionary:
 
 
 func craft_item(slot: String, item_id: String, tier: int, city_bonus: bool = true) -> Dictionary:
+	if not (slot in ["weapon", "head", "chest", "boots"]):
+		return {"ok": false, "msg": "ช่องสวมใส่ไม่รองรับการคราฟ"}
+	var valid_map: Dictionary = EquipReg.get_weapons() if slot == "weapon" else (EquipReg.get_heads() if slot == "head" else (EquipReg.get_chests() if slot == "chest" else EquipReg.get_boots()))
+	if not valid_map.has(item_id):
+		return {"ok": false, "msg": "ไม่พบรหัสไอเทมที่ต้องการคราฟ"}
+	tier = clampi(tier, 1, 6)
 	var cost: Dictionary = EquipReg.get_craft_cost(slot, item_id, tier)
 	var req_mats: Dictionary = cost["mats"]
 	var req_silver: int = int(cost["silver"])
@@ -205,7 +215,7 @@ func forge_item(item: Dictionary) -> Dictionary:
 	var slot: String = str(item.get("slot", ""))
 	if slot == "pet":
 		return {"ok": false, "msg": "สัตว์เลี้ยงบินไม่ต้องตีบวกครับ"}
-	var cur_p: int = int(item.get("plus", 0))
+	var cur_p: int = maxi(0, int(item.get("plus", 0)))
 	if cur_p >= 10:
 		return {"ok": false, "msg": "ตีบวกสูงสุด +10 แล้ว! สามารถกด 'อัปขั้น (Evolution)' ได้เลย"}
 	var next_p: int = cur_p + 1
@@ -249,12 +259,14 @@ func evolve_item(item: Dictionary) -> Dictionary:
 	if cur_t >= 6:
 		return {"ok": false, "msg": "อยู่ขั้นสูงสุด T6 +10 แล้วครับ!"}
 	var next_t: int = cur_t + 1
-	var slot: String = str(item["slot"])
+	var slot: String = str(item.get("slot", ""))
+	if slot == "pet" or not (slot in ["weapon", "head", "chest", "boots"]):
+		return {"ok": false, "msg": "ไอเทมประเภทนี้ไม่สามารถอัปขั้นได้"}
 	var iid: String = str(item["item_id"])
 	var sacrifice_idx: int = -1
 	for i in range(inventory.size()):
 		var cand: Dictionary = inventory[i]
-		if str(cand.get("slot", "")) == slot and str(cand.get("item_id", "")) == iid and int(cand.get("tier", 0)) == next_t and not bool(cand.get("locked", false)):
+		if str(cand.get("slot", "")) == slot and str(cand.get("item_id", "")) == iid and int(cand.get("tier", 0)) == next_t and int(cand.get("plus", 0)) == 0 and not bool(cand.get("locked", false)):
 			sacrifice_idx = i
 			break
 	if sacrifice_idx < 0:
@@ -304,21 +316,26 @@ func compute_hero_stats() -> Dictionary:
 	var c_am: float = EquipReg.calc_armor_mult(int(c_item.get("tier", 1)), int(c_item.get("plus", 0))) if has_c else 1.0
 	var b_am: float = EquipReg.calc_armor_mult(int(b_item.get("tier", 1)), int(b_item.get("plus", 0))) if has_b else 1.0
 
-	var max_hp: int = int(round(
+	var raw_hp: float = (
 		520.0
 		+ float(w_def.get("bonus_hp", 0)) * w_m
 		+ float(h_def.get("bonus_hp", 0)) * h_m
 		+ float(c_def.get("bonus_hp", 0)) * c_m
 		+ float(b_def.get("bonus_hp", 0)) * b_m
-	))
-	var dmg: float = float(w_def.get("base_dmg", 38)) * w_m * float(c_def.get("dmg_mult_mod", 1.0))
+	)
+	var max_hp: int = maxi(1, int(round(raw_hp * EquipReg.GLOBAL_STAT_SCALE)))
+	# Exact 1:1 parity with EquipmentRegistry.compute_loadout_stats (Unified x0.35 Scale + Anti-Ranged-Tank Rule!)
+	var cid_s: String = str(c_item.get("item_id", "")) if has_c else ""
+	var ranged_tank_pen: float = 0.80 if (bool(w_def.get("is_ranged", false)) and cid_s in ["bastion_cuirass", "brass_plate"]) else 1.0
+	var ranged_plate_spd: float = 0.92 if (bool(w_def.get("is_ranged", false)) and cid_s in ["bastion_cuirass", "brass_plate"]) else 1.0
+	var dmg: float = float(w_def.get("base_dmg", 38)) * w_m * float(c_def.get("dmg_mult_mod", 1.0)) * ranged_tank_pen * EquipReg.GLOBAL_STAT_SCALE
 	var armor: float = (
 		float(w_def.get("bonus_armor", 0)) * w_am
 		+ float(h_def.get("bonus_armor", 0)) * h_am
 		+ float(c_def.get("bonus_armor", 0)) * c_am
 		+ float(b_def.get("bonus_armor", 0)) * b_am
 	)
-	var move_spd: float = 1.62 + float(w_def.get("move_bonus", 0.0)) * 0.65 + float(b_def.get("move_bonus", 0.0)) * 0.65
+	var move_spd: float = (1.62 + float(w_def.get("move_bonus", 0.0)) * 0.65 + float(b_def.get("move_bonus", 0.0)) * 0.65) * ranged_plate_spd
 	var crit_chance: float = 0.12 + float(p_def.get("bonus_crit", 0.0))
 	var ip_sum: int = (EquipReg.calc_item_ip(w_item) if has_w else 0) + (EquipReg.calc_item_ip(h_item) if has_h else 0) + (EquipReg.calc_item_ip(c_item) if has_c else 0) + (EquipReg.calc_item_ip(b_item) if has_b else 0)
 	var avg_ip: int = int(round(float(ip_sum) / 4.0))
