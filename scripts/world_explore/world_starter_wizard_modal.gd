@@ -1043,6 +1043,10 @@ func _go_step(idx: int) -> void:
 	if is_step1:
 		if _sub_vp != null:
 			_sub_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		if not _focus_hero_rig.is_empty():
+			RigLoader.set_rig_active(_focus_hero_rig, false)
+		if not _focus_mech_rig.is_empty():
+			RigLoader.set_rig_active(_focus_mech_rig, false)
 		var wi: int = _get_active_weapon_idx()
 		_animate_banner_focus(wi, false)
 		if _banner_clicked:
@@ -1248,6 +1252,11 @@ func set_open(open: bool, preview_only: bool = false) -> void:
 	else:
 		if _sub_vp != null:
 			_sub_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		# Stop both 23-bone preview AnimationPlayers so closed Starter Wizard consumes ZERO CPU during gameplay!
+		if not _focus_hero_rig.is_empty():
+			RigLoader.set_rig_active(_focus_hero_rig, false)
+		if not _focus_mech_rig.is_empty():
+			RigLoader.set_rig_active(_focus_mech_rig, false)
 		# Release all 5 large full-bleed class banners from UI & RuneTheme cache (~25-30 MB VRAM freed during gameplay!)
 		for ent_cl in _banner_entries:
 			var art_cl: TextureRect = ent_cl.get("art") as TextureRect

@@ -189,6 +189,12 @@ func apply_preset(preset_id: String) -> bool:
 	return true
 
 
+var _bonus_sig_pve: int = -1
+var _bonus_cache_pve: Dictionary = {}
+var _bonus_sig_pvp: int = -1
+var _bonus_cache_pvp: Dictionary = {}
+
+
 func compute_bonuses(is_pvp: bool = false) -> Dictionary:
 	var str_v: int = MIN_STAT if force_all_ones else clampi(int(stats.get("STR", 1)), MIN_STAT, MAX_STAT)
 	var agi_v: int = MIN_STAT if force_all_ones else clampi(int(stats.get("AGI", 1)), MIN_STAT, MAX_STAT)
@@ -196,6 +202,13 @@ func compute_bonuses(is_pvp: bool = false) -> Dictionary:
 	var int_v: int = MIN_STAT if force_all_ones else clampi(int(stats.get("INT", 1)), MIN_STAT, MAX_STAT)
 	var dex_v: int = MIN_STAT if force_all_ones else clampi(int(stats.get("DEX", 1)), MIN_STAT, MAX_STAT)
 	var luk_v: int = MIN_STAT if force_all_ones else clampi(int(stats.get("LUK", 1)), MIN_STAT, MAX_STAT)
+	var sig: int = str_v | (agi_v << 7) | (vit_v << 14) | (int_v << 21) | (dex_v << 28) | (luk_v << 35)
+	if is_pvp:
+		if sig == _bonus_sig_pvp:
+			return _bonus_cache_pvp
+	else:
+		if sig == _bonus_sig_pve:
+			return _bonus_cache_pve
 
 	# STR: Melee Damage + Shield Break (Soft-capped +26%)
 	var melee_dmg_mult: float = 1.0 + minf(0.26, float(str_v - 1) * 0.0034 + floor(float(str_v) / 10.0) * 0.015)
@@ -233,7 +246,7 @@ func compute_bonuses(is_pvp: bool = false) -> Dictionary:
 	var crit_def_reduce: float = minf(0.18, float(luk_v - 1) * 0.0030)
 	var buff_lv2_chance: float = 0.0 if is_pvp else minf(0.45, float(luk_v - 1) * 0.0076)
 
-	return {
+	var res_b: Dictionary = {
 		"melee_dmg_mult": melee_dmg_mult,
 		"shield_break_mult": shield_break_mult,
 		"aspd_mult": aspd_mult,
@@ -256,6 +269,13 @@ func compute_bonuses(is_pvp: bool = false) -> Dictionary:
 		"crit_def_reduce": crit_def_reduce,
 		"buff_lv2_chance": buff_lv2_chance,
 	}
+	if is_pvp:
+		_bonus_sig_pvp = sig
+		_bonus_cache_pvp = res_b
+	else:
+		_bonus_sig_pve = sig
+		_bonus_cache_pve = res_b
+	return res_b
 
 
 func save_stats() -> void:

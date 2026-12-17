@@ -160,6 +160,7 @@ static func batch_hub_into_chunks(hub_root: Node3D, exclude_nodes: Array = []) -
 					added_any = true
 			if not added_any:
 				continue
+			st.index()
 			var merged_mesh: ArrayMesh = st.commit()
 			if merged_mesh == null:
 				continue
@@ -178,9 +179,11 @@ static func batch_hub_into_chunks(hub_root: Node3D, exclude_nodes: Array = []) -
 			"is_chunk": true,
 		})
 
-	# Hide original individual MeshInstance3D nodes that were cleanly merged into chunks!
+	# Free original individual MeshInstance3D nodes that were cleanly merged into chunks (reclaims RAM/SceneTree nodes!)
 	for orig_mi in merged_nodes:
 		orig_mi.visible = false
+		if orig_mi.get_child_count() == 0:
+			orig_mi.queue_free()
 
 	return {
 		"chunk_nodes": chunk_entries,

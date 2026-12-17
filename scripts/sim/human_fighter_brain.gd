@@ -362,10 +362,12 @@ static func _steer_move_toward(sim, u: Dictionary, goal_pos: Vector2, spd: float
 	var hit_w: bool = sim._move_with_collision(u, try_dir * step_len)
 	var moved_d: float = (u["pos"] as Vector2).distance_to(before_p)
 	if hit_w and moved_d < step_len * 0.35:
-		# Probe tangent detour angles around rails, shorelines, and boulders!
+		# Probe tangent detour angles around rails, shorelines, and boulders (use 2 fast probes in 20v20 crowds!)
 		var best_moved: float = moved_d
 		var best_ang: float = 1.15
-		for ang_deg in [65.0, -65.0, 100.0, -100.0, 132.0, -132.0]:
+		var is_big_crowd: bool = sim.gvg_sim.active and (sim.party_allies.size() + sim.monsters.size()) >= 24
+		var probe_angs: Array = [75.0, -75.0, 125.0] if is_big_crowd else [65.0, -65.0, 100.0, -100.0, 132.0, -132.0]
+		for ang_deg in probe_angs:
 			var s_mul: float = det_sign if ang_deg > 0.0 else -det_sign
 			var a_rad: float = deg_to_rad(absf(ang_deg)) * s_mul
 			var cand_dir: Vector2 = base_dir.rotated(a_rad)

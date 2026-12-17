@@ -45,6 +45,11 @@ const WEAPON_TO_HERO_FEMALE: Dictionary = {
 
 static var _cached_knight_cape_mesh: Mesh
 static var _cached_knight_cape_mat: Material
+static var _c3_mat_shared: StandardMaterial3D = null
+static var _c3_arm_a_shared: BoxMesh = null
+static var _c3_arm_b_shared: BoxMesh = null
+static var _c3_arm_c_shared: BoxMesh = null
+static var _forge_dot_mesh_shared: BoxMesh = null
 
 
 static func get_hero_archetype(weapon_id: String, gender: String = "m") -> String:
@@ -293,7 +298,8 @@ static func _get_outline_pass(width: float, outline_col: Color = Color(0.05, 0.0
 
 
 static func _apply_outline_to_meshes(meshes: Array, body_width: float = OUTLINE_WIDTH_BODY, outline_col: Color = Color(0.05, 0.06, 0.10, 1.0)) -> void:
-	if body_width <= 0.001:
+	# Skip 2nd-pass inverted-hull outlines & GDScript vertex-welding on Native Mobile/Web (preserves Godot Mesh LODs & halves skinned draw calls!)
+	if _is_lite_platform() or body_width <= 0.001:
 		return
 	var col_hex: String = outline_col.to_html(false)
 	var width_scale: float = clampf(body_width / maxf(0.001, OUTLINE_WIDTH_BODY), 0.85, 1.45)
@@ -663,7 +669,7 @@ static func apply_storybook_building_detail(root_node: Node, world_width: float 
 	## Upgrades any building/tower/windmill/stall/archway with Smart 3D Tile/Brick/Wood detail + Anti-Glare Cel + 3D Ink Outline!
 	if root_node == null:
 		return
-	var out_pass: ShaderMaterial = _get_building_outline_pass(world_width, outline_col) if world_width > 0.001 else null
+	var out_pass: ShaderMaterial = _get_building_outline_pass(world_width, outline_col) if (not _is_lite_platform() and world_width > 0.001) else null
 	var sh: Shader = _get_building_detail_shader()
 	var stack: Array[Node] = [root_node]
 	while not stack.is_empty():
@@ -730,8 +736,21 @@ static func _get_selective_dye_shader(two_sided: bool = false) -> Shader:
 		if _selective_dye_shader != null:
 			return _selective_dye_shader
 	var cull_str: String = "cull_disabled" if two_sided else "cull_back"
+	var lite_sh: bool = _is_lite_platform()
 	# Only two-sided alpha-cutout capes/ghillie need `discard`; opaque armor/bodies omit `discard` to preserve Apple A14/Mali/Adreno TBDR Early-Z & HSR!
 	var cutout_snip: String = "\tif (tx.a < 0.45) {\n\t\tdiscard;\n\t}\n" if two_sided else ""
+	var fw_snip: String = "" if lite_sh else "\t// Precompute screen-space derivatives BEFORE optional alpha cutout so 2x2 pixel quads stay 100% uniform!\n\tfloat fw_tx = length(fwidth(tx.rgb));\n\tfloat fw_nrm = length(fwidth(NORMAL));\n"
+	var ink_snip: String = """	float ndv = clamp(abs(dot(normalize(NORMAL), normalize(VIEW))), 0.0, 1.0);
+	float rim_ink = smoothstep(0.24, 0.08, ndv) * 0.70;
+	float cloth_mask = 1.0 - face_protect * 0.82;
+	float ink_w = clamp(rim_ink * cloth_mask, 0.0, 0.78);""" if lite_sh else """	// Crisp Interior Clothing Seam & 3D Armor Crease Ink (protects cute faces 100%!)
+	float tex_edge = smoothstep(0.08, 0.24, fw_tx);
+	float geo_crease = smoothstep(0.20, 0.48, fw_nrm);
+	float ndv = clamp(abs(dot(normalize(NORMAL), normalize(VIEW))), 0.0, 1.0);
+	float rim_ink = smoothstep(0.22, 0.08, ndv) * 0.72;
+	float cloth_mask = 1.0 - face_protect * 0.82;
+	float ink_w = clamp(max(max(tex_edge * 0.82, geo_crease * 0.76), rim_ink) * cloth_mask, 0.0, 0.88);"""
+	var rim_snip: String = "" if lite_sh else "\tRIM = mix(0.06, 0.16, steel_eff);\n\tRIM_TINT = 0.35;\n"
 	var sh := Shader.new()
 	sh.code = """
 shader_type spatial;
@@ -753,10 +772,7 @@ void vertex() {
 
 void fragment() {
 	vec4 tx = texture(albedo_tex, UV);
-	// Precompute screen-space derivatives BEFORE optional alpha cutout so 2x2 pixel quads stay 100% uniform on Adreno/Mali/Metal!
-	float fw_tx = length(fwidth(tx.rgb));
-	float fw_nrm = length(fwidth(NORMAL));
-""" + cutout_snip + """	vec3 base_c = tx.rgb;
+""" + fw_snip + cutout_snip + """	vec3 base_c = tx.rgb;
 	float luma = dot(base_c, vec3(0.299, 0.587, 0.114));
 	float max_c = max(base_c.r, max(base_c.g, base_c.b));
 	float min_c = min(base_c.r, min(base_c.g, base_c.b));
@@ -883,13 +899,7 @@ void fragment() {
 	vec3 dyed = eff_dye_col * shade;
 	vec3 out_col = mix(base_c, dyed, clamp(m * dye_strength, 0.0, 1.0));
 
-	// Crisp Interior Clothing Seam & 3D Armor Crease Ink (protects cute faces 100%!)
-	float tex_edge = smoothstep(0.08, 0.24, fw_tx);
-	float geo_crease = smoothstep(0.20, 0.48, fw_nrm);
-	float ndv = clamp(abs(dot(normalize(NORMAL), normalize(VIEW))), 0.0, 1.0);
-	float rim_ink = smoothstep(0.22, 0.08, ndv) * 0.72;
-	float cloth_mask = 1.0 - face_protect * 0.82;
-	float ink_w = clamp(max(max(tex_edge * 0.82, geo_crease * 0.76), rim_ink) * cloth_mask, 0.0, 0.88);
+""" + ink_snip + """
 	out_col = mix(out_col, vec3(0.04, 0.05, 0.08), ink_w);
 
 	ALBEDO = min(out_col, vec3(0.90, 0.90, 0.91));
@@ -897,9 +907,7 @@ void fragment() {
 	METALLIC = mix(0.05, 0.42, steel_eff);
 	ROUGHNESS = mix(0.86, 0.46, steel_eff);
 	SPECULAR = mix(0.10, 0.48, steel_eff);
-	RIM = mix(0.06, 0.16, steel_eff);
-	RIM_TINT = 0.35;
-	if (emit_boost > 0.01 && m > 0.25) {
+""" + rim_snip + """	if (emit_boost > 0.01 && m > 0.25) {
 		EMISSION = dye_col.rgb * emit_boost * m;
 	}
 }
@@ -1298,27 +1306,31 @@ static func _attach_gltf_weapon(skel: Skeleton3D, bone_name: String, gltf_path: 
 	_apply_toon_rim_and_optional_tex(found_w["meshes"], null, Color.WHITE, glow_col)
 	_apply_outline_to_meshes(found_w["meshes"], OUTLINE_WIDTH_BODY)
 	holder.add_child(w_inst)
-	# 3rd-Hit Combo Ready Golden Anime Star Glint (`✦`) at weapon tip (hidden until combo_step == 2 -> zero idle cost!)
+	# 3rd-Hit Combo Ready Golden Anime Star Glint (`✦`) using shared static meshes & material (zero per-weapon alloc!)
+	if _c3_mat_shared == null:
+		_c3_mat_shared = StandardMaterial3D.new()
+		_c3_mat_shared.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_c3_mat_shared.albedo_color = Color(1.0, 0.94, 0.36, 0.98)
+		_c3_mat_shared.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_c3_arm_a_shared = BoxMesh.new(); _c3_arm_a_shared.size = Vector3(0.46, 0.065, 0.065)
+		_c3_arm_b_shared = BoxMesh.new(); _c3_arm_b_shared.size = Vector3(0.065, 0.46, 0.065)
+		_c3_arm_c_shared = BoxMesh.new(); _c3_arm_c_shared.size = Vector3(0.065, 0.065, 0.46)
 	var c3_pivot := Node3D.new()
 	c3_pivot.name = "Combo3Glint"
 	c3_pivot.position = Vector3(0.0, 0.72, 0.0)
 	c3_pivot.visible = false
-	var c3_mat := StandardMaterial3D.new()
-	c3_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	c3_mat.albedo_color = Color(1.0, 0.94, 0.36, 0.98)
-	c3_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	var arm_a := BoxMesh.new(); arm_a.size = Vector3(0.46, 0.065, 0.065)
-	var arm_b := BoxMesh.new(); arm_b.size = Vector3(0.065, 0.46, 0.065)
-	var arm_c := BoxMesh.new(); arm_c.size = Vector3(0.065, 0.065, 0.46)
-	for bm in [arm_a, arm_b, arm_c]:
+	for bm in [_c3_arm_a_shared, _c3_arm_b_shared, _c3_arm_c_shared]:
 		var mi3 := MeshInstance3D.new()
 		mi3.mesh = bm
-		mi3.material_override = c3_mat
+		mi3.material_override = _c3_mat_shared
 		mi3.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		c3_pivot.add_child(mi3)
 	holder.add_child(c3_pivot)
-	# Layer-1 +8..+10 Forge Sparkles: crisp orbiting diamond motes along the blade/tip (0 GPU particle overhead!)
+	# Layer-1 +8..+10 Forge Sparkles: crisp orbiting diamond motes using shared static BoxMesh!
 	if sparkle_count > 0 and glow_col.a > 0.01:
+		if _forge_dot_mesh_shared == null:
+			_forge_dot_mesh_shared = BoxMesh.new()
+			_forge_dot_mesh_shared.size = Vector3(0.085, 0.085, 0.085)
 		var sp_pivot := Node3D.new()
 		sp_pivot.name = "ForgeSparkles"
 		sp_pivot.position = Vector3(0.0, 0.55, 0.0)
@@ -1326,12 +1338,10 @@ static func _attach_gltf_weapon(skel: Skeleton3D, bone_name: String, gltf_path: 
 		sp_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		sp_mat.albedo_color = Color(minf(1.0, glow_col.r * 1.25 + 0.25), minf(1.0, glow_col.g * 1.25 + 0.25), minf(1.0, glow_col.b * 1.25 + 0.25), 0.96)
 		sp_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		var d_mesh := BoxMesh.new()
-		d_mesh.size = Vector3(0.085, 0.085, 0.085)
 		for si in range(sparkle_count):
 			var ang: float = float(si) / float(sparkle_count) * TAU
 			var mi := MeshInstance3D.new()
-			mi.mesh = d_mesh
+			mi.mesh = _forge_dot_mesh_shared
 			mi.material_override = sp_mat
 			mi.position = Vector3(cos(ang) * 0.24, (float(si) - 1.0) * 0.22, sin(ang) * 0.24)
 			mi.rotation_degrees = Vector3(45.0, 45.0, 45.0)
@@ -1838,131 +1848,134 @@ static func build_pet_3d(pet_id: String) -> Node3D:
 	return root
 
 
+const _ANIM_PROF_MECH_BLADE_BOT: Dictionary = {
+	"idle": ["Melee_Blocking", "Idle_B", "Idle_A"] as Array[String],
+	"run": ["Walking_B", "Walking_A", "Running_A"] as Array[String],
+	"run_speed": 1.18,
+	"charge": ["Melee_Blocking", "Melee_Block", "Idle_B"] as Array[String],
+	"combo1": ["Melee_1H_Attack_Slice_Diagonal", "Melee_1H_Attack_Stab"] as Array[String],
+	"combo2": ["Melee_1H_Attack_Slice_Horizontal", "Melee_1H_Attack_Chop"] as Array[String],
+	"combo3": ["Melee_1H_Attack_Jump_Chop", "Melee_2H_Attack_Spin"] as Array[String],
+	"skill_q": ["Melee_1H_Attack_Slice_Horizontal", "Melee_2H_Attack_Slice"] as Array[String],
+	"skill_e": ["Melee_1H_Attack_Slice_Horizontal", "Melee_2H_Attack_Slice"] as Array[String],
+}
+const _ANIM_PROF_MECH_CLANKER: Dictionary = {
+	"idle": ["Melee_2H_Idle", "Idle_B", "Idle_A"] as Array[String],
+	"run": ["Walking_A", "Running_A"] as Array[String],
+	"run_speed": 1.10,
+	"charge": ["Melee_Block", "Melee_2H_Idle", "Idle_B"] as Array[String],
+	"combo1": ["Melee_2H_Attack", "Melee_1H_Slash", "Melee_2H_Attack_Chop"] as Array[String],
+	"combo2": ["Melee_2H_Slam", "Melee_1H_Slash", "Melee_2H_Attack_Slice"] as Array[String],
+	"combo3": ["Melee_2H_Slam", "Melee_2H_Attack", "Melee_1H_Attack_Jump_Chop"] as Array[String],
+	"skill_q": ["Melee_2H_Attack", "Melee_2H_Slam", "Melee_1H_Slash"] as Array[String],
+	"skill_e": ["Melee_2H_Slam", "Melee_2H_Attack", "Melee_1H_Attack_Jump_Chop"] as Array[String],
+}
+const _ANIM_PROF_MECH_SHOTGUN: Dictionary = {
+	"idle": ["Melee_2H_Idle", "Idle_B", "Idle_A"] as Array[String],
+	"run": ["Walking_B", "Walking_A", "Running_A"] as Array[String],
+	"run_speed": 1.16,
+	"charge": ["Melee_Blocking", "Melee_Block", "Idle_B"] as Array[String],
+	"combo1": ["Melee_2H_Attack_Stab", "Melee_1H_Attack_Stab"] as Array[String],
+	"combo2": ["Melee_2H_Attack_Slice", "Melee_1H_Attack_Slice_Horizontal"] as Array[String],
+	"combo3": ["Melee_2H_Attack_Chop", "Melee_1H_Attack_Jump_Chop"] as Array[String],
+	"skill_q": ["Throw", "Melee_2H_Attack_Stab"] as Array[String],
+	"skill_e": ["Melee_2H_Attack_Chop", "Melee_1H_Attack_Jump_Chop"] as Array[String],
+}
+const _ANIM_PROF_MECH_ARCANE: Dictionary = {
+	"idle": ["Idle_B", "Ranged_Magic_Raise", "Idle_A"] as Array[String],
+	"run": ["Skeletons_Walking", "Walking_C", "Walking_A"] as Array[String],
+	"run_speed": 1.08,
+	"charge": ["Ranged_Magic_Spellcasting_Long", "Ranged_Magic_Raise"] as Array[String],
+	"combo1": ["Ranged_Magic_Shoot", "Spellcast_Shoot"] as Array[String],
+	"combo2": ["Ranged_Magic_Shoot", "Spellcast_Shoot"] as Array[String],
+	"combo3": ["Ranged_Magic_Summon", "Ranged_Magic_Shoot"] as Array[String],
+	"skill_q": ["Ranged_Magic_Shoot", "Ranged_Magic_Raise"] as Array[String],
+	"skill_e": ["Ranged_Magic_Summon", "Ranged_Magic_Spellcasting_Long"] as Array[String],
+}
+const _ANIM_PROF_MECH_PLASMA: Dictionary = {
+	"idle": ["Ranged_2H_Aiming", "Idle_B", "Idle_A"] as Array[String],
+	"run": ["Running_HoldingRifle", "Walking_C", "Running_A"] as Array[String],
+	"run_speed": 1.12,
+	"charge": ["Ranged_2H_Aiming", "Ranged_1H_Aiming"] as Array[String],
+	"combo1": ["Ranged_2H_Shoot", "Ranged_1H_Shoot"] as Array[String],
+	"combo2": ["Ranged_2H_Shoot", "Ranged_1H_Shoot"] as Array[String],
+	"combo3": ["Ranged_2H_Shooting", "Ranged_2H_Shoot"] as Array[String],
+	"skill_q": ["Ranged_2H_Shooting", "Ranged_2H_Shoot"] as Array[String],
+	"skill_e": ["Ranged_2H_Shooting", "Ranged_Magic_Summon", "Ranged_2H_Shoot"] as Array[String],
+}
+const _ANIM_PROF_HAMMER: Dictionary = {
+	"idle": ["Melee_2H_Idle", "Idle_B", "Idle_A"] as Array[String],
+	"run": ["Walking_B", "Running_B", "Running_A"] as Array[String],
+	"run_speed": 1.48,
+	"charge": ["Melee_Blocking", "Melee_Block", "Block"] as Array[String],
+	"combo1": ["Melee_2H_Attack_Chop", "Melee_2H_Attack", "Melee_1H_Slash"] as Array[String],
+	"combo2": ["Melee_2H_Attack_Slice", "Melee_2H_Slam", "Melee_1H_Slash"] as Array[String],
+	"combo3": ["Melee_1H_Attack_Jump_Chop", "Melee_2H_Slam", "Melee_2H_Attack_Chop"] as Array[String],
+	"skill_q": ["Melee_2H_Attack_Chop", "Melee_2H_Attack"] as Array[String],
+	"skill_e": ["Melee_1H_Attack_Jump_Chop", "Melee_2H_Slam", "Melee_2H_Attack_Spin"] as Array[String],
+}
+const _ANIM_PROF_HARPOON: Dictionary = {
+	"idle": ["Idle_B", "Melee_2H_Idle", "Idle_A"] as Array[String],
+	"run": ["Running_B", "Running_A"] as Array[String],
+	"run_speed": 1.30,
+	"charge": ["Melee_Blocking", "Melee_Block", "Block"] as Array[String],
+	"combo1": ["Melee_2H_Attack_Stab", "Melee_1H_Attack_Stab", "Melee_1H_Stab"] as Array[String],
+	"combo2": ["Melee_2H_Attack_Slice", "Melee_2H_Attack", "Melee_1H_Slash"] as Array[String],
+	"combo3": ["Melee_2H_Attack_Chop", "Melee_2H_Slam"] as Array[String],
+	"skill_q": ["Throw", "Melee_2H_Attack_Stab", "Melee_1H_Stab"] as Array[String],
+	"skill_e": ["Melee_2H_Attack_Chop", "Melee_1H_Attack_Jump_Chop", "Melee_2H_Slam"] as Array[String],
+}
+const _ANIM_PROF_RIFLE: Dictionary = {
+	"idle": ["Ranged_2H_Aiming", "Idle_B", "Idle_A"] as Array[String],
+	"run": ["Running_HoldingRifle", "Running_A"] as Array[String],
+	"run_speed": 1.26,
+	"charge": ["Ranged_2H_Aiming", "2H_Ranged_Aiming"] as Array[String],
+	"combo1": ["Ranged_2H_Shoot", "Ranged_1H_Shoot"] as Array[String],
+	"combo2": ["Ranged_2H_Shoot", "Ranged_1H_Shoot"] as Array[String],
+	"combo3": ["Ranged_2H_Shooting", "Ranged_2H_Shoot"] as Array[String],
+	"skill_q": ["Ranged_2H_Shoot", "2H_Ranged_Shoot"] as Array[String],
+	"skill_e": ["Ranged_2H_Shooting", "Ranged_2H_Shoot"] as Array[String],
+}
+const _ANIM_PROF_STAFF: Dictionary = {
+	"idle": ["Idle_B", "Idle_A", "Idle"] as Array[String],
+	"run": ["Running_A", "Walking_C", "Running_HoldingBow"] as Array[String],
+	"run_speed": 1.44,
+	"charge": ["Ranged_Magic_Spellcasting_Long", "Spellcast_Raise"] as Array[String],
+	"combo1": ["Ranged_Magic_Shoot", "Spellcast_Shoot"] as Array[String],
+	"combo2": ["Ranged_Magic_Shoot", "Spellcast_Shoot"] as Array[String],
+	"combo3": ["Ranged_Magic_Summon", "Ranged_Magic_Shoot"] as Array[String],
+	"skill_q": ["Ranged_Magic_Shoot", "Spellcast_Shoot"] as Array[String],
+	"skill_e": ["Ranged_Magic_Summon", "Spellcast_Long"] as Array[String],
+}
+const _ANIM_PROF_CUTLASS: Dictionary = {
+	"idle": ["Idle_A", "Idle_B", "Idle"] as Array[String],
+	"run": ["Running_A", "Running_B", "Walking_A"] as Array[String],
+	"run_speed": 1.32,
+	"charge": ["Melee_Blocking", "Melee_Block", "Block"] as Array[String],
+	"combo1": ["Melee_1H_Attack_Slice_Diagonal", "Melee_1H_Slash", "Melee_Dualwield_Slash"] as Array[String],
+	"combo2": ["Melee_1H_Attack_Slice_Horizontal", "Melee_2H_Attack", "Melee_1H_Stab"] as Array[String],
+	"combo3": ["Melee_1H_Attack_Chop", "Melee_2H_Slam", "Melee_Dualwield_SlashCombo"] as Array[String],
+	"skill_q": ["Melee_1H_Attack_Slice_Horizontal", "Melee_2H_Attack_Slice", "Melee_1H_Slash"] as Array[String],
+	"skill_e": ["Melee_1H_Attack_Slice_Horizontal", "Melee_2H_Attack_Slice", "Melee_2H_Attack_Spin"] as Array[String],
+}
+
+
 static func get_weapon_or_mech_anim_profile(wid: String, in_mech: bool, mech_id: String) -> Dictionary:
+	## Zero-allocation const lookup (eliminates ~10,000 Array/Dictionary heap allocations/sec in 20v20!).
 	if in_mech:
 		var eff_mid: String = str(MechReg.get_mech(mech_id).get("id", "blade_bot"))
 		match eff_mid:
-			"blade_bot": # Style 1 Heavy Battle-Mech Grounded Stance!
-				return {
-					"idle": ["Melee_Blocking", "Idle_B", "Idle_A"] as Array[String],
-					"run": ["Walking_B", "Walking_A", "Running_A"] as Array[String],
-					"run_speed": 1.18,
-					"charge": ["Melee_Blocking", "Melee_Block", "Idle_B"] as Array[String],
-					"combo1": ["Melee_1H_Attack_Slice_Diagonal", "Melee_1H_Attack_Stab"] as Array[String],
-					"combo2": ["Melee_1H_Attack_Slice_Horizontal", "Melee_1H_Attack_Chop"] as Array[String],
-					"combo3": ["Melee_1H_Attack_Jump_Chop", "Melee_2H_Attack_Spin"] as Array[String],
-					"skill_q": ["Melee_1H_Attack_Slice_Horizontal", "Melee_2H_Attack_Slice"] as Array[String],
-					"skill_e": ["Melee_1H_Attack_Slice_Horizontal", "Melee_2H_Attack_Slice"] as Array[String],
-				}
-			"clanker": # Style 1 Heavy Titan Stance!
-				return {
-					"idle": ["Melee_2H_Idle", "Idle_B", "Idle_A"] as Array[String],
-					"run": ["Walking_A", "Running_A"] as Array[String],
-					"run_speed": 1.10,
-					"charge": ["Melee_Block", "Melee_2H_Idle", "Idle_B"] as Array[String],
-					"combo1": ["Melee_2H_Attack", "Melee_1H_Slash", "Melee_2H_Attack_Chop"] as Array[String],
-					"combo2": ["Melee_2H_Slam", "Melee_1H_Slash", "Melee_2H_Attack_Slice"] as Array[String],
-					"combo3": ["Melee_2H_Slam", "Melee_2H_Attack", "Melee_1H_Attack_Jump_Chop"] as Array[String],
-					"skill_q": ["Melee_2H_Attack", "Melee_2H_Slam", "Melee_1H_Slash"] as Array[String],
-					"skill_e": ["Melee_2H_Slam", "Melee_2H_Attack", "Melee_1H_Attack_Jump_Chop"] as Array[String],
-				}
-			"shotgun_bot": # Style 1 Grounded Reaper Bot (#W18 Skeleton_Scythe) — 2H Scythe Swings + Chain Pull Throw!
-				return {
-					"idle": ["Melee_2H_Idle", "Idle_B", "Idle_A"] as Array[String],
-					"run": ["Walking_B", "Walking_A", "Running_A"] as Array[String],
-					"run_speed": 1.16,
-					"charge": ["Melee_Blocking", "Melee_Block", "Idle_B"] as Array[String],
-					"combo1": ["Melee_2H_Attack_Stab", "Melee_1H_Attack_Stab"] as Array[String],
-					"combo2": ["Melee_2H_Attack_Slice", "Melee_1H_Attack_Slice_Horizontal"] as Array[String],
-					"combo3": ["Melee_2H_Attack_Chop", "Melee_1H_Attack_Jump_Chop"] as Array[String],
-					"skill_q": ["Throw", "Melee_2H_Attack_Stab"] as Array[String],
-					"skill_e": ["Melee_2H_Attack_Chop", "Melee_1H_Attack_Jump_Chop"] as Array[String],
-				}
-			"arcane_orb": # Style 1 Grounded Arcane Automaton!
-				return {
-					"idle": ["Idle_B", "Ranged_Magic_Raise", "Idle_A"] as Array[String],
-					"run": ["Skeletons_Walking", "Walking_C", "Walking_A"] as Array[String],
-					"run_speed": 1.08,
-					"charge": ["Ranged_Magic_Spellcasting_Long", "Ranged_Magic_Raise"] as Array[String],
-					"combo1": ["Ranged_Magic_Shoot", "Spellcast_Shoot"] as Array[String],
-					"combo2": ["Ranged_Magic_Shoot", "Spellcast_Shoot"] as Array[String],
-					"combo3": ["Ranged_Magic_Summon", "Ranged_Magic_Shoot"] as Array[String],
-					"skill_q": ["Ranged_Magic_Shoot", "Ranged_Magic_Raise"] as Array[String],
-					"skill_e": ["Ranged_Magic_Summon", "Ranged_Magic_Spellcasting_Long"] as Array[String],
-				}
-			_: # plasma_trooper (Robot_One + sniper.glb #W51)
-				return {
-					"idle": ["Ranged_2H_Aiming", "Idle_B", "Idle_A"] as Array[String],
-					"run": ["Running_HoldingRifle", "Walking_C", "Running_A"] as Array[String],
-					"run_speed": 1.12,
-					"charge": ["Ranged_2H_Aiming", "Ranged_1H_Aiming"] as Array[String],
-					"combo1": ["Ranged_2H_Shoot", "Ranged_1H_Shoot"] as Array[String],
-					"combo2": ["Ranged_2H_Shoot", "Ranged_1H_Shoot"] as Array[String],
-					"combo3": ["Ranged_2H_Shooting", "Ranged_2H_Shoot"] as Array[String],
-					"skill_q": ["Ranged_2H_Shooting", "Ranged_2H_Shoot"] as Array[String],
-					"skill_e": ["Ranged_2H_Shooting", "Ranged_Magic_Summon", "Ranged_2H_Shoot"] as Array[String],
-				}
+			"blade_bot": return _ANIM_PROF_MECH_BLADE_BOT
+			"clanker": return _ANIM_PROF_MECH_CLANKER
+			"shotgun_bot": return _ANIM_PROF_MECH_SHOTGUN
+			"arcane_orb": return _ANIM_PROF_MECH_ARCANE
+			_: return _ANIM_PROF_MECH_PLASMA
 	match wid:
-		"brass_hammer":
-			return {
-				"idle": ["Melee_2H_Idle", "Idle_B", "Idle_A"] as Array[String],
-				"run": ["Walking_B", "Running_B", "Running_A"] as Array[String],
-				"run_speed": 1.48,
-				"charge": ["Melee_Blocking", "Melee_Block", "Block"] as Array[String],
-				"combo1": ["Melee_2H_Attack_Chop", "Melee_2H_Attack", "Melee_1H_Slash"] as Array[String],
-				"combo2": ["Melee_2H_Attack_Slice", "Melee_2H_Slam", "Melee_1H_Slash"] as Array[String],
-				"combo3": ["Melee_1H_Attack_Jump_Chop", "Melee_2H_Slam", "Melee_2H_Attack_Chop"] as Array[String],
-				"skill_q": ["Melee_2H_Attack_Chop", "Melee_2H_Attack"] as Array[String],
-				"skill_e": ["Melee_1H_Attack_Jump_Chop", "Melee_2H_Slam", "Melee_2H_Attack_Spin"] as Array[String],
-			}
-		"harpoon":
-			return {
-				"idle": ["Idle_B", "Melee_2H_Idle", "Idle_A"] as Array[String],
-				"run": ["Running_B", "Running_A"] as Array[String],
-				"run_speed": 1.30,
-				"charge": ["Melee_Blocking", "Melee_Block", "Block"] as Array[String],
-				"combo1": ["Melee_2H_Attack_Stab", "Melee_1H_Attack_Stab", "Melee_1H_Stab"] as Array[String],
-				"combo2": ["Melee_2H_Attack_Slice", "Melee_2H_Attack", "Melee_1H_Slash"] as Array[String],
-				"combo3": ["Melee_2H_Attack_Chop", "Melee_2H_Slam"] as Array[String],
-				"skill_q": ["Throw", "Melee_2H_Attack_Stab", "Melee_1H_Stab"] as Array[String],
-				"skill_e": ["Melee_2H_Attack_Chop", "Melee_1H_Attack_Jump_Chop", "Melee_2H_Slam"] as Array[String],
-			}
-		"steam_rifle":
-			return {
-				"idle": ["Ranged_2H_Aiming", "Idle_B", "Idle_A"] as Array[String],
-				"run": ["Running_HoldingRifle", "Running_A"] as Array[String],
-				"run_speed": 1.26,
-				"charge": ["Ranged_2H_Aiming", "2H_Ranged_Aiming"] as Array[String],
-				"combo1": ["Ranged_2H_Shoot", "Ranged_1H_Shoot"] as Array[String],
-				"combo2": ["Ranged_2H_Shoot", "Ranged_1H_Shoot"] as Array[String],
-				"combo3": ["Ranged_2H_Shooting", "Ranged_2H_Shoot"] as Array[String],
-				"skill_q": ["Ranged_2H_Shoot", "2H_Ranged_Shoot"] as Array[String],
-				"skill_e": ["Ranged_2H_Shooting", "Ranged_2H_Shoot"] as Array[String],
-			}
-		"tide_staff":
-			return {
-				"idle": ["Idle_B", "Idle_A", "Idle"] as Array[String],
-				"run": ["Running_A", "Walking_C", "Running_HoldingBow"] as Array[String],
-				"run_speed": 1.44,
-				"charge": ["Ranged_Magic_Spellcasting_Long", "Spellcast_Raise"] as Array[String],
-				"combo1": ["Ranged_Magic_Shoot", "Spellcast_Shoot"] as Array[String],
-				"combo2": ["Ranged_Magic_Shoot", "Spellcast_Shoot"] as Array[String],
-				"combo3": ["Ranged_Magic_Summon", "Ranged_Magic_Shoot"] as Array[String],
-				"skill_q": ["Ranged_Magic_Shoot", "Spellcast_Shoot"] as Array[String],
-				"skill_e": ["Ranged_Magic_Summon", "Spellcast_Long"] as Array[String],
-			}
-		_:
-			return {
-				"idle": ["Idle_A", "Idle_B", "Idle"] as Array[String],
-				"run": ["Running_A", "Running_B", "Walking_A"] as Array[String],
-				"run_speed": 1.32,
-				"charge": ["Melee_Blocking", "Melee_Block", "Block"] as Array[String],
-				"combo1": ["Melee_1H_Attack_Slice_Diagonal", "Melee_1H_Slash", "Melee_Dualwield_Slash"] as Array[String],
-				"combo2": ["Melee_1H_Attack_Slice_Horizontal", "Melee_2H_Attack", "Melee_1H_Stab"] as Array[String],
-				"combo3": ["Melee_1H_Attack_Chop", "Melee_2H_Slam", "Melee_Dualwield_SlashCombo"] as Array[String],
-				"skill_q": ["Melee_1H_Attack_Slice_Horizontal", "Melee_2H_Attack_Slice", "Melee_1H_Slash"] as Array[String],
-				"skill_e": ["Melee_1H_Attack_Slice_Horizontal", "Melee_2H_Attack_Slice", "Melee_2H_Attack_Spin"] as Array[String],
-			}
+		"brass_hammer": return _ANIM_PROF_HAMMER
+		"harpoon": return _ANIM_PROF_HARPOON
+		"steam_rifle": return _ANIM_PROF_RIFLE
+		"tide_staff": return _ANIM_PROF_STAFF
+		_: return _ANIM_PROF_CUTLASS
 
 
 static func _animate_native_cc0_monster_rig(pack: Dictionary, ap: AnimationPlayer, st: Dictionary) -> void:
@@ -2531,27 +2544,41 @@ static func animate_unit_rig(pack: Dictionary, time_acc: float, st: Dictionary) 
 				if hitstop_t > 0.004:
 					mp.position.x += sin(time_acc * 92.0) * 0.065
 
-		# Apply Weapon Impact Pop + Progressive Wind-Up Offset + Scythe Throw Visibility + Forge Sparkles + Combo3 Glint!
+		# Apply Weapon Impact Pop + Progressive Wind-Up Offset + Scythe Throw Visibility + Forge Sparkles + Combo3 Glint (cached refs -> 0 get_node_or_null/get_meta per frame!)
 		if bool(st.get("weapon_thrown", false)) or is_sitting:
 			wep_hide = true
 		var wn_f: Node3D = pack.get("weapon_node", null) as Node3D
 		if wn_f != null and is_instance_valid(wn_f):
-			wn_f.visible = not wep_hide
-			var w_base: float = float(wn_f.get_meta("base_scale", 1.05))
+			if not bool(pack.get("_wep_cache_ready", false)):
+				pack["_wep_cache_ready"] = true
+				pack["_wep_base_scale"] = float(wn_f.get_meta("base_scale", 1.05))
+				pack["_wep_base_rot"] = wn_f.get_meta("base_rot_deg", wn_f.rotation_degrees) as Vector3
+				pack["_wep_base_pos"] = wn_f.get_meta("base_pos", wn_f.position) as Vector3
+				pack["_wep_sp_node"] = wn_f.get_node_or_null("ForgeSparkles")
+				pack["_wep_c3_node"] = wn_f.get_node_or_null("Combo3Glint")
+			var want_wvis: bool = not wep_hide
+			if wn_f.visible != want_wvis:
+				wn_f.visible = want_wvis
+			var w_base: float = float(pack["_wep_base_scale"])
 			var w_eff: float = w_base * wep_pop
-			wn_f.scale = Vector3(w_eff, w_eff, w_eff)
-			var w_brot: Vector3 = wn_f.get_meta("base_rot_deg", wn_f.rotation_degrees) as Vector3
-			var w_bpos: Vector3 = wn_f.get_meta("base_pos", wn_f.position) as Vector3
-			wn_f.rotation_degrees = w_brot + wep_rot_off
-			wn_f.position = w_bpos + wep_pos_off
-			var sp_n: Node3D = wn_f.get_node_or_null("ForgeSparkles") as Node3D
-			if sp_n != null:
+			var w_sc_v := Vector3(w_eff, w_eff, w_eff)
+			if wn_f.scale != w_sc_v:
+				wn_f.scale = w_sc_v
+			var w_rot_v: Vector3 = (pack["_wep_base_rot"] as Vector3) + wep_rot_off
+			if wn_f.rotation_degrees != w_rot_v:
+				wn_f.rotation_degrees = w_rot_v
+			var w_pos_v: Vector3 = (pack["_wep_base_pos"] as Vector3) + wep_pos_off
+			if wn_f.position != w_pos_v:
+				wn_f.position = w_pos_v
+			var sp_n: Node3D = pack.get("_wep_sp_node", null) as Node3D
+			if sp_n != null and is_instance_valid(sp_n):
 				sp_n.rotation.y = time_acc * 3.2
 				sp_n.position.y = 0.55 + sin(time_acc * 4.5) * 0.06
-			var c3_n: Node3D = wn_f.get_node_or_null("Combo3Glint") as Node3D
-			if c3_n != null:
+			var c3_n: Node3D = pack.get("_wep_c3_node", null) as Node3D
+			if c3_n != null and is_instance_valid(c3_n):
 				var ready3: bool = alive and (combo_step == 2)
-				c3_n.visible = ready3
+				if c3_n.visible != ready3:
+					c3_n.visible = ready3
 				if ready3:
 					var g3_s: float = 0.95 + 0.28 * sin(time_acc * 14.0)
 					c3_n.scale = Vector3(g3_s, g3_s, g3_s)

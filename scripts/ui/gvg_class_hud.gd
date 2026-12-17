@@ -532,9 +532,15 @@ static func sync_gvg_scoreboard(refs: Dictionary, gvg_on: bool, st: Dictionary, 
 
 	var b_me: String = " (เรา)" if my_team == "blue" else ""
 	var r_me: String = "(เรา) " if my_team == "red" else ""
-	(refs["lbl_blue"] as Label).text = "ฟ้า %d/%d%s" % [bs, ws, b_me]
-	(refs["lbl_red"] as Label).text = "%s%d/%d แดง" % [r_me, rs, ws]
-	(refs["lbl_mid"] as Label).text = "%02d:%02d" % [tl / 60, tl % 60]
+	var b_txt: String = "ฟ้า %d/%d%s" % [bs, ws, b_me]
+	var r_txt: String = "%s%d/%d แดง" % [r_me, rs, ws]
+	var m_txt: String = "%02d:%02d" % [tl / 60, tl % 60]
+	var lb: Label = refs["lbl_blue"] as Label
+	if lb.text != b_txt: lb.text = b_txt
+	var lr: Label = refs["lbl_red"] as Label
+	if lr.text != r_txt: lr.text = r_txt
+	var lm: Label = refs["lbl_mid"] as Label
+	if lm.text != m_txt: lm.text = m_txt
 
 	var bg_w: float = maxf(200.0, (refs["bar_bg"] as ColorRect).size.x)
 	var fill: ColorRect = refs["bar_fill"] as ColorRect
@@ -550,19 +556,16 @@ static func sync_gvg_scoreboard(refs: Dictionary, gvg_on: bool, st: Dictionary, 
 		fill.color = Color(0.96, 0.26, 0.24, 0.92) if not fc else Color(0.92, 0.68, 0.12, 0.95)
 
 	var flbl: Label = refs["lbl_flag"] as Label
-	if fc:
-		flbl.text = "ชิงธง!"
-	elif fo == "blue":
-		flbl.text = "ฟ้าครองธง"
-	elif fo == "red":
-		flbl.text = "แดงครองธง"
-	else:
-		flbl.text = "ธงกลาง %d%%" % int(absf(fp))
+	var fl_txt: String = "ชิงธง!" if fc else ("ฟ้าครองธง" if fo == "blue" else ("แดงครองธง" if fo == "red" else ("ธงกลาง %d%%" % int(absf(fp)))))
+	if flbl.text != fl_txt:
+		flbl.text = fl_txt
 
 	if not wn.is_empty():
 		win_b.visible = true
 		var wtxt: String = "ทีมฟ้าชนะ!" if wn == "blue" else ("ทีมแดงชนะ!" if wn == "red" else "เสมอกัน!")
-		(refs["lbl_win"] as Label).text = "%s (%dวิ)" % [wtxt, rt]
+		var wf_txt: String = "%s (%dวิ)" % [wtxt, rt]
+		var lw: Label = refs["lbl_win"] as Label
+		if lw.text != wf_txt: lw.text = wf_txt
 	else:
 		win_b.visible = false
 

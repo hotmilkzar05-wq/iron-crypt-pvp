@@ -153,6 +153,13 @@ var _hero_blob_shadow_nd: Node3D = null
 var _last_xray_hpos := Vector3(-9999.0, -9999.0, -9999.0)
 var _last_xray_cam_sz: float = -1.0
 var _xray_post_prewarm_synced: bool = false
+var _last_xray_attached_state: int = -1 # -1=unset, 0=off, 1=on (stops 30Hz redundant subtree walks!)
+var _last_omni_max_l: int = -1
+var _last_omni_focus := Vector2(-9999.0, -9999.0)
+var _last_env_sig := Vector4(-1.0, -1.0, -1.0, -1.0) # (sunset, night, rain, dj)
+var _env_settled: bool = false
+var _last_zone_hero_pos := Vector2(-9999.0, -9999.0)
+var _npc_w_cache: Dictionary = {}
 var _last_click_target := Vector2(-9999.0, -9999.0)
 var _cached_click_y: float = 0.0
 var _last_prompt_state_sig: int = -1
@@ -461,6 +468,7 @@ func build_world_async(progress_cb: Callable = Callable()) -> void:
 func _exit_tree() -> void:
 	if combat != null and combat._dirty_save:
 		combat.save_progress()
+	SharedProfile.flush_pending_io()
 	BiomeKit.clear_static_caches()
 	RigLoader.clear_non_hero_caches(false)
 	ShaderBank.clear_static_caches()
@@ -550,7 +558,7 @@ func _build_part1_chunk_harbor_meadow() -> void:
 	ChunkData.clear_colliders()
 	BiomeKit.begin_world_batch()
 
-	var maps: Dictionary = ChunkData.generate_chunk_textures(256)
+	var maps: Dictionary = ChunkData.generate_chunk_textures(128 if PerfProfile.is_native_mobile() else 256)
 	var ter: Dictionary = BiomeKit.build_chunk_terrain(world_root, maps)
 	terrain_mat = ter["mat"] as ShaderMaterial
 
@@ -1314,30 +1322,30 @@ func _spawn_camp_npcs() -> void:
 	var wb_bm := CylinderMesh.new(); wb_bm.top_radius = 0.42; wb_bm.bottom_radius = 0.56; wb_bm.height = 0.24; wb_bm.radial_segments = 8
 	wb_base.mesh = wb_bm; wb_base.position = Vector3(0, 0.12, 0)
 	var wb_stone := StandardMaterial3D.new(); wb_stone.albedo_color = Color(0.24, 0.22, 0.26); wb_stone.roughness = 0.85
-	wb_base.material_override = wb_stone; wb_root.add_child(wb_base)
+	wb_base.material_override = wb_stone; wb_base.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; wb_root.add_child(wb_base)
 	var wb_pole := MeshInstance3D.new()
 	var wb_pm := CylinderMesh.new(); wb_pm.top_radius = 0.055; wb_pm.bottom_radius = 0.065; wb_pm.height = 2.65; wb_pm.radial_segments = 8
 	wb_pole.mesh = wb_pm; wb_pole.position = Vector3(0, 1.42, 0)
 	var wb_iron := StandardMaterial3D.new(); wb_iron.albedo_color = Color(0.32, 0.30, 0.34); wb_iron.metallic = 0.72; wb_iron.roughness = 0.35
-	wb_pole.material_override = wb_iron; wb_root.add_child(wb_pole)
+	wb_pole.material_override = wb_iron; wb_pole.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; wb_root.add_child(wb_pole)
 	var wb_bar := MeshInstance3D.new()
 	var wb_barm := BoxMesh.new(); wb_barm.size = Vector3(1.10, 0.07, 0.07)
 	wb_bar.mesh = wb_barm; wb_bar.position = Vector3(0, 2.38, 0)
 	var wb_gold := StandardMaterial3D.new(); wb_gold.albedo_color = Color(0.96, 0.78, 0.26); wb_gold.metallic = 0.78; wb_gold.roughness = 0.28; wb_gold.emission_enabled = true; wb_gold.emission = Color(0.96, 0.74, 0.22); wb_gold.emission_energy_multiplier = 0.65
-	wb_bar.material_override = wb_gold; wb_root.add_child(wb_bar)
+	wb_bar.material_override = wb_gold; wb_bar.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; wb_root.add_child(wb_bar)
 	var wb_cloth := MeshInstance3D.new()
 	var wb_cm := BoxMesh.new(); wb_cm.size = Vector3(0.92, 1.38, 0.05)
 	wb_cloth.mesh = wb_cm; wb_cloth.position = Vector3(0, 1.66, 0.04)
 	var wb_red := StandardMaterial3D.new(); wb_red.albedo_color = Color(0.76, 0.12, 0.18); wb_red.roughness = 0.62; wb_red.emission_enabled = true; wb_red.emission = Color(0.92, 0.16, 0.22); wb_red.emission_energy_multiplier = 0.45
-	wb_cloth.material_override = wb_red; wb_root.add_child(wb_cloth)
+	wb_cloth.material_override = wb_red; wb_cloth.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; wb_root.add_child(wb_cloth)
 	var wb_emblem := MeshInstance3D.new()
 	var wb_em := BoxMesh.new(); wb_em.size = Vector3(0.34, 0.34, 0.08)
 	wb_emblem.mesh = wb_em; wb_emblem.position = Vector3(0, 1.76, 0.06); wb_emblem.rotation_degrees = Vector3(0, 0, 45.0)
-	wb_emblem.material_override = wb_gold; wb_root.add_child(wb_emblem)
+	wb_emblem.material_override = wb_gold; wb_emblem.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; wb_root.add_child(wb_emblem)
 	var wb_tip := MeshInstance3D.new()
 	var wb_tm := CylinderMesh.new(); wb_tm.top_radius = 0.0; wb_tm.bottom_radius = 0.12; wb_tm.height = 0.34; wb_tm.radial_segments = 6
 	wb_tip.mesh = wb_tm; wb_tip.position = Vector3(0, 2.86, 0)
-	wb_tip.material_override = wb_gold; wb_root.add_child(wb_tip)
+	wb_tip.material_override = wb_gold; wb_tip.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; wb_root.add_child(wb_tip)
 	var wb_shad: MeshInstance3D = _make_blob_shadow_disc()
 	wb_shad.name = "WarBannerBlobShadow3D"
 	wb_shad.scale = Vector3(0.76, 1.0, 0.76)
@@ -1639,11 +1647,10 @@ func _make_blob_shadow_disc() -> MeshInstance3D:
 		var sh := Shader.new()
 		sh.code = """
 shader_type spatial;
-render_mode unshaded, blend_mix, depth_draw_never, cull_disabled, shadows_disabled;
+render_mode unshaded, blend_mix, depth_draw_never, cull_back, shadows_disabled;
 void fragment() {
 	float d = length((UV - vec2(0.5)) * 2.0);
 	float a = smoothstep(1.0, 0.16, d) * 0.42;
-	if (a < 0.01) discard;
 	ALBEDO = vec3(0.02, 0.03, 0.06);
 	ALPHA = a;
 }
@@ -2736,6 +2743,7 @@ func _rebuild_hero_rigs(ld: Dictionary) -> void:
 	hero_mech_rig = {}
 	_hero_xray_mat = null
 	_hero_mech_xray_mat = null
+	_last_xray_attached_state = -1
 	if hero_anchor == null:
 		return
 	var wid: String = str(ld.get("wid", "steam_rifle"))
@@ -3737,14 +3745,17 @@ func _update_hero_xray_occlusion(hpos3: Vector3, dt: float) -> void:
 		_hero_xray_mat.set_shader_parameter("xray_strength", _hero_xray_alpha)
 	if _hero_mech_xray_mat != null:
 		_hero_mech_xray_mat.set_shader_parameter("xray_strength", _hero_xray_alpha)
-	# Detach X-Ray next_pass when unoccluded (after startup prewarm completes) -> 0 wasted skinned draw calls in open view!
+	# Detach X-Ray next_pass ONLY when attachment state actually changes (eliminates 30Hz subtree walks!)
 	if _mech_gpu_prewarm_f <= 0:
 		_xray_post_prewarm_synced = true
 		var want_xray_pass: bool = (_hero_xray_alpha > 0.01)
-		if hero_rig.has("root"):
-			RigLoader.set_hero_xray_attached(hero_rig["root"] as Node, want_xray_pass)
-		if hero_mech_rig.has("root"):
-			RigLoader.set_hero_xray_attached(hero_mech_rig["root"] as Node, want_xray_pass)
+		var want_xi: int = 1 if want_xray_pass else 0
+		if want_xi != _last_xray_attached_state:
+			_last_xray_attached_state = want_xi
+			if hero_rig.has("root"):
+				RigLoader.set_hero_xray_attached(hero_rig["root"] as Node, want_xray_pass)
+			if hero_mech_rig.has("root"):
+				RigLoader.set_hero_xray_attached(hero_mech_rig["root"] as Node, want_xray_pass)
 
 
 func _make_hud_pill_btn(txt: String) -> Button:
@@ -4560,17 +4571,30 @@ func _draw_npc_nameplates() -> void:
 	if combat != null and combat.pvp_mode > 0:
 		return
 	var font: Font = ThemeDB.fallback_font
+	var vp_rect_npc: Rect2 = npc_label_overlay.get_viewport_rect().grow(96.0)
+	var use_fast_npc: bool = PerfProfile.is_native_mobile() or OS.has_feature("web")
+	var fs_npc: int = int(round(14.0 * _font_scale))
 	for n in npcs:
 		var p2: Vector2 = n["pos"] as Vector2
-		var p3 := Vector3(p2.x, ChunkData.sample_walkable_y(p2.x, p2.y) + 1.38, p2.y)
+		if not n.has("_cached_y"):
+			n["_cached_y"] = ChunkData.sample_walkable_y(p2.x, p2.y) + 1.38
+		var p3 := Vector3(p2.x, float(n["_cached_y"]), p2.y)
 		if cam.is_position_behind(p3):
 			continue
 		var sp: Vector2 = cam.unproject_position(p3)
+		if not vp_rect_npc.has_point(sp):
+			continue
 		var nm: String = str(n["name"])
-		var fs_npc: int = int(round(14.0 * _font_scale))
-		var tw: float = font.get_string_size(nm, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_npc).x
+		var wk_n: String = "%d|%s" % [fs_npc, nm]
+		var tw: float = float(_npc_w_cache.get(wk_n, -1.0))
+		if tw < 0.0:
+			tw = font.get_string_size(nm, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_npc).x
+			_npc_w_cache[wk_n] = tw
 		var nm_col: Color = Color(0.56, 1.00, 0.88) if bool(n.get("is_armory", false)) else Color(1.00, 0.92, 0.58)
-		npc_label_overlay.draw_string_outline(font, Vector2(sp.x - tw * 0.5, sp.y), nm, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_npc, 3, Color(0.04, 0.05, 0.06, 0.92))
+		if use_fast_npc:
+			npc_label_overlay.draw_string(font, Vector2(sp.x - tw * 0.5 + 1.2, sp.y + 1.2), nm, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_npc, Color(0.04, 0.05, 0.06, 0.92))
+		else:
+			npc_label_overlay.draw_string_outline(font, Vector2(sp.x - tw * 0.5, sp.y), nm, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_npc, 3, Color(0.04, 0.05, 0.06, 0.92))
 		npc_label_overlay.draw_string(font, Vector2(sp.x - tw * 0.5, sp.y), nm, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_npc, nm_col)
 		# Bobbing Overhead Quest Beacon (! Gold = New Quest, ? Emerald = Turn In, ★ = Starter Armory Pick, ... Cyan = Active)!
 		var qm: String = combat.get_npc_quest_marker(str(n.get("id", ""))) if combat != null else ""
@@ -4588,20 +4612,34 @@ func _draw_npc_nameplates() -> void:
 			npc_label_overlay.draw_circle(bc, rad, col_bg)
 			npc_label_overlay.draw_arc(bc, rad, 0.0, TAU, 20, col_ring, 2.2, true)
 			var fs_qm: int = int(round((19.0 if qm != "..." else 13.0) * _font_scale))
-			var qsz: Vector2 = font.get_string_size(qm, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_qm)
-			var qpos := Vector2(bc.x - qsz.x * 0.5, bc.y + qsz.y * 0.30)
-			npc_label_overlay.draw_string_outline(font, qpos, qm, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_qm, 3, Color(0.03, 0.03, 0.04, 0.96))
+			var wk_q: String = "%d|%s" % [fs_qm, qm]
+			var qtw: float = float(_npc_w_cache.get(wk_q, -1.0))
+			if qtw < 0.0:
+				qtw = font.get_string_size(qm, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_qm).x
+				_npc_w_cache[wk_q] = qtw
+			var qpos := Vector2(bc.x - qtw * 0.5, bc.y + float(fs_qm) * 0.34)
+			if use_fast_npc:
+				npc_label_overlay.draw_string(font, qpos + Vector2(1.2, 1.2), qm, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_qm, Color(0.03, 0.03, 0.04, 0.96))
+			else:
+				npc_label_overlay.draw_string_outline(font, qpos, qm, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_qm, 3, Color(0.03, 0.03, 0.04, 0.96))
 			npc_label_overlay.draw_string(font, qpos, qm, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_qm, col_ring.lightened(0.25))
-	# Floating Nameplate over Camp PvP War Banner so every player immediately spots PvP modes in Camp!
+	# Floating Nameplate over Camp PvP War Banner (culled when off-screen!)
 	if not is_title_open and (combat == null or combat.pvp_mode == 0):
 		var wb_p3 := Vector3(WAR_BANNER_POS.x, ChunkData.sample_walkable_y(WAR_BANNER_POS.x, WAR_BANNER_POS.y) + 2.95, WAR_BANNER_POS.y)
 		if not cam.is_position_behind(wb_p3):
 			var wb_sp: Vector2 = cam.unproject_position(wb_p3)
-			var wb_nm: String = "◆ ธงศึกประลอง PvP"
-			var fs_wb: int = int(round(14.0 * _font_scale))
-			var tw_wb: float = font.get_string_size(wb_nm, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_wb).x
-			npc_label_overlay.draw_string_outline(font, Vector2(wb_sp.x - tw_wb * 0.5, wb_sp.y), wb_nm, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_wb, 3, Color(0.06, 0.02, 0.02, 0.94))
-			npc_label_overlay.draw_string(font, Vector2(wb_sp.x - tw_wb * 0.5, wb_sp.y), wb_nm, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_wb, Color(1.00, 0.48, 0.42))
+			if vp_rect_npc.has_point(wb_sp):
+				var wb_nm: String = "◆ ธงศึกประลอง PvP"
+				var wk_wb: String = "%d|%s" % [fs_npc, wb_nm]
+				var tw_wb: float = float(_npc_w_cache.get(wk_wb, -1.0))
+				if tw_wb < 0.0:
+					tw_wb = font.get_string_size(wb_nm, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_npc).x
+					_npc_w_cache[wk_wb] = tw_wb
+				if use_fast_npc:
+					npc_label_overlay.draw_string(font, Vector2(wb_sp.x - tw_wb * 0.5 + 1.2, wb_sp.y + 1.2), wb_nm, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_npc, Color(0.06, 0.02, 0.02, 0.94))
+				else:
+					npc_label_overlay.draw_string_outline(font, Vector2(wb_sp.x - tw_wb * 0.5, wb_sp.y), wb_nm, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_npc, 3, Color(0.06, 0.02, 0.02, 0.94))
+				npc_label_overlay.draw_string(font, Vector2(wb_sp.x - tw_wb * 0.5, wb_sp.y), wb_nm, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_npc, Color(1.00, 0.48, 0.42))
 	# Ground-Ring 3D-Projected Golden Quest Guidance Chevron around Hero's feet (points cleanly toward next waypoint / quest objective!)
 	if combat != null and combat.pvp_mode == 0 and combat.sim != null and bool(combat.sim.hero.get("alive", true)) and not is_sitting_bench and not is_vista_mode and not is_title_open:
 		var qo_g: Dictionary = combat.get_quest_objective()
@@ -5568,12 +5606,14 @@ func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST:
 		if combat != null and combat._dirty_save:
 			combat.save_progress()
+		SharedProfile.flush_pending_io()
 	elif what == NOTIFICATION_WM_GO_BACK_REQUEST:
 		_handle_android_back_button()
 		return
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_WM_WINDOW_FOCUS_OUT or what == NOTIFICATION_APPLICATION_PAUSED:
 		if combat != null and combat._dirty_save:
 			combat.save_progress()
+		SharedProfile.flush_pending_io()
 		_window_focused = false
 		_lmb_held = false
 		_rmb_held = false
@@ -5676,11 +5716,21 @@ func _update_nearest_omni_lights(focus_xz: Vector2) -> void:
 			max_l = mini(max_l, 2)
 	if _wep_charge_light != null and is_instance_valid(_wep_charge_light) and _wep_charge_light.visible:
 		max_l = maxi(0, max_l - 1)
-	if _all_omni_lights.size() <= max_l:
-		for l0 in _all_omni_lights:
-			if is_instance_valid(l0):
-				l0.visible = true
-	else:
+	if max_l <= 0:
+		if _last_omni_max_l != 0:
+			_last_omni_max_l = 0
+			for l_off in _all_omni_lights:
+				if is_instance_valid(l_off):
+					l_off.visible = false
+	elif _all_omni_lights.size() <= max_l:
+		if _last_omni_max_l != max_l:
+			_last_omni_max_l = max_l
+			for l0 in _all_omni_lights:
+				if is_instance_valid(l0):
+					l0.visible = true
+	elif _last_omni_max_l != max_l or focus_xz.distance_squared_to(_last_omni_focus) >= 1.0:
+		_last_omni_max_l = max_l
+		_last_omni_focus = focus_xz
 		var scored: Array = []
 		for l in _all_omni_lights:
 			if not is_instance_valid(l): continue
@@ -6175,39 +6225,52 @@ func _process(raw_dt: float) -> void:
 		if sl.visible:
 			sl.light_energy = lerpf(1.65, 2.55, maxf(rain_wetness, _night_blend)) * (0.94 + 0.06 * sin(time_acc * 2.1))
 
-	# Seamless Dynamic Zone, [T] Time-of-Day (Afternoon / Sunset / Moonlit Night) & [R] Rain Color-Science Lighting Lerp!
+	# Seamless Dynamic Zone, [T] Time-of-Day & [R] Rain Color-Science Lighting Lerp (dirty-checked -> 0 RenderingServer churn when settled!)
 	var want_sunset: float = 1.0 if time_mode == 1 else 0.0
 	var want_night: float = 1.0 if time_mode == 2 else 0.0
-	_sunset_blend = lerpf(_sunset_blend, want_sunset, minf(1.0, dt * 3.5))
-	_night_blend = lerpf(_night_blend, want_night, minf(1.0, dt * 3.5))
+	_sunset_blend = want_sunset if absf(_sunset_blend - want_sunset) < 0.001 else lerpf(_sunset_blend, want_sunset, minf(1.0, dt * 3.5))
+	_night_blend = want_night if absf(_night_blend - want_night) < 0.001 else lerpf(_night_blend, want_night, minf(1.0, dt * 3.5))
 	var dj: float = ChunkData.dark_jungle_factor(hero_pos.x, hero_pos.y)
-	# Balanced Key-to-Fill Ratio across ALL 4 moods (key always sculpts 3D form; Night stays combat-readable!)
-	var day_e: float = lerpf(0.94, 0.74, dj)
-	var tod_e: float = lerpf(lerpf(day_e, 0.84, _sunset_blend), 0.48, _night_blend)
-	var target_sun_e: float = lerpf(tod_e, maxf(0.42, minf(tod_e, 0.48)), rain_wetness)
-	var day_c := Color(1.00, 0.93, 0.80)
-	var sun_c := day_c.lerp(Color(1.00, 0.72, 0.48), _sunset_blend).lerp(Color(0.58, 0.74, 1.00), _night_blend)
-	var target_sun_c: Color = sun_c.lerp(Color(0.68, 0.78, 0.90), rain_wetness * (1.0 - _night_blend * 0.5))
-	var amb_base: Color = Color(0.38, 0.58, 0.74).lerp(Color(0.32, 0.54, 0.66), dj)
-	var amb_tod: Color = amb_base.lerp(Color(0.46, 0.44, 0.64), _sunset_blend).lerp(Color(0.20, 0.30, 0.50), _night_blend)
-	var target_amb_c: Color = amb_tod.lerp(Color(0.34, 0.46, 0.58), rain_wetness * (1.0 - _night_blend * 0.5))
-	var target_amb_e: float = lerpf(lerpf(0.44, 0.42, _sunset_blend), 0.30, _night_blend)
-	target_amb_e = lerpf(target_amb_e, 0.38, rain_wetness * (1.0 - _night_blend * 0.6))
-	var bg_tod: Color = Color(0.14, 0.24, 0.28).lerp(Color(0.26, 0.18, 0.24), _sunset_blend).lerp(Color(0.05, 0.09, 0.18), _night_blend)
-	var fog_tod: Color = Color(0.56, 0.72, 0.78).lerp(Color(0.84, 0.56, 0.46), _sunset_blend).lerp(Color(0.14, 0.22, 0.42), _night_blend)
-	fog_tod = fog_tod.lerp(Color(0.44, 0.54, 0.62), rain_wetness * (1.0 - _night_blend * 0.5))
-	# Dynamic Saturation Budget: Calm Ghibli Day (0.96) -> Rich Warm Sunset (0.86) -> Crisp Moonlit Night (0.88) -> Cool Rain (0.82)!
-	var target_sat: float = lerpf(lerpf(0.96, 0.86, _sunset_blend), 0.88, _night_blend)
-	target_sat = lerpf(target_sat, 0.82, rain_wetness)
-	sun_light.light_energy = lerpf(sun_light.light_energy, target_sun_e, minf(1.0, dt * 4.0))
-	sun_light.light_color = sun_light.light_color.lerp(target_sun_c, minf(1.0, dt * 4.0))
-	sun_light.rotation_degrees.x = lerpf(sun_light.rotation_degrees.x, lerpf(-34.0, -22.0, _sunset_blend), minf(1.0, dt * 3.5))
-	env_res.ambient_light_color = env_res.ambient_light_color.lerp(target_amb_c, minf(1.0, dt * 4.0))
-	env_res.ambient_light_energy = lerpf(env_res.ambient_light_energy, target_amb_e, minf(1.0, dt * 4.0))
-	env_res.background_color = env_res.background_color.lerp(bg_tod, minf(1.0, dt * 4.0))
-	env_res.fog_light_color = env_res.fog_light_color.lerp(fog_tod, minf(1.0, dt * 4.0))
-	env_res.fog_density = lerpf(env_res.fog_density, lerpf(0.16, 0.28, rain_wetness), minf(1.0, dt * 3.0))
-	env_res.adjustment_saturation = lerpf(env_res.adjustment_saturation, target_sat, minf(1.0, dt * 4.0))
+	var env_sig := Vector4(_sunset_blend, _night_blend, rain_wetness, dj)
+	if (not _env_settled) or (not env_sig.is_equal_approx(_last_env_sig)):
+		_last_env_sig = env_sig
+		var day_e: float = lerpf(0.94, 0.74, dj)
+		var tod_e: float = lerpf(lerpf(day_e, 0.84, _sunset_blend), 0.48, _night_blend)
+		var target_sun_e: float = lerpf(tod_e, maxf(0.42, minf(tod_e, 0.48)), rain_wetness)
+		var day_c := Color(1.00, 0.93, 0.80)
+		var sun_c := day_c.lerp(Color(1.00, 0.72, 0.48), _sunset_blend).lerp(Color(0.58, 0.74, 1.00), _night_blend)
+		var target_sun_c: Color = sun_c.lerp(Color(0.68, 0.78, 0.90), rain_wetness * (1.0 - _night_blend * 0.5))
+		var amb_base: Color = Color(0.38, 0.58, 0.74).lerp(Color(0.32, 0.54, 0.66), dj)
+		var amb_tod: Color = amb_base.lerp(Color(0.46, 0.44, 0.64), _sunset_blend).lerp(Color(0.20, 0.30, 0.50), _night_blend)
+		var target_amb_c: Color = amb_tod.lerp(Color(0.34, 0.46, 0.58), rain_wetness * (1.0 - _night_blend * 0.5))
+		var target_amb_e: float = lerpf(lerpf(0.44, 0.42, _sunset_blend), 0.30, _night_blend)
+		target_amb_e = lerpf(target_amb_e, 0.38, rain_wetness * (1.0 - _night_blend * 0.6))
+		var bg_tod: Color = Color(0.14, 0.24, 0.28).lerp(Color(0.26, 0.18, 0.24), _sunset_blend).lerp(Color(0.05, 0.09, 0.18), _night_blend)
+		var fog_tod: Color = Color(0.56, 0.72, 0.78).lerp(Color(0.84, 0.56, 0.46), _sunset_blend).lerp(Color(0.14, 0.22, 0.42), _night_blend)
+		fog_tod = fog_tod.lerp(Color(0.44, 0.54, 0.62), rain_wetness * (1.0 - _night_blend * 0.5))
+		var target_sat: float = lerpf(lerpf(0.96, 0.86, _sunset_blend), 0.88, _night_blend)
+		target_sat = lerpf(target_sat, 0.82, rain_wetness)
+		var target_rx: float = lerpf(-34.0, -22.0, _sunset_blend)
+		var target_fog_d: float = lerpf(0.16, 0.28, rain_wetness)
+		var lr4: float = minf(1.0, dt * 4.0)
+		sun_light.light_energy = lerpf(sun_light.light_energy, target_sun_e, lr4)
+		sun_light.light_color = sun_light.light_color.lerp(target_sun_c, lr4)
+		sun_light.rotation_degrees.x = lerpf(sun_light.rotation_degrees.x, target_rx, minf(1.0, dt * 3.5))
+		env_res.ambient_light_color = env_res.ambient_light_color.lerp(target_amb_c, lr4)
+		env_res.ambient_light_energy = lerpf(env_res.ambient_light_energy, target_amb_e, lr4)
+		env_res.background_color = env_res.background_color.lerp(bg_tod, lr4)
+		env_res.fog_light_color = env_res.fog_light_color.lerp(fog_tod, lr4)
+		env_res.fog_density = lerpf(env_res.fog_density, target_fog_d, minf(1.0, dt * 3.0))
+		env_res.adjustment_saturation = lerpf(env_res.adjustment_saturation, target_sat, lr4)
+		var c_ok_sun: bool = absf(sun_light.light_color.r - target_sun_c.r) + absf(sun_light.light_color.g - target_sun_c.g) + absf(sun_light.light_color.b - target_sun_c.b) < 0.006
+		var c_ok_amb: bool = absf(env_res.ambient_light_color.r - target_amb_c.r) + absf(env_res.ambient_light_color.g - target_amb_c.g) + absf(env_res.ambient_light_color.b - target_amb_c.b) < 0.006
+		var c_ok_bg: bool = absf(env_res.background_color.r - bg_tod.r) + absf(env_res.background_color.g - bg_tod.g) + absf(env_res.background_color.b - bg_tod.b) < 0.006
+		var c_ok_fog: bool = absf(env_res.fog_light_color.r - fog_tod.r) + absf(env_res.fog_light_color.g - fog_tod.g) + absf(env_res.fog_light_color.b - fog_tod.b) < 0.006
+		_env_settled = (c_ok_sun and c_ok_amb and c_ok_bg and c_ok_fog and absf(env_res.adjustment_saturation - target_sat) < 0.004 and absf(sun_light.light_energy - target_sun_e) < 0.002 and absf(sun_light.rotation_degrees.x - target_rx) < 0.02 and absf(env_res.ambient_light_energy - target_amb_e) < 0.002 and absf(env_res.fog_density - target_fog_d) < 0.002 and absf(_sunset_blend - want_sunset) < 0.001 and absf(_night_blend - want_night) < 0.001)
+		if _env_settled:
+			sun_light.light_energy = target_sun_e; sun_light.light_color = target_sun_c; sun_light.rotation_degrees.x = target_rx
+			env_res.ambient_light_color = target_amb_c; env_res.ambient_light_energy = target_amb_e
+			env_res.background_color = bg_tod; env_res.fog_light_color = fog_tod; env_res.fog_density = target_fog_d; env_res.adjustment_saturation = target_sat
 
 	# Smooth Framerate-Independent Isometric Camera Follow + Scenic Title Pan + Narrow 5:4/4:3 Horizontal FOV Compensation!
 	if is_title_open:
@@ -6250,7 +6313,7 @@ func _process(raw_dt: float) -> void:
 		var base_cam_sz: float = minf(target_zoom + alt_zoom_boost + mech_zoom_boost, 8.65)
 		var goal_cam_sz: float = base_cam_sz * ar_boost * uw_pvp_cap + zoom_punch
 		cam.size = lerpf(cam.size, goal_cam_sz, 1.0 - exp(-9.5 * dt))
-	if rain_node != null:
+	if rain_node != null and rain_node.visible:
 		rain_node.position = Vector3(cam_pivot.position.x, cam_pivot.position.y, cam_pivot.position.z)
 	_sync_rain_visuals(false)
 
@@ -6283,17 +6346,19 @@ func _process(raw_dt: float) -> void:
 		_sync_hud_buttons()
 	if combat != null and combat.get_free_ro_points() != _last_free_ro_pts:
 		_sync_hud_buttons()
-	var z: Dictionary = ChunkData.get_zone_at(hero_pos.x, hero_pos.y)
 	var in_pvp_z: bool = (combat != null and combat.pvp_mode > 0)
-	var zid: String = "%s_%d" % [str(z.get("id", "")), 1 if in_pvp_z else 0]
-	if zid != _last_zone_id:
-		_last_zone_id = zid
-		if in_pvp_z and bool(z.get("is_safe", false)):
-			lbl_zone_name.text = "%s · โหมด PvP" % str(z.get("name_th", "แคมป์ท่าเรือมรกต"))
-			lbl_zone_sub.text = "สนามต่อสู้เปิด · ไม่มีเขตปลอดภัยระหว่างแข่ง PvP"
-		else:
-			lbl_zone_name.text = str(z.get("name_th", "หุบเขามรกต"))
-			lbl_zone_sub.text = str(z.get("sub_th", ""))
+	if hero_pos.distance_squared_to(_last_zone_hero_pos) >= 0.04 or _last_zone_id.is_empty() or _last_zone_id.ends_with("_1") != in_pvp_z:
+		_last_zone_hero_pos = hero_pos
+		var z: Dictionary = ChunkData.get_zone_at(hero_pos.x, hero_pos.y)
+		var zid: String = "%s_%d" % [str(z.get("id", "")), 1 if in_pvp_z else 0]
+		if zid != _last_zone_id:
+			_last_zone_id = zid
+			if in_pvp_z and bool(z.get("is_safe", false)):
+				lbl_zone_name.text = "%s · โหมด PvP" % str(z.get("name_th", "แคมป์ท่าเรือมรกต"))
+				lbl_zone_sub.text = "สนามต่อสู้เปิด · ไม่มีเขตปลอดภัยระหว่างแข่ง PvP"
+			else:
+				lbl_zone_name.text = str(z.get("name_th", "หุบเขามรกต"))
+				lbl_zone_sub.text = str(z.get("sub_th", ""))
 	var prompt_sig: int = (1 if dungeon_modal_open else 0) | (2 if _is_char_modal_open() else 0) | (4 if is_title_open else 0) | (8 if (combat != null and combat._mob_weapon_open) else 0) | (16 if is_vista_mode else 0) | (32 if is_sitting_bench else 0)
 	if btn_sit_prompt != null and (do_npc_tick or prompt_sig != _last_prompt_state_sig):
 		_last_prompt_state_sig = prompt_sig

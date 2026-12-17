@@ -20,12 +20,37 @@ static var skip_next_title_screen: bool = false
 static var _mem_cache: Dictionary = {}
 static var _mem_loaded: bool = false
 static var _last_saved_payload: String = ""
+static var _io_mutex: Mutex = Mutex.new()
+static var _pending_payload: String = ""
+static var _io_task_running: bool = false
+static var _io_task_id: int = -1
+static var _io_paths_cached: bool = false
+static var _tmp_abs: String = ""
+static var _save_abs: String = ""
+static var _bak_abs: String = ""
+
+
+static func flush_pending_io() -> void:
+	## Synchronously waits for & reaps any in-flight WorkerThreadPool save task (call on pause, close, scene exit, or cache reload!).
+	var tid: int = -1
+	_io_mutex.lock()
+	tid = _io_task_id
+	_io_mutex.unlock()
+	if tid >= 0:
+		WorkerThreadPool.wait_for_task_completion(tid)
+		_io_mutex.lock()
+		if _io_task_id == tid:
+			_io_task_id = -1
+		_io_mutex.unlock()
 
 
 static func invalidate_cache() -> void:
+	flush_pending_io()
 	_mem_cache.clear()
 	_mem_loaded = false
+	_io_mutex.lock()
 	_last_saved_payload = ""
+	_io_mutex.unlock()
 
 
 static func sanitize_account_id(raw_id: String) -> String:
@@ -74,6 +99,7 @@ static func _read_json_dict(path: String) -> Dictionary:
 static func load_profile() -> Dictionary:
 	if _mem_loaded:
 		return _mem_cache.duplicate(true)
+	flush_pending_io()
 	var primary: Dictionary = _read_json_dict(SAVE_PATH)
 	if not primary.is_empty():
 		_mem_cache = primary.duplicate(true)
@@ -90,61 +116,115 @@ static func load_profile() -> Dictionary:
 	return {}
 
 
-static func _write_atomic_json(data: Dictionary) -> void:
-	## Crash-safe atomic save: flushes .tmp, never deletes .bak before safe swap, and only caches _last_saved_payload on verified disk write!
-	_mem_cache = data.duplicate(true)
-	_mem_loaded = true
-	var payload: String = JSON.stringify(data)
-	if payload == _last_saved_payload and FileAccess.file_exists(SAVE_PATH):
+static func _ensure_io_paths() -> void:
+	if _io_paths_cached:
 		return
-	var tmp_abs: String = ProjectSettings.globalize_path(SAVE_TMP_PATH)
-	var save_abs: String = ProjectSettings.globalize_path(SAVE_PATH)
-	var bak_abs: String = ProjectSettings.globalize_path(SAVE_BAK_PATH)
-	var ft := FileAccess.open(SAVE_TMP_PATH, FileAccess.WRITE)
+	_tmp_abs = ProjectSettings.globalize_path(SAVE_TMP_PATH)
+	_save_abs = ProjectSettings.globalize_path(SAVE_PATH)
+	_bak_abs = ProjectSettings.globalize_path(SAVE_BAK_PATH)
+	_io_paths_cached = true
+
+
+static func _write_payload_to_disk(payload: String, tmp_abs: String, save_abs: String, bak_abs: String) -> bool:
+	## Crash-safe atomic write with zero redundant file copy / double-fsync:
+	## 1) Write & flush .tmp (guaranteed complete valid copy on disk!)
+	## 2) Rotate existing save -> .bak safely (never truncating save if rotation fails!)
+	## 3) Rename .tmp -> save!
+	var ft := FileAccess.open(tmp_abs, FileAccess.WRITE)
 	if ft == null:
-		return
+		return false
 	ft.store_string(payload)
 	ft.flush()
 	var tmp_err: Error = ft.get_error()
 	ft.close()
 	if tmp_err != OK:
-		return
-	# Preserve existing valid save in .bak BEFORE replacing SAVE_PATH (never leave 0 copies on disk!)
-	if FileAccess.file_exists(SAVE_PATH):
-		var old_raw: String = FileAccess.get_file_as_string(SAVE_PATH)
-		if old_raw.length() > 12:
-			var fb := FileAccess.open(SAVE_BAK_PATH, FileAccess.WRITE)
-			if fb != null:
-				fb.store_string(old_raw)
-				fb.flush()
-				fb.close()
-	var wrote_ok: bool = false
-	# On Windows, rename_absolute fails if target exists; remove target ONLY when valid .tmp AND .bak exist!
+		return false
+	var has_existing: bool = FileAccess.file_exists(save_abs)
+	if has_existing:
+		# Keep .bak untouched if save_abs is locked; only rotate when .tmp is verified on disk!
+		var bak_old: String = bak_abs + ".old"
+		if FileAccess.file_exists(bak_abs):
+			if FileAccess.file_exists(bak_old):
+				DirAccess.remove_absolute(bak_old)
+			DirAccess.rename_absolute(bak_abs, bak_old)
+		var rot_err: Error = DirAccess.rename_absolute(save_abs, bak_abs)
+		if rot_err != OK:
+			# Restore previous .bak if save_abs couldn't be moved (e.g., Windows AV lock) & bail so caller can retry!
+			if FileAccess.file_exists(bak_old) and not FileAccess.file_exists(bak_abs):
+				DirAccess.rename_absolute(bak_old, bak_abs)
+			return false
+		if FileAccess.file_exists(bak_old):
+			DirAccess.remove_absolute(bak_old)
 	var err: Error = DirAccess.rename_absolute(tmp_abs, save_abs)
-	if err != OK and FileAccess.file_exists(SAVE_BAK_PATH):
-		if FileAccess.file_exists(SAVE_PATH):
-			DirAccess.remove_absolute(save_abs)
-		err = DirAccess.rename_absolute(tmp_abs, save_abs)
 	if err == OK:
-		wrote_ok = true
-	else:
-		var fd := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
+		return true
+	# Only fallback direct-write if a valid .bak exists (so disk NEVER has 0 valid copies!)
+	if FileAccess.file_exists(bak_abs) or not has_existing:
+		var fd := FileAccess.open(save_abs, FileAccess.WRITE)
+		var ok_fb: bool = false
 		if fd != null:
 			fd.store_string(payload)
 			fd.flush()
-			wrote_ok = (fd.get_error() == OK)
+			ok_fb = (fd.get_error() == OK)
 			fd.close()
-		if FileAccess.file_exists(SAVE_TMP_PATH):
+		if ok_fb and FileAccess.file_exists(tmp_abs):
 			DirAccess.remove_absolute(tmp_abs)
-	if wrote_ok:
-		if not FileAccess.file_exists(SAVE_BAK_PATH):
-			var fb2 := FileAccess.open(SAVE_BAK_PATH, FileAccess.WRITE)
-			if fb2 != null:
-				fb2.store_string(payload)
-				fb2.flush()
-				fb2.close()
-		_last_saved_payload = payload
-	var _unused_bak := bak_abs
+		return ok_fb
+	return false
+
+
+static func _drain_io_worker() -> void:
+	while true:
+		_io_mutex.lock()
+		var next_p: String = _pending_payload
+		_pending_payload = ""
+		if next_p.is_empty():
+			_io_task_running = false
+			_io_mutex.unlock()
+			return
+		var t_a: String = _tmp_abs
+		var s_a: String = _save_abs
+		var b_a: String = _bak_abs
+		_io_mutex.unlock()
+		var ok_w: bool = _write_payload_to_disk(next_p, t_a, s_a, b_a)
+		if ok_w:
+			_io_mutex.lock()
+			_last_saved_payload = next_p
+			_io_mutex.unlock()
+
+
+static func _write_atomic_json(data: Dictionary) -> void:
+	## Non-blocking crash-safe atomic save via WorkerThreadPool (zero 15-80ms mid-combat disk hitches + reaped TaskIDs!).
+	_mem_cache = data.duplicate(true)
+	_mem_loaded = true
+	var payload: String = JSON.stringify(data)
+	_ensure_io_paths()
+	if OS.has_feature("web") or DisplayServer.get_name() == "headless":
+		if payload == _last_saved_payload and FileAccess.file_exists(SAVE_PATH):
+			return
+		if _write_payload_to_disk(payload, _tmp_abs, _save_abs, _bak_abs):
+			_last_saved_payload = payload
+		return
+	var reap_tid: int = -1
+	_io_mutex.lock()
+	if not _io_task_running and _pending_payload.is_empty() and payload == _last_saved_payload:
+		_io_mutex.unlock()
+		return
+	_pending_payload = payload
+	var need_spawn: bool = not _io_task_running
+	if need_spawn:
+		if _io_task_id >= 0:
+			reap_tid = _io_task_id
+			_io_task_id = -1
+		_io_task_running = true
+	_io_mutex.unlock()
+	if reap_tid >= 0:
+		WorkerThreadPool.wait_for_task_completion(reap_tid)
+	if need_spawn:
+		var new_tid: int = WorkerThreadPool.add_task(Callable(SharedHeroProfile, "_drain_io_worker"), false, "SharedHeroProfileSave")
+		_io_mutex.lock()
+		_io_task_id = new_tid
+		_io_mutex.unlock()
 
 
 static func patch_profile(updates: Dictionary) -> Dictionary:

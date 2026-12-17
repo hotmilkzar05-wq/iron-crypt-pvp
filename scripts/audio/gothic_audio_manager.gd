@@ -970,5 +970,8 @@ func _process(dt: float) -> void:
 			if _fade_t >= 1.0:
 				old_p.stop()
 	elif cur_p != null and cur_p.playing:
-		cur_p.volume_db = -80.0 if bgm_silent else (bgm_vol_db + ad_db)
-		cur_p.pitch_scale = ad_pitch
+		var want_db: float = -80.0 if bgm_silent else (bgm_vol_db + ad_db)
+		if absf(cur_p.volume_db - want_db) > 0.02:
+			cur_p.volume_db = want_db
+		if absf(cur_p.pitch_scale - ad_pitch) > 0.002:
+			cur_p.pitch_scale = ad_pitch

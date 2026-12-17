@@ -134,7 +134,7 @@ static func _get_water_ring_mat() -> ShaderMaterial:
 	var sh := Shader.new()
 	sh.code = """
 shader_type spatial;
-render_mode blend_mix, depth_draw_never, cull_disabled, unshaded;
+render_mode blend_mix, depth_draw_never, cull_back, unshaded;
 uniform float u_night_amount = 0.0;
 varying vec3 v_wp;
 void vertex() {
@@ -143,7 +143,6 @@ void vertex() {
 void fragment() {
 	vec2 p = UV * 2.0 - 1.0;
 	float r = length(p);
-	if (r > 1.0) discard;
 	vec3 hp3 = fract(vec3(floor(v_wp.xz).xyx) * 0.1031);
 	hp3 += dot(hp3, hp3.yzx + 33.33);
 	float ph = fract(TIME * 0.42 + fract((hp3.x + hp3.y) * hp3.z));
@@ -152,7 +151,6 @@ void fragment() {
 	float r_inner = exp(-(di_r * di_r)) * 0.55;
 	float r_wave = exp(-(dw_r * dw_r)) * (1.0 - ph) * 0.52;
 	float a = clamp((r_inner + r_wave) * (1.0 - smoothstep(0.86, 1.0, r)), 0.0, 0.72);
-	if (a < 0.02) discard;
 	ALBEDO = mix(vec3(0.84, 0.96, 0.94), vec3(0.46, 0.64, 0.84), u_night_amount * 0.72);
 	ALPHA = a * mix(1.0, 0.68, u_night_amount);
 }
@@ -238,6 +236,103 @@ static func commit_world_batches(parent: Node3D) -> void:
 				parent.add_child(mmi_c)
 				cell_idx += 1
 	_batch_queues.clear()
+	_batch_static_bark_trunks(parent)
+
+
+static func _batch_static_bark_trunks(parent: Node3D) -> void:
+	## Merges all ~101 unindexed sculpted tree trunks & static logs (sharing 4 bark materials) into indexed 32x32m frustum-culled chunks!
+	## Preserves exact local trunk height in UV2.x so highland/mountain root moss blending stays 100% pixel-identical!
+	if parent == null or _bark_style_cache.is_empty():
+		return
+	var bark_mat_ids: Dictionary = {}
+	for bm in _bark_style_cache.values():
+		if bm != null:
+			bark_mat_ids[(bm as Material).get_instance_id()] = true
+	var buckets: Dictionary = {} # "cx_cz_mid_sh" -> {mat, cast_sh, items: [{mesh, xf}]}
+	var to_free: Array[MeshInstance3D] = []
+	var stack: Array = [[parent, Transform3D.IDENTITY]]
+	while not stack.is_empty():
+		var item: Array = stack.pop_back() as Array
+		var nd: Node = item[0] as Node
+		var p_xf: Transform3D = item[1] as Transform3D
+		var cur_xf: Transform3D = p_xf
+		if nd != parent and nd is Node3D:
+			cur_xf = p_xf * (nd as Node3D).transform
+		if nd is MeshInstance3D:
+			var mi := nd as MeshInstance3D
+			var mo: Material = mi.material_override
+			if mi.visible and mo != null and bark_mat_ids.has(mo.get_instance_id()) and mi.mesh != null and mi.mesh.get_surface_count() == 1 and mi.get_child_count() == 0 and cur_xf.basis.determinant() > 0.0005:
+				var org: Vector3 = cur_xf.origin
+				var cx: int = int(floor(org.x / 32.0))
+				var cz: int = int(floor(org.z / 32.0))
+				var csh: int = int(mi.cast_shadow)
+				var bkey: String = "%d_%d_%d_%d" % [cx, cz, mo.get_instance_id(), csh]
+				if not buckets.has(bkey):
+					buckets[bkey] = {"mat": mo, "cast_sh": csh, "items": []}
+				(buckets[bkey]["items"] as Array).append({"mesh": mi.mesh, "xf": cur_xf})
+				to_free.append(mi)
+				continue
+		for ch in nd.get_children():
+			stack.append([ch, cur_xf])
+	if to_free.size() < 4:
+		return
+	var batch_root := Node3D.new()
+	batch_root.name = "BatchedBarkTrunksRoot"
+	parent.add_child(batch_root)
+	var b_idx: int = 0
+	for bk in buckets.keys():
+		var grp: Dictionary = buckets[bk] as Dictionary
+		var items: Array = grp["items"] as Array
+		if items.is_empty():
+			continue
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		var added: bool = false
+		for it in items:
+			var msh: Mesh = it["mesh"] as Mesh
+			var xf: Transform3D = it["xf"] as Transform3D
+			var arrays: Array = msh.surface_get_arrays(0)
+			if arrays.is_empty():
+				continue
+			var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array
+			if verts.is_empty():
+				continue
+			var nrms = arrays[Mesh.ARRAY_NORMAL]
+			var uvs = arrays[Mesh.ARRAY_TEX_UV]
+			var idxs = arrays[Mesh.ARRAY_INDEX]
+			var has_n: bool = (nrms is PackedVector3Array and (nrms as PackedVector3Array).size() == verts.size())
+			var has_uv: bool = (uvs is PackedVector2Array and (uvs as PackedVector2Array).size() == verts.size())
+			var nrm_basis: Basis = xf.basis.inverse().transposed()
+			if idxs is PackedInt32Array and not (idxs as PackedInt32Array).is_empty():
+				for vi in (idxs as PackedInt32Array):
+					var lv: Vector3 = verts[vi]
+					if has_n: st.set_normal((nrm_basis * (nrms as PackedVector3Array)[vi]).normalized())
+					if has_uv: st.set_uv((uvs as PackedVector2Array)[vi])
+					st.set_uv2(Vector2(lv.y, 1.0))
+					st.add_vertex(xf * lv)
+			else:
+				for vi in range(verts.size()):
+					var lv: Vector3 = verts[vi]
+					if has_n: st.set_normal((nrm_basis * (nrms as PackedVector3Array)[vi]).normalized())
+					if has_uv: st.set_uv((uvs as PackedVector2Array)[vi])
+					st.set_uv2(Vector2(lv.y, 1.0))
+					st.add_vertex(xf * lv)
+			added = true
+		if not added:
+			continue
+		st.index()
+		var merged_m: ArrayMesh = st.commit()
+		if merged_m != null:
+			var bmi := MeshInstance3D.new()
+			bmi.name = "BatchedBark_%d" % b_idx
+			bmi.mesh = merged_m
+			bmi.material_override = grp["mat"] as Material
+			bmi.cast_shadow = int(grp["cast_sh"]) as GeometryInstance3D.ShadowCastingSetting
+			batch_root.add_child(bmi)
+			b_idx += 1
+	for old_mi in to_free:
+		old_mi.visible = false
+		old_mi.queue_free()
 
 
 static func _get_iron_mat() -> StandardMaterial3D:
@@ -702,16 +797,17 @@ void fragment() {
 static func _get_moss_rock_mat() -> ShaderMaterial:
 	if _mat_moss_rock != null:
 		return _mat_moss_rock
+	var is_mob_mr: bool = _is_mobile_lite_env()
+	var mr_nrm_u: String = "" if is_mob_mr else "uniform sampler2D tex_rock_n : hint_normal, filter_linear_mipmap, repeat_enable;\nuniform sampler2D tex_moss_n : hint_normal, filter_linear_mipmap, repeat_enable;\n"
+	var mr_nrm_f: String = "" if is_mob_mr else "\tvec3 n_r = texture(tex_rock_n, v_wp.xz * sc).rgb;\n\tvec3 n_m = texture(tex_moss_n, v_wp.xz * 0.28).rgb;\n\tNORMAL_MAP = mix(n_r, n_m, moss_mask);\n\tNORMAL_MAP_DEPTH = 0.95;\n"
 	var sh := Shader.new()
 	sh.code = """
 shader_type spatial;
 render_mode specular_disabled;
 
 uniform sampler2D tex_rock : source_color, filter_linear_mipmap, repeat_enable;
-uniform sampler2D tex_rock_n : hint_normal, filter_linear_mipmap, repeat_enable;
 uniform sampler2D tex_moss : source_color, filter_linear_mipmap, repeat_enable;
-uniform sampler2D tex_moss_n : hint_normal, filter_linear_mipmap, repeat_enable;
-
+""" + mr_nrm_u + """
 varying vec3 v_wp;
 varying vec3 v_wn;
 
@@ -741,19 +837,16 @@ void fragment() {
 	col *= mix(vec3(1.0), vec3(0.66, 0.78, 0.76), dj * 0.68);
 
 	ALBEDO = col;
-	vec3 n_r = texture(tex_rock_n, v_wp.xz * sc).rgb;
-	vec3 n_m = texture(tex_moss_n, v_wp.xz * 0.28).rgb;
-	NORMAL_MAP = mix(n_r, n_m, moss_mask);
-	NORMAL_MAP_DEPTH = 0.95;
-	ROUGHNESS = 0.90;
+""" + mr_nrm_f + """	ROUGHNESS = 0.90;
 }
 """
 	var sm := ShaderMaterial.new()
 	sm.shader = sh
 	sm.set_shader_parameter("tex_rock", _load_tex("rock_mossy_cliff.png"))
-	sm.set_shader_parameter("tex_rock_n", _load_tex("rock_mossy_cliff_normal.png"))
 	sm.set_shader_parameter("tex_moss", _load_tex("ground_jungle_moss.png"))
-	sm.set_shader_parameter("tex_moss_n", _load_tex("ground_jungle_moss_normal.png"))
+	if not is_mob_mr:
+		sm.set_shader_parameter("tex_rock_n", _load_tex("rock_mossy_cliff_normal.png"))
+		sm.set_shader_parameter("tex_moss_n", _load_tex("ground_jungle_moss_normal.png"))
 	_mat_moss_rock = sm
 	return sm
 
@@ -761,12 +854,15 @@ void fragment() {
 static func _get_sandstone_mat() -> ShaderMaterial:
 	if _mat_sandstone != null:
 		return _mat_sandstone
+	var is_mob_ss: bool = _is_mobile_lite_env()
+	var ss_nrm_u: String = "" if is_mob_ss else "uniform sampler2D tex_stone_n : hint_normal, filter_linear_mipmap, repeat_enable;\n"
+	var ss_nrm_f: String = "" if is_mob_ss else "\tvec3 nrm = texture(tex_stone_n, ux).rgb * blend.x + texture(tex_stone_n, uy).rgb * blend.y + texture(tex_stone_n, uz).rgb * blend.z;\n\tNORMAL_MAP = nrm;\n\tNORMAL_MAP_DEPTH = 0.82;\n"
+	var ss_rm: String = "render_mode specular_disabled;\n" if is_mob_ss else ""
 	var sh := Shader.new()
 	sh.code = """
 shader_type spatial;
-uniform sampler2D tex_stone : source_color, filter_linear_mipmap, repeat_enable;
-uniform sampler2D tex_stone_n : hint_normal, filter_linear_mipmap, repeat_enable;
-varying vec3 v_wp;
+""" + ss_rm + """uniform sampler2D tex_stone : source_color, filter_linear_mipmap, repeat_enable;
+""" + ss_nrm_u + """varying vec3 v_wp;
 varying vec3 v_wn;
 void vertex() {
 	v_wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
@@ -779,44 +875,44 @@ void fragment() {
 	vec2 uy = v_wp.xz * 0.32;
 	vec2 uz = v_wp.xy * 0.32;
 	vec3 alb = texture(tex_stone, ux).rgb * blend.x + texture(tex_stone, uy).rgb * blend.y + texture(tex_stone, uz).rgb * blend.z;
-	vec3 nrm = texture(tex_stone_n, ux).rgb * blend.x + texture(tex_stone_n, uy).rgb * blend.y + texture(tex_stone_n, uz).rgb * blend.z;
 	// Automatic Dark-Jungle cool-olive harmonization so Dark Jungle arena pillars match the Rift Temple Gate!
 	float d_nw = length(v_wp.xz + vec2(19.0, 15.0));
 	float dj = 1.0 - smoothstep(9.5, 24.5, d_nw);
 	vec3 tint = mix(vec3(0.84, 0.83, 0.78), vec3(0.68, 0.75, 0.74), dj * 0.82);
 	ALBEDO = alb * tint;
-	NORMAL_MAP = nrm;
-	NORMAL_MAP_DEPTH = 0.82;
-	ROUGHNESS = 0.90;
+""" + ss_nrm_f + """	ROUGHNESS = 0.90;
 }
 """
 	var sm := ShaderMaterial.new()
 	sm.shader = sh
 	sm.set_shader_parameter("tex_stone", _load_tex("stone_temple_sandstone.png"))
-	sm.set_shader_parameter("tex_stone_n", _load_tex("stone_temple_sandstone_normal.png"))
-	if not _is_mobile_lite_env():
+	if not is_mob_ss:
+		sm.set_shader_parameter("tex_stone_n", _load_tex("stone_temple_sandstone_normal.png"))
 		sm.next_pass = RigLoader._get_building_outline_pass(0.008, Color(0.12, 0.11, 0.10, 1.0))
 	_mat_sandstone = sm
 	return sm
 
 
 static func _get_wood_mat(dark: bool = false) -> StandardMaterial3D:
-	## Authentic Hand-Painted Weathered Harbor Wood Planks (+ Normal Map!)
+	## Authentic Hand-Painted Weathered Harbor Wood Planks (1-tap UV on Mobile instead of 6-tap triplanar+normal!)
 	if not dark and _mat_wood_plank != null:
 		return _mat_wood_plank
 	if dark and _mat_wood_dark != null:
 		return _mat_wood_dark
+	var is_mob_w: bool = _is_mobile_lite_env()
 	var m := StandardMaterial3D.new()
 	m.albedo_color = Color(0.60, 0.54, 0.46) if dark else Color(0.84, 0.78, 0.70)
 	m.albedo_texture = _load_tex("wood_pier_planks.png")
-	m.normal_enabled = true
-	m.normal_texture = _load_tex("wood_pier_planks_normal.png")
-	m.normal_scale = 0.85
-	m.uv1_triplanar = true
-	m.uv1_scale = Vector3(0.28, 0.28, 0.28)
-	m.roughness = 0.86
-	if not _is_mobile_lite_env():
+	if not is_mob_w:
+		m.normal_enabled = true
+		m.normal_texture = _load_tex("wood_pier_planks_normal.png")
+		m.normal_scale = 0.85
+		m.uv1_triplanar = true
+		m.uv1_scale = Vector3(0.28, 0.28, 0.28)
 		m.next_pass = RigLoader._get_building_outline_pass(0.008, Color(0.14, 0.10, 0.07, 1.0))
+	else:
+		m.uv1_scale = Vector3(0.55, 0.55, 0.55)
+	m.roughness = 0.86
 	if dark:
 		_mat_wood_dark = m
 	else:
@@ -852,7 +948,7 @@ varying float v_ly;
 void vertex() {
 	v_wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	v_wn = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
-	v_ly = VERTEX.y;
+	v_ly = (UV2.y > 0.5) ? UV2.x : VERTEX.y;
 }
 
 void fragment() {
@@ -1066,11 +1162,11 @@ static func _get_root_ao_mat() -> ShaderMaterial:
 	var sh := Shader.new()
 	sh.code = """
 shader_type spatial;
-render_mode blend_mix, depth_draw_never, cull_disabled, unshaded;
+render_mode blend_mix, depth_draw_never, cull_back, unshaded;
 void fragment() {
 	float r = length(UV * 2.0 - 1.0);
-	if (r > 1.0) discard;
-	float al = pow(1.0 - smoothstep(0.08, 1.0, r), 1.65) * 0.44;
+	float t = 1.0 - smoothstep(0.08, 1.0, r);
+	float al = t * t * 0.44;
 	ALBEDO = vec3(0.04, 0.06, 0.04);
 	ALPHA = al;
 }
@@ -1114,14 +1210,12 @@ static func _add_tree_earth_mound_and_ferns(holder: Node3D, world_pos: Vector3, 
 
 
 static func build_chunk_terrain(parent: Node3D, chunk_maps: Dictionary) -> Dictionary:
-	## MACRO-MICRO 3-GROUND TERRAIN covering Part 1 + Part 2 seamlessly (148m x 104m!) + 2x2 STOCHASTIC VORONOI ANTI-TILING!
+	## 24-TILE FRUSTUM-CULLABLE MACRO-MICRO TERRAIN (6x4 grid of 28x30 indexed tiles = ZERO seams + ~88% vertex culling!)
 	var grid_x: int = 168
 	var grid_z: int = 120
 	var span_x: float = ChunkData.CHUNK_SIZE_X
 	var span_z: float = ChunkData.CHUNK_SIZE
 	var cx: float = ChunkData.CHUNK_CENTER_X
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 
 	var pts: Array = []
 	for iz in range(grid_z + 1):
@@ -1139,28 +1233,25 @@ static func build_chunk_terrain(parent: Node3D, chunk_maps: Dictionary) -> Dicti
 			gm_h[iz2 * (grid_x + 1) + ix2] = (pts[iz2][ix2] as Vector3).y
 	ChunkData.set_ground_mesh_cache(gm_h, grid_x, grid_z, cx - span_x * 0.5, -span_z * 0.5, span_x / float(grid_x), span_z / float(grid_z))
 
-	# Indexed grid mesh: 20,449 shared vertices instead of 120,960 unindexed vertices (6x smaller vertex buffer & vertex-shader work!)
-	var stride_x: int = grid_x + 1
-	for iz_v in range(grid_z + 1):
-		var v_uv: float = float(iz_v) / float(grid_z)
-		for ix_v in range(grid_x + 1):
-			var u_uv: float = float(ix_v) / float(grid_x)
-			st.set_uv(Vector2(u_uv, v_uv))
-			st.add_vertex(pts[iz_v][ix_v] as Vector3)
-	for iz in range(grid_z):
-		var row0: int = iz * stride_x
-		var row1: int = (iz + 1) * stride_x
-		for ix in range(grid_x):
-			var i00: int = row0 + ix
-			var i10: int = row0 + ix + 1
-			var i01: int = row1 + ix
-			var i11: int = row1 + ix + 1
-			st.add_index(i00); st.add_index(i10); st.add_index(i11)
-			st.add_index(i00); st.add_index(i11); st.add_index(i01)
-	st.generate_normals()
-	st.generate_tangents()
+	# Precompute seamless analytical central-difference normals across full grid so all 24 tile borders have ZERO lighting seams!
+	var nrms: Array = []
+	for iz_n in range(grid_z + 1):
+		var nrow: Array[Vector3] = []
+		var iz0: int = maxi(0, iz_n - 1)
+		var iz1: int = mini(grid_z, iz_n + 1)
+		for ix_n in range(grid_x + 1):
+			var ix0: int = maxi(0, ix_n - 1)
+			var ix1: int = mini(grid_x, ix_n + 1)
+			var dx_v: Vector3 = (pts[iz_n][ix1] as Vector3) - (pts[iz_n][ix0] as Vector3)
+			var dz_v: Vector3 = (pts[iz1][ix_n] as Vector3) - (pts[iz0][ix_n] as Vector3)
+			var n_v: Vector3 = dz_v.cross(dx_v)
+			if n_v.y < 0.0:
+				n_v = -n_v
+			nrow.append(n_v.normalized() if n_v.length_squared() > 0.000001 else Vector3.UP)
+		nrms.append(nrow)
 
 	var is_mob_ter_sh: bool = _is_mobile_lite_env()
+	var ter_rm_snip: String = "render_mode specular_disabled;\n" if is_mob_ter_sh else ""
 	var sample_alb_fn: String = """
 vec3 sample_layer_alb(float layer_idx, vec2 uv, float cell_scale, vec2 d_ux, vec2 d_uy) {
 	return textureGrad(tex_albedo_arr, vec3(uv, layer_idx), d_ux, d_uy).rgb;
@@ -1196,7 +1287,7 @@ vec3 sample_layer_alb(float layer_idx, vec2 uv, float cell_scale, vec2 d_ux, vec
 	var sh := Shader.new()
 	sh.code = """
 shader_type spatial;
-
+""" + ter_rm_snip + """
 // 4-Sampler WebGL2/GLES3/Intel-HD-4000 Safe Terrain Architecture (was 14 samplers > 16 hardware limit with Godot shadows!)
 // Layer order: 0=meadow, 1=moss, 2=litter, 3=road, 4=stone, 5=cliff
 uniform sampler2D tex_splat : filter_linear, repeat_disable;
@@ -1401,9 +1492,9 @@ void fragment() {
 	sm.set_shader_parameter("tex_splat", chunk_maps["splat_tex"])
 	sm.set_shader_parameter("tex_macro", chunk_maps["macro_tex"])
 	var is_mob_ter: bool = OS.has_feature("ios") or OS.has_feature("android") or OS.has_feature("mobile")
-	# Strictly Power-of-Two (POT) dims on Mobile (256 on low-RAM / 512 on flagship) -> zero NPOT mipmap shimmer on Mali/Adreno!
+	# Strictly Power-of-Two (POT) dims & NEVER upscale above 512px source .import size_limit (cuts PC RGBA8 VRAM 40MB -> 10MB!)
 	var low_ram_ter: bool = is_mob_ter and (max_runtime_tex_dim <= 512) and (OS.get_memory_info().get("physical", 6442450944) < 4831838208)
-	var t_dim: int = (256 if low_ram_ter else 512) if is_mob_ter else (mini(512, max_runtime_tex_dim) if max_runtime_tex_dim <= 512 else 1024)
+	var t_dim: int = (256 if low_ram_ter else 512) if is_mob_ter else mini(512, max_runtime_tex_dim)
 	var t_nrm_dim: int = 256 if is_mob_ter else mini(512, t_dim)
 	var alb_arr: Texture2DArray = _build_tex_array("terrain_alb", [
 		"ground_sunlit_clover_meadow.png",
@@ -1424,13 +1515,48 @@ void fragment() {
 	sm.set_shader_parameter("tex_albedo_arr", alb_arr)
 	sm.set_shader_parameter("tex_normal_arr", nrm_arr)
 
-	var mi := MeshInstance3D.new()
-	mi.name = "PaintedMacroMicroTerrain"
-	mi.mesh = st.commit()
-	mi.material_override = sm
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	parent.add_child(mi)
-	return {"mesh": mi, "mat": sm}
+	# Build 6x4 = 24 frustum-cullable indexed terrain tiles (28x30 quads = 1,680 tris/tile) with exact seamless borders!
+	var ter_root := Node3D.new()
+	ter_root.name = "PaintedMacroMicroTerrain"
+	parent.add_child(ter_root)
+	const TILES_X: int = 6
+	const TILES_Z: int = 4
+	var tw_q: int = grid_x / TILES_X # 28
+	var th_q: int = grid_z / TILES_Z # 30
+	var tile_stride: int = tw_q + 1
+	for tz in range(TILES_Z):
+		var z0: int = tz * th_q
+		for tx in range(TILES_X):
+			var x0: int = tx * tw_q
+			var st_t := SurfaceTool.new()
+			st_t.begin(Mesh.PRIMITIVE_TRIANGLES)
+			for lz in range(th_q + 1):
+				var gz: int = z0 + lz
+				var v_uv: float = float(gz) / float(grid_z)
+				for lx in range(tw_q + 1):
+					var gx: int = x0 + lx
+					var u_uv: float = float(gx) / float(grid_x)
+					st_t.set_normal(nrms[gz][gx] as Vector3)
+					st_t.set_uv(Vector2(u_uv, v_uv))
+					st_t.add_vertex(pts[gz][gx] as Vector3)
+			for lz in range(th_q):
+				var r0: int = lz * tile_stride
+				var r1: int = (lz + 1) * tile_stride
+				for lx in range(tw_q):
+					var i00: int = r0 + lx
+					var i10: int = r0 + lx + 1
+					var i01: int = r1 + lx
+					var i11: int = r1 + lx + 1
+					st_t.add_index(i00); st_t.add_index(i10); st_t.add_index(i11)
+					st_t.add_index(i00); st_t.add_index(i11); st_t.add_index(i01)
+			st_t.generate_tangents()
+			var tmi := MeshInstance3D.new()
+			tmi.name = "TerrainTile_%d_%d" % [tx, tz]
+			tmi.mesh = st_t.commit()
+			tmi.material_override = sm
+			tmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			ter_root.add_child(tmi)
+	return {"mesh": ter_root, "mat": sm}
 
 
 static func build_emerald_bay_water(parent: Node3D) -> Dictionary:

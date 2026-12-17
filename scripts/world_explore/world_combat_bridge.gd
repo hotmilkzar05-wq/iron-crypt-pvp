@@ -202,6 +202,15 @@ var _mob_safe_b: float = 0.0
 var _font_scale: float = 1.0
 var _str_w_cache: Dictionary = {} # "fs|txt" -> float (eliminates 50-100+ Thai HarfBuzz shaping calls/frame!)
 var _mob_anim_st: Dictionary = {"weapon_id": "cutlass", "in_mech": false, "mech_id": "", "alive": true, "atk_step": 1}
+var _pvp_anim_st: Dictionary = {}
+var _vfx_units_scratch: Array[Dictionary] = []
+var _mob_by_uid_scratch: Dictionary = {}
+var _last_pvp_score_sig: String = ""
+var _last_boss_bar_sig: String = ""
+var _last_mech_cd_txt: String = ""
+var _last_mob_q_nav_txt: String = ""
+var _last_combo_sig: String = ""
+var _last_buff_sigs: Array[String] = []
 var _last_gauntlet_sig: String = ""
 var _slot_key_lbls: Array[Label] = []
 var _mech_key_lbl: Label = null
@@ -754,6 +763,27 @@ func get_item_mastery(slot: String, item_id: String) -> Dictionary:
 	return MasteryData.get_entry(gear_mastery, slot, item_id)
 
 
+func _resync_hero_stats_preserve_hp() -> void:
+	## Resyncs Hero stats from gear + level/forge/mastery WITHOUT truncating Hero HP down to Lv.1 base HP!
+	if sim == null:
+		return
+	var was_alive: bool = bool(sim.hero.get("alive", true))
+	var old_max: int = maxi(1, int(sim.hero.get("max_hp", 1)))
+	var old_hp: int = int(sim.hero.get("hp", old_max))
+	var old_hp_pct: float = clampf(float(old_hp) / float(old_max), 0.0, 1.0)
+	sim.sync_hero_stats_from_gear(false)
+	_apply_level_stat_bonus()
+	var new_max: int = maxi(1, int(sim.hero.get("max_hp", 1)))
+	if not was_alive:
+		sim.hero["hp"] = 0
+	else:
+		var restored_hp: int = clampi(int(round(old_hp_pct * float(new_max))), 1, new_max)
+		# Never lose raw HP when max_hp grew or stayed equal!
+		if new_max >= old_max and old_hp > 0:
+			restored_hp = maxi(restored_hp, mini(old_hp, new_max))
+		sim.hero["hp"] = restored_hp
+
+
 func gain_equipped_mastery_xp(amt: int) -> void:
 	## Awards Mastery XP to ALL 5 currently equipped items (PvE only — use-what-you-wear!).
 	if amt <= 0 or pvp_mode > 0 or sim == null:
@@ -774,8 +804,7 @@ func gain_equipped_mastery_xp(amt: int) -> void:
 				branch_ready_names.append(inm)
 	_dirty_save = true
 	if any_lv_up:
-		sim.sync_hero_stats_from_gear(false)
-		_apply_level_stat_bonus()
+		_resync_hero_stats_preserve_hp()
 		_dirty_save = true
 		if not branch_ready_names.is_empty():
 			show_toast(QuestReg.adapt_text_for_platform("★ ความชำนาญถึง M.Lv.6! ปลดล็อกเลือกสาย A / B: %s\n(เปิดหน้าตัวละคร [K] → แท็บ ★ ความชำนาญ)" % ", ".join(branch_ready_names), _is_mobile_ui), Color(1.00, 0.90, 0.34), 4.6)
@@ -798,8 +827,7 @@ func select_mastery_branch(slot: String, item_id: String, branch: String) -> Dic
 	ent["branch"] = branch
 	gear_mastery[MasteryData.make_key(slot, item_id)] = ent
 	if sim != null:
-		sim.sync_hero_stats_from_gear(false)
-		_apply_level_stat_bonus()
+		_resync_hero_stats_preserve_hp()
 	save_progress()
 	if combat_audio != null and not combat_audio.muted:
 		combat_audio.play_sfx("level_up")
@@ -1342,8 +1370,7 @@ func craft_unlock_gear(slot: String, item_id: String) -> Dictionary:
 	unlock_gear_item(slot, item_id)
 	var new_unl_c: int = int(get_unlocked_gear_summary().get("unlocked", 5))
 	if sim != null and pvp_mode == 0:
-		sim.sync_hero_stats_from_gear(false)
-		_apply_level_stat_bonus()
+		_resync_hero_stats_preserve_hp()
 	save_progress()
 	var idef: Dictionary = EquipReg.get_item_def(slot, item_id)
 	var inm: String = str(idef.get("name_th", item_id))
@@ -3256,10 +3283,7 @@ func step_and_sync(dt: float, move_v: Vector2, cam: Camera3D, audio_muted: bool)
 		_sync_world_bgm("pvp_siege")
 	elif _active_boss_uid < 0 and not gauntlet_active:
 		_sync_world_bgm("world_gothic")
-	# Stagger-drain SFX & procedural WAV prewarm (4/frame -> 100% warm within 0.25s, ZERO first-hit/transform hitch!)
-	if combat_audio != null and combat_audio.has_method("drain_prewarm_step"):
-		combat_audio.drain_prewarm_step(4)
-	# Drain & play authentic combat SFX: Hero priority at 0 dB + spatial distance-attenuated nearby bot/mob SFX!
+	# Drain & play authentic combat SFX (GothicAudioManager._process already drains prewarm cleanly without double-stacking!)
 	var sfx_list: Array = sim.drain_sfx_events()
 	var spatial_sfx_list: Array = sim.drain_spatial_sfx_events() if sim.has_method("drain_spatial_sfx_events") else []
 	if combat_audio != null and not audio_muted:
@@ -3307,16 +3331,16 @@ func step_and_sync(dt: float, move_v: Vector2, cam: Camera3D, audio_muted: bool)
 						show_toast("★ คู่หู %s ฟื้นพลังกลับมาช่วยรบแล้ว!" % str(al_c.get("name_th", "คู่หู")), Color(0.46, 1.00, 0.76), 2.4)
 			_sync_pvp_fighters_3d(hp_pos, dt)
 
-	# Sync 3D Anime Skill VFX (pass full PvP crowd count so 20v20 activates Tier 2 ZvZ VFX LOD cleanly!)
+	# Sync 3D Anime Skill VFX (reuse scratch array to eliminate per-frame allocations!)
 	if skill_vfx_3d != null:
 		if pvp_mode > 0:
-			var vfx_units: Array[Dictionary] = []
+			_vfx_units_scratch.clear()
 			for al_v in sim.party_allies:
-				vfx_units.append(al_v)
+				_vfx_units_scratch.append(al_v)
 			for m_v in sim.monsters:
 				if bool(m_v.get("is_player_fighter", false)):
-					vfx_units.append(m_v)
-			skill_vfx_3d.call("sync_from_sim", sim, vfx_units)
+					_vfx_units_scratch.append(m_v)
+			skill_vfx_3d.call("sync_from_sim", sim, _vfx_units_scratch)
 		else:
 			skill_vfx_3d.call("sync_from_sim", sim, sim.party_allies)
 
@@ -3451,13 +3475,13 @@ func _tick_monster_lifecycle(dt: float) -> void:
 				despawn_portal_boss("บอสประจำประตูมิติล่าถอยกลับไปแล้ว")
 				active_boss_pos = Vector2(-9999.0, -9999.0)
 	_tick_gauntlet(dt)
-	# O(N) lookup map replaces nested 38x38 spawner scan every frame!
-	var mob_by_uid: Dictionary = {}
+	# O(N) lookup map reusing persistent scratch dict (zero per-frame Dictionary alloc!)
+	_mob_by_uid_scratch.clear()
 	for m_idx_d in sim.monsters:
-		mob_by_uid[int(m_idx_d["uid"])] = m_idx_d
+		_mob_by_uid_scratch[int(m_idx_d["uid"])] = m_idx_d
 	for sp in _mob_spawners:
 		var uid: int = int(sp["uid"])
-		var mob_ref: Dictionary = mob_by_uid.get(uid, {}) as Dictionary
+		var mob_ref: Dictionary = _mob_by_uid_scratch.get(uid, {}) as Dictionary
 		if mob_ref.is_empty() or not bool(mob_ref.get("alive", false)):
 			# Keep wild adds out of an active Portal Boss or 5-Wave Gauntlet arena!
 			if (active_boss_pos.x > -9000.0 and (sp["pos"] as Vector2).distance_to(active_boss_pos) <= 12.0) or (gauntlet_active and (sp["pos"] as Vector2).distance_to(gauntlet_arena_center) <= 13.5):
@@ -3703,16 +3727,20 @@ func _sync_pvp_fighters_3d(hero_p: Vector2, dt: float) -> void:
 		var anc: Node3D = ent["anchor"] as Node3D
 		if anc == null or not is_instance_valid(anc):
 			continue
-		# Hide stealth-vanished enemy Red bots cleanly (Ghost Hood vanish parity!)
+		# Hide stealth-vanished enemy Red bots cleanly & pause their AnimationPlayers!
 		if alive_u and (not is_blue_u) and float(u.get("buff_vanish_t", 0.0)) > 0.02:
 			if anc.visible:
 				anc.visible = false
+				RigLoader.set_rig_active(ent.get("rig", {}) as Dictionary, false)
+				RigLoader.set_rig_active(ent.get("mech_rig", {}) as Dictionary, false)
 			continue
 		if not alive_u:
 			ent["death_fade"] = float(ent.get("death_fade", 0.0)) + dt
 			if float(ent["death_fade"]) > 0.78:
 				if anc.visible:
 					anc.visible = false
+					RigLoader.set_rig_active(ent.get("rig", {}) as Dictionary, false)
+					RigLoader.set_rig_active(ent.get("mech_rig", {}) as Dictionary, false)
 				continue
 		else:
 			ent["death_fade"] = 0.0
@@ -3749,57 +3777,59 @@ func _sync_pvp_fighters_3d(hero_p: Vector2, dt: float) -> void:
 				if mass_war or not bool(eff_p_mr.get("world_outline_pass", true)):
 					PerfProfile.apply_outline_budget_to_subtree(mr_nd, false)
 			ent["mech_rig"] = m_rig
-		if want_mech != bool(ent.get("in_mech_vis", false)):
-			ent["in_mech_vis"] = want_mech
+		# ONLY flip in_mech_vis when m_rig actually exists — fixes dual-active AnimationPlayer leak on concurrent transforms!
+		var eff_show_mech: bool = want_mech and not m_rig.is_empty()
+		if eff_show_mech != bool(ent.get("in_mech_vis", false)):
+			ent["in_mech_vis"] = eff_show_mech
 			var h_rig0: Dictionary = ent.get("rig", {}) as Dictionary
 			if h_rig0.has("root") and is_instance_valid(h_rig0["root"]):
-				(h_rig0["root"] as Node3D).visible = not want_mech
-				RigLoader.set_rig_active(h_rig0, not want_mech)
+				(h_rig0["root"] as Node3D).visible = not eff_show_mech
+				RigLoader.set_rig_active(h_rig0, not eff_show_mech)
 			if m_rig.has("root") and is_instance_valid(m_rig["root"]):
-				(m_rig["root"] as Node3D).visible = want_mech
-				RigLoader.set_rig_active(m_rig, want_mech)
-		var active_rig: Dictionary = m_rig if (want_mech and not m_rig.is_empty()) else (ent["rig"] as Dictionary)
+				(m_rig["root"] as Node3D).visible = eff_show_mech
+				RigLoader.set_rig_active(m_rig, eff_show_mech)
+		var active_rig: Dictionary = m_rig if eff_show_mech else (ent["rig"] as Dictionary)
 		RigLoader.set_rig_active(active_rig, true)
 		var do_anim: bool = (not mass_war) or (d2_u <= 72.25) or (((Engine.get_process_frames() + uid) & 1) == 0)
 		if do_anim and not active_rig.is_empty():
-			RigLoader.animate_unit_rig(active_rig, _time_acc + float(uid) * 0.29, {
-				"weapon_id": str(u.get("weapon_id", "cutlass")),
-				"in_mech": want_mech and not m_rig.is_empty(),
-				"mech_id": str(u.get("mech_id", ent.get("mech_id", "blade_bot"))),
-				"mech_transform_t": tr_t_u,
-				"alive": alive_u,
-				"is_moving": bool(u.get("is_moving", false)),
-				"weapon_thrown": hook_uids.has(uid),
-				"dash_t": float(u.get("slide_t", 0.0)),
-				"atk_t": float(u.get("atk_anim_t", 0.0)),
-				"atk_dur": float(u.get("atk_anim_dur", 0.40)),
-				"atk_step": int(u.get("atk_anim_step", 1)),
-				"combo_step": int(u.get("combo_step", 0)),
-				"skill_t": float(u.get("skill_anim_t", 0.0)),
-				"skill_dur": float(u.get("skill_anim_dur", 0.42)),
-				"skill_slot": int(u.get("last_skill_slot", 0)),
-				"skill_id": str(u.get("last_skill_id", "")),
-				"whirlwind_t": float(u.get("whirlwind_t", 0.0)),
-				"whirlwind_dur": float(u.get("whirlwind_dur", 0.85)),
-				"boot_anim_t": float(u.get("boot_anim_t", 0.0)),
-				"boot_anim_kind": str(u.get("boot_anim_kind", "")),
-				"chest_anim_t": float(u.get("chest_anim_t", 0.0)),
-				"chest_id": str(u.get("chest_id", "")),
-				"chest_anim_id": str(u.get("chest_anim_id", "")),
-				"heal_anim_t": float(u.get("heal_anim_t", 0.0)),
-				"heal_glow_t": float(u.get("heal_glow_t", 0.0)),
-				"hurt_t": float(u.get("hurt_flash", 0.0)),
-				"hit_recoil_t": float(u.get("hit_recoil_t", 0.0)),
-				"hit_flash_t": float(u.get("hit_flash_t", 0.0)),
-				"hitstop_t": float(u.get("hitstop_t", 0.0)),
-				"stun_t": float(u.get("stun_t", 0.0)),
-				"slow_t": maxf(float(u.get("slow_t", 0.0)), float(u.get("heavy_slow_t", 0.0))),
-				"broken_t": maxf(float(u.get("broken_t", 0.0)), float(u.get("armor_break_t", 0.0))),
-				"poison_t": float(u.get("anti_heal_t", 0.0)),
-				"vanish_t": float(u.get("buff_vanish_t", 0.0)),
-				"speed_boost": sim.is_unit_speed_boosted(u),
-				"aspd_mult": float(u.get("aspd_mult", 1.0)),
-			})
+			var pst: Dictionary = _pvp_anim_st
+			pst["weapon_id"] = str(u.get("weapon_id", "cutlass"))
+			pst["in_mech"] = eff_show_mech
+			pst["mech_id"] = str(u.get("mech_id", ent.get("mech_id", "blade_bot")))
+			pst["mech_transform_t"] = tr_t_u
+			pst["alive"] = alive_u
+			pst["is_moving"] = bool(u.get("is_moving", false))
+			pst["weapon_thrown"] = hook_uids.has(uid)
+			pst["dash_t"] = float(u.get("slide_t", 0.0))
+			pst["atk_t"] = float(u.get("atk_anim_t", 0.0))
+			pst["atk_dur"] = float(u.get("atk_anim_dur", 0.40))
+			pst["atk_step"] = int(u.get("atk_anim_step", 1))
+			pst["combo_step"] = int(u.get("combo_step", 0))
+			pst["skill_t"] = float(u.get("skill_anim_t", 0.0))
+			pst["skill_dur"] = float(u.get("skill_anim_dur", 0.42))
+			pst["skill_slot"] = int(u.get("last_skill_slot", 0))
+			pst["skill_id"] = str(u.get("last_skill_id", ""))
+			pst["whirlwind_t"] = float(u.get("whirlwind_t", 0.0))
+			pst["whirlwind_dur"] = float(u.get("whirlwind_dur", 0.85))
+			pst["boot_anim_t"] = float(u.get("boot_anim_t", 0.0))
+			pst["boot_anim_kind"] = str(u.get("boot_anim_kind", ""))
+			pst["chest_anim_t"] = float(u.get("chest_anim_t", 0.0))
+			pst["chest_id"] = str(u.get("chest_id", ""))
+			pst["chest_anim_id"] = str(u.get("chest_anim_id", ""))
+			pst["heal_anim_t"] = float(u.get("heal_anim_t", 0.0))
+			pst["heal_glow_t"] = float(u.get("heal_glow_t", 0.0))
+			pst["hurt_t"] = float(u.get("hurt_flash", 0.0))
+			pst["hit_recoil_t"] = float(u.get("hit_recoil_t", 0.0))
+			pst["hit_flash_t"] = float(u.get("hit_flash_t", 0.0))
+			pst["hitstop_t"] = float(u.get("hitstop_t", 0.0))
+			pst["stun_t"] = float(u.get("stun_t", 0.0))
+			pst["slow_t"] = maxf(float(u.get("slow_t", 0.0)), float(u.get("heavy_slow_t", 0.0)))
+			pst["broken_t"] = maxf(float(u.get("broken_t", 0.0)), float(u.get("armor_break_t", 0.0)))
+			pst["poison_t"] = float(u.get("anti_heal_t", 0.0))
+			pst["vanish_t"] = float(u.get("buff_vanish_t", 0.0))
+			pst["speed_boost"] = sim.is_unit_speed_boosted(u)
+			pst["aspd_mult"] = float(u.get("aspd_mult", 1.0))
+			RigLoader.animate_unit_rig(active_rig, _time_acc + float(uid) * 0.29, pst)
 
 	# Render any AOI overflow fighters as lightweight 1-Draw-Call MultiMesh proxies!
 	_pvp_proxy_uids.clear()
@@ -3842,16 +3872,19 @@ func _sync_monsters_3d(hero_p: Vector2, dt: float) -> void:
 		if bool(m.get("is_player_fighter", false)):
 			continue
 		var d2: float = hero_p.distance_squared_to(m["pos"] as Vector2)
+		var sort_prio: float = d2
 		if bool(m.get("is_portal_boss", false)) or bool(m.get("is_gauntlet_boss", false)):
-			d2 = -1.0 # Portal & Gauntlet Bosses ALWAYS have top visual priority!
-		scored.append([d2, m])
+			sort_prio = -2.0 # Portal & Gauntlet Bosses ALWAYS have top visual priority!
+		elif d2 <= aoi_r2 and bool(m.get("alive", false)) and (int(m.get("uid", -99)) == locked_target_uid or float(m.get("hit_recoil_t", 0.0)) > 0.01 or float(m.get("hurt_flash", 0.0)) > 0.01):
+			sort_prio = -0.5 # Pin in-AOI engaged/locked monster inside mobile 10-mob cap without breaking AOI culling!
+		scored.append([sort_prio, d2, m])
 	scored.sort_custom(func(a, b): return float(a[0]) < float(b[0]))
 
 	var vis_cnt: int = 0
 	var mobs_built_frame: int = 0
 	for pair in scored:
-		var d2: float = float(pair[0])
-		var m: Dictionary = pair[1] as Dictionary
+		var d2: float = float(pair[1])
+		var m: Dictionary = pair[2] as Dictionary
 		var uid: int = int(m["uid"])
 		var alive_m: bool = bool(m.get("alive", false))
 		var is_dying: bool = (not alive_m) and dying_by_uid.has(uid)
@@ -5279,14 +5312,20 @@ func _sync_combat_hud(dt: float = 0.016) -> void:
 			_mob_quest_desc_lbl.text = str(qo["desc"])
 			_mob_quest_card.reset_size()
 		if _mob_quest_nav_btn != null:
-			_mob_quest_nav_btn.text = "» เปิด ◆ ตัวละคร" if q_stat == "active_stat" else "» นำทางไปเป้าหมาย"
+			var mq_nt: String = "» เปิด ◆ ตัวละคร" if q_stat == "active_stat" else "» นำทางไปเป้าหมาย"
+			if mq_nt != _last_mob_q_nav_txt:
+				_last_mob_q_nav_txt = mq_nt
+				_mob_quest_nav_btn.text = mq_nt
 		if _mob_quest_prog_fill != null:
 			var mp_par: Control = _mob_quest_prog_fill.get_parent() as Control
 			var mp_w: float = maxf(180.0, mp_par.size.x) if mp_par != null else 210.0
 			_mob_quest_prog_fill.size.x = mp_w * q_ratio
 			_mob_quest_prog_fill.color = q_accent
 	if _pvp_score_panel != null and _pvp_score_panel.visible and _pvp_score_lbl != null:
-		_pvp_score_lbl.text = "◆ PvP %s (เป้า %d)  |  [น้ำเงิน] %d  —  %d [แดง]" % [PVP_MODE_NAMES[pvp_mode], get_pvp_win_score(), pvp_blue_score, pvp_red_score]
+		var ps_txt: String = "◆ PvP %s (เป้า %d)  |  [น้ำเงิน] %d  —  %d [แดง]" % [PVP_MODE_NAMES[pvp_mode], get_pvp_win_score(), pvp_blue_score, pvp_red_score]
+		if ps_txt != _last_pvp_score_sig:
+			_last_pvp_score_sig = ps_txt
+			_pvp_score_lbl.text = ps_txt
 	if _quest_panel != null:
 		_quest_panel.visible = (not _is_mobile_ui) and (pvp_mode == 0)
 	var in_mech_now: bool = (ma > 0.0)
@@ -5314,10 +5353,16 @@ func _sync_combat_hud(dt: float = 0.016) -> void:
 			_boss_bar_fill.size.x = b_full_w * clampf(bhp / bmax, 0.0, 1.0)
 			_boss_bar_fill.color = Color(0.96, 0.68, 0.16, 0.96) if bsh > 1.0 else Color(0.88, 0.16, 0.26, 0.92)
 			var sh_tag: String = (" · โล่รูน %d!" % int(round(bsh))) if bsh > 1.0 else (" · เฟส 2!" if bool(boss_ref.get("enraged", false)) else "")
-			_boss_bar_lbl.text = "▲ Lv.%d %s (%d/%d)%s" % [int(boss_ref.get("lv", 22)), str(boss_ref["name_th"]), int(bhp), int(bmax), sh_tag]
+			var bb_txt: String = "▲ Lv.%d %s (%d/%d)%s" % [int(boss_ref.get("lv", 22)), str(boss_ref["name_th"]), int(bhp), int(bmax), sh_tag]
+			if bb_txt != _last_boss_bar_sig:
+				_last_boss_bar_sig = bb_txt
+				_boss_bar_lbl.text = bb_txt
 	var can_overload_now: bool = sim.can_trigger_mech_overload(h)
 	if _mech_cd_lbl != null:
-		_mech_cd_lbl.text = ("ระเบิด!" if can_overload_now else ("%.1fs" % ma)) if ma > 0.0 else (("พัก %ds" % int(ceil(oh_t))) if oh_t > 0.05 else ("พร้อม!" if mg >= 100.0 else "%d%%" % int(mg)))
+		var mc_txt: String = ("ระเบิด!" if can_overload_now else ("%.1fs" % ma)) if ma > 0.0 else (("พัก %ds" % int(ceil(oh_t))) if oh_t > 0.05 else ("พร้อม!" if mg >= 100.0 else "%d%%" % int(mg)))
+		if mc_txt != _last_mech_cd_txt:
+			_last_mech_cd_txt = mc_txt
+			_mech_cd_lbl.text = mc_txt
 	var mech_ready_now: bool = (ma <= 0.0 and oh_t <= 0.05 and mg >= 100.0)
 	if mech_ready_now and not _mech_was_ready:
 		_mech_ready_flash = 0.55
@@ -5380,7 +5425,9 @@ func _sync_combat_hud(dt: float = 0.016) -> void:
 				_slot_icons[i].modulate = Color(0.86, 0.90, 0.94, 0.96)
 			else:
 				_slot_cd_lbls[i].visible = true
-				_slot_cd_lbls[i].text = ("%.1f" % cd_v) if cd_v < 2.0 else ("%d" % int(ceil(cd_v)))
+				var sc_txt: String = ("%.1f" % cd_v) if cd_v < 2.0 else ("%d" % int(ceil(cd_v)))
+				if _slot_cd_lbls[i].text != sc_txt:
+					_slot_cd_lbls[i].text = sc_txt
 				_slot_icons[i].modulate = Color(0.50, 0.54, 0.60, 0.85)
 		else:
 			_slot_cd_rects[i].visible = false
@@ -5430,18 +5477,26 @@ func _sync_combat_hud(dt: float = 0.016) -> void:
 			var ef: Dictionary = effs[bi]
 			var is_deb: bool = bool(ef.get("debuff", false))
 			var col_e: Color = Color(1.0, 0.28, 0.24) if is_deb else (ef.get("col", Color(0.96, 0.82, 0.34)) as Color)
-			var bsb_i: StyleBoxFlat = sl["sb"] as StyleBoxFlat
-			bsb_i.border_color = col_e
-			bsb_i.bg_color = Color(0.18, 0.04, 0.05, 0.92) if is_deb else Color(0.05, 0.08, 0.12, 0.90)
-			(sl["icon"] as TextureRect).texture = SkillIcons.get_skill_icon(str(ef.get("icon", "buff_overdrive")))
 			var lv_i: int = int(ef.get("lv", 0))
 			var bdg: String = str(ef.get("badge_txt", ""))
-			(sl["lv"] as Label).text = ("Lv%d" % lv_i) if lv_i > 0 else bdg
 			var sec_f: float = float(ef.get("sec", 0.0))
 			var sec_i: int = int(ceil(sec_f))
-			(sl["sec"] as Label).text = ("%d:%02d" % [sec_i / 60, sec_i % 60]) if sec_i >= 60 else (("%ds" % sec_i) if sec_f > 0.05 else "")
-			bp.tooltip_text = "%s\n%s" % [str(ef.get("title_th", "บัพ")), str(ef.get("effect_th", ""))]
-			bp.visible = true
+			var ic_key: String = str(ef.get("icon", "buff_overdrive"))
+			var lv_s: String = ("Lv%d" % lv_i) if lv_i > 0 else bdg
+			var sec_s: String = ("%d:%02d" % [sec_i / 60, sec_i % 60]) if sec_i >= 60 else (("%ds" % sec_i) if sec_f > 0.05 else "")
+			var b_sig: String = "%s|%s|%s|%s|%d" % [str(ef.get("id", "")), ic_key, lv_s, sec_s, 1 if is_deb else 0]
+			while _last_buff_sigs.size() <= bi:
+				_last_buff_sigs.append("")
+			if _last_buff_sigs[bi] != b_sig or not bp.visible:
+				_last_buff_sigs[bi] = b_sig
+				var bsb_i: StyleBoxFlat = sl["sb"] as StyleBoxFlat
+				bsb_i.border_color = col_e
+				bsb_i.bg_color = Color(0.18, 0.04, 0.05, 0.92) if is_deb else Color(0.05, 0.08, 0.12, 0.90)
+				(sl["icon"] as TextureRect).texture = SkillIcons.get_skill_icon(ic_key)
+				(sl["lv"] as Label).text = lv_s
+				(sl["sec"] as Label).text = sec_s
+				bp.tooltip_text = "%s\n%s" % [str(ef.get("title_th", "บัพ")), str(ef.get("effect_th", ""))]
+				bp.visible = true
 
 	# Sync PvE Combo & Style Rank HUD + Multi-Kill Banner (zero overlap on PC & Mobile!)
 	if _combo_panel != null:
@@ -5452,24 +5507,27 @@ func _sync_combat_hud(dt: float = 0.016) -> void:
 			var r_txt: String = str(sr.get("rank", ""))
 			var r_col: Color = sr.get("col", Color(0.84, 0.92, 1.00)) as Color
 			var r_crit: int = int(round(float(sr.get("crit_add", 0.0)) * 100.0))
-			if _combo_rank_lbl != null:
-				_combo_rank_lbl.visible = not r_txt.is_empty()
-				_combo_rank_lbl.text = r_txt
-				_combo_rank_lbl.add_theme_color_override("font_color", r_col)
-			if _combo_hits_lbl != null:
-				_combo_hits_lbl.text = "%d HIT" % sim.combo_hits
-			if _combo_title_lbl != null:
-				_combo_title_lbl.visible = not r_txt.is_empty()
-				_combo_title_lbl.text = "%s · +%d%% คริ" % [str(sr.get("title_th", "")), r_crit]
-				_combo_title_lbl.add_theme_color_override("font_color", (sr.get("acc", Color.WHITE) as Color))
+			var c_sig: String = "%s|%d|%d" % [r_txt, sim.combo_hits, r_crit]
+			if c_sig != _last_combo_sig:
+				_last_combo_sig = c_sig
+				if _combo_rank_lbl != null:
+					_combo_rank_lbl.visible = not r_txt.is_empty()
+					_combo_rank_lbl.text = r_txt
+					_combo_rank_lbl.add_theme_color_override("font_color", r_col)
+				if _combo_hits_lbl != null:
+					_combo_hits_lbl.text = "%d HIT" % sim.combo_hits
+				if _combo_title_lbl != null:
+					_combo_title_lbl.visible = not r_txt.is_empty()
+					_combo_title_lbl.text = "%s · +%d%% คริ" % [str(sr.get("title_th", "")), r_crit]
+					_combo_title_lbl.add_theme_color_override("font_color", (sr.get("acc", Color.WHITE) as Color))
+				var csb_l: StyleBoxFlat = _combo_panel.get_theme_stylebox("panel") as StyleBoxFlat
+				if csb_l != null:
+					csb_l.border_color = r_col
 			if _combo_bar_fill != null:
 				var cb_par: Control = _combo_bar_fill.get_parent() as Control
 				var cb_w: float = maxf(110.0, cb_par.size.x) if cb_par != null else 142.0
 				_combo_bar_fill.size.x = cb_w * clampf(sim.combo_timer / 4.6, 0.0, 1.0)
 				_combo_bar_fill.color = r_col
-			var csb_l: StyleBoxFlat = _combo_panel.get_theme_stylebox("panel") as StyleBoxFlat
-			if csb_l != null:
-				csb_l.border_color = r_col
 			if _is_mobile_ui:
 				var has_vis_buff: bool = false
 				for sl_chk in _buff_slots:
@@ -6113,7 +6171,7 @@ func _draw_combat_overlay() -> void:
 			)
 			var hp_s_t: String = "%d / %d" % [int(lk_u.get("hp", 0)), int(lk_u.get("max_hp", 1))]
 			var fs_thp: int = int(round((11.0 if _is_mobile_ui else 12.0) * lerpf(1.0, _font_scale, 0.75)))
-			var htw_t: float = font.get_string_size(hp_s_t, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_thp).x
+			var htw_t: float = _cached_str_width(font, hp_s_t, fs_thp)
 			Overlay._draw_fast_text(ci, font, Vector2(fx_t + fw_t * 0.5 - htw_t * 0.5, bar_y_t + bar_h_t - 1.5), hp_s_t, fs_thp, Color.WHITE, 2, fast_txt_u)
 
 	# 6C. Off-Screen Boss / Locked Target Edge Pointer (keeps tight Option-1 camera 100% readable for ranged/Boss kiting!)
@@ -6160,7 +6218,7 @@ func _draw_combat_overlay() -> void:
 			var dist_m: int = int(round(hp_ctr.distance_to(eu_p2)))
 			var elbl: String = ("บอส %dm" % dist_m) if edge_is_boss else ("%dm" % dist_m)
 			var efs: int = int(round(12.0 * _font_scale))
-			var etw: float = font.get_string_size(elbl, HORIZONTAL_ALIGNMENT_LEFT, -1, efs).x
+			var etw: float = _cached_str_width(font, elbl, efs)
 			Overlay._draw_fast_text(ci, font, pin_p - dir_e * 24.0 + Vector2(-etw * 0.5, 4.0), elbl, efs, ecol.lightened(0.25), 2, fast_txt_u)
 
 	# 7. 1:1 PvP / RO Plump High-Contrast Damage & Heal Numbers + RO Crit Starburst + Gold Coin + Batched Pop Scaling!
@@ -6237,7 +6295,8 @@ func _draw_combat_overlay() -> void:
 		var al: float = (0.94 if prog <= 0.38 else clampf((1.0 - (prog - 0.38) / 0.62) * 0.94, 0.0, 1.0)) if is_sub_n else (1.0 if prog <= 0.72 else clampf(1.0 - (prog - 0.72) / 0.28, 0.0, 1.0))
 		if is_pvp_rem:
 			al *= 0.62
-		var tsz: Vector2 = use_f.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs)
+		var tsz_w: float = _cached_str_width(use_f, txt, fs)
+		var tsz := Vector2(tsz_w, float(fs) * 1.15)
 		var local_draw_p := Vector2(-tsz.x * 0.5 + (9.0 if is_gold_n else 0.0), tsz.y * 0.35)
 
 		if is_crit_n and not is_exp_n and not is_thai_msg and not is_pvp_rem and not (mob_lite and (dn_total - dn_start) > 6):
@@ -6332,7 +6391,7 @@ func _draw_combat_overlay() -> void:
 					var rdy_fs: int = 20
 					var rdy_sc: float = (1.0 + 0.10 * rw) * _font_scale
 					var rdy_txt: String = "READY!"
-					var rdy_w: float = dmg_font.get_string_size(rdy_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, rdy_fs).x
+					var rdy_w: float = _cached_str_width(dmg_font, rdy_txt, rdy_fs)
 					var rdy_col: Color = Color(1.0, 0.82, 0.16).lerp(Color(1.0, 1.0, 0.95), rw)
 					rdy_col.a = 0.84 + 0.16 * rw
 					ci.draw_set_transform(Vector2(foot_sp.x, hmy + 18.0), 0.0, Vector2(rdy_sc, rdy_sc))
@@ -6346,7 +6405,7 @@ func _draw_combat_overlay() -> void:
 				ci.draw_colored_polygon(PackedVector2Array([tip + Vector2(0.0, -2.5), tip + Vector2(-5.8, -9.0), tip + Vector2(0.0, -6.8), tip + Vector2(5.8, -9.0)]), Color(0.86, 1.00, 0.90, 0.98))
 				var h_nm: String = str(sim.hero.get("name_th", "คุณ"))
 				var fs_hn: int = int(round(13.0 * _font_scale))
-				var tw_hn: float = font.get_string_size(h_nm, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_hn).x
+				var tw_hn: float = _cached_str_width(font, h_nm, fs_hn)
 				Overlay._draw_fast_text(ci, font, Vector2(head_sp.x - tw_hn * 0.5, head_sp.y - 2.0), h_nm, fs_hn, Color(0.82, 1.00, 0.88), 3, fast_txt_u)
 
 	# 9. Radiant Pure-White "LEVEL UP" Overhead Banner above Hero!
@@ -6426,7 +6485,7 @@ func _draw_combat_overlay() -> void:
 				AnimeVfx.draw_anime_star4(ci, cam.unproject_position(gp3), 24.0 * (1.0 - gu * 0.5), 24.0 * (1.0 - gu * 0.5), gl_c, (1.0 - gu) * 0.92, gu * 1.1)
 		var sh_fs: int = 22 if su_is_hero else 16
 		var sh_sc: float = (1.0 + clampf(1.0 - sh_p / 0.12, 0.0, 1.0) * 0.16) * _font_scale
-		var sh_sz: Vector2 = sk_font.get_string_size(sh_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, sh_fs)
+		var sh_sz := Vector2(_cached_str_width(sk_font, sh_txt, sh_fs), float(sh_fs) * 1.15)
 		var sh_base: Color = Overlay._get_skill_branch_color(sh_txt, su_mech)
 		if absf(sh_sc - 1.0) < 0.04:
 			Overlay._draw_fast_text(ci, sk_font, sh_sp + Vector2(-sh_sz.x * 0.5, sh_sz.y * 0.30), sh_txt, sh_fs, Color(sh_base.r, sh_base.g, sh_base.b, sh_a), 5, fast_txt_u)

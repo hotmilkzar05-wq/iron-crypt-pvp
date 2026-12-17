@@ -170,7 +170,19 @@ var _tr_menu_open: bool = false
 var _lbl_toast: Label
 var _buff_strip_vbox: BoxContainer
 var _buff_strip_slots: Array[Dictionary] = []
-var _no_outline_mat_cache: Dictionary = {}
+var _hero_anim_st: Dictionary = {}
+var _rem_anim_st: Dictionary = {}
+var _last_arena_xray_attached: int = -1
+static var _rem_fx_floor_mesh: PlaneMesh = null
+static var _rem_fx_wisp_mesh: CylinderMesh = null
+static var _rem_fx_plate_mesh: BoxMesh = null
+static var _rem_fx_gem_mesh: BoxMesh = null
+static var _rem_fx_plate_mat: StandardMaterial3D = null
+static var _rem_fx_gem_mat: StandardMaterial3D = null
+static var _rem_fx_wind_mesh: PlaneMesh = null
+static var _rem_fx_wind_mat_l: ShaderMaterial = null
+static var _rem_fx_wind_mat_r: ShaderMaterial = null
+static var _rem_fx_pillar_mesh: CylinderMesh = null
 var _toast_t: float = 0.0
 var _hp_fill: ColorRect
 var _sh_fill: ColorRect
@@ -1244,6 +1256,7 @@ func _rebuild_local_hero_3d(wid: String, hid: String, cid: String, bid: String, 
 			var hr_nd: Node3D = hero_human_pack["root"] as Node3D
 			hero_anchor.add_child(hr_nd)
 			_hero_xray_mat = RigLoader.apply_hero_xray_silhouette(hr_nd)
+			_last_arena_xray_attached = -1
 		_hero_hkey = hk
 	if mid != _hero_mkey:
 		if not hero_mech_pack.is_empty() and hero_mech_pack.has("root"):
@@ -1256,6 +1269,7 @@ func _rebuild_local_hero_3d(wid: String, hid: String, cid: String, bid: String, 
 			mr.scale = Vector3(0.001, 0.001, 0.001)
 			hero_anchor.add_child(mr)
 			_hero_xray_mat = RigLoader.apply_hero_xray_silhouette(mr)
+			_last_arena_xray_attached = -1
 			if Gfx5Tier.current_tier == 0:
 				WorldPerfProfile.apply_outline_budget_to_subtree(mr, false)
 			_mech_gpu_prewarm_f = 3
@@ -2384,8 +2398,11 @@ func _sync_local_hero_and_camera(dt: float, in_mech: bool, is_spec: bool) -> voi
 
 	var tr_t: float = float(sim.hero.get("mech_transform_t", 0.0))
 	var show_mech: bool = in_mech and (tr_t <= MechReg.MECH_TRANSFORM_SWAP_AT)
+	var hero_vis_now: bool = hero_anchor.visible
 	if hero_human_pack.has("root"):
+		var show_hum_l: bool = hero_vis_now and (not show_mech)
 		(hero_human_pack["root"] as Node3D).visible = not show_mech
+		RigLoader.set_rig_active(hero_human_pack, show_hum_l)
 	if hero_mech_pack.has("root"):
 		var mr_vis: Node3D = hero_mech_pack["root"] as Node3D
 		if _mech_gpu_prewarm_f > 0 and not show_mech:
@@ -2395,12 +2412,14 @@ func _sync_local_hero_and_camera(dt: float, in_mech: bool, is_spec: bool) -> voi
 			if _mech_gpu_prewarm_f == 0:
 				mr_vis.visible = false
 				mr_vis.scale = Vector3.ONE
+				RigLoader.set_rig_active(hero_mech_pack, false)
 				if hero_transform_pillar != null and is_instance_valid(hero_transform_pillar):
 					hero_transform_pillar.visible = false
 		else:
 			_mech_gpu_prewarm_f = 0
 			mr_vis.scale = Vector3.ONE
 			mr_vis.visible = show_mech
+			RigLoader.set_rig_active(hero_mech_pack, hero_vis_now and show_mech)
 	if _hero_team_ring != null:
 		var rp_s: float = (2.05 if show_mech else 1.58)
 		_hero_team_ring.scale = Vector3(rp_s, 1.0, rp_s)
@@ -2431,45 +2450,45 @@ func _sync_local_hero_and_camera(dt: float, in_mech: bool, is_spec: bool) -> voi
 
 	var active_pack: Dictionary = hero_mech_pack if show_mech else hero_human_pack
 	if hero_anchor.visible and not active_pack.is_empty():
-		RigLoader.animate_unit_rig(active_pack, time_acc, {
-			"weapon_id": str(sim.hero.get("weapon_id", "cutlass")),
-			"in_mech": show_mech,
-			"mech_id": str(sim.hero.get("mech_id", "blade_bot")),
-			"mech_transform_t": tr_t,
-			"alive": bool(sim.hero.get("alive", true)),
-			"weapon_thrown": hero_wep_thrown,
-			"dash_t": float(sim.hero.get("slide_t", 0.0)),
-			"stun_t": float(sim.hero.get("stun_t", 0.0)),
-			"slow_t": maxf(float(sim.hero.get("slow_t", 0.0)), float(sim.hero.get("heavy_slow_t", 0.0))),
-			"broken_t": float(sim.hero.get("armor_break_t", 0.0)),
-			"poison_t": float(sim.hero.get("anti_heal_t", 0.0)),
-			"vanish_t": maxf(float(sim.hero.get("buff_vanish_t", 0.0)), 0.55 if bool(sim.hero.get("in_bush_stealth", false)) else 0.0),
-			"hurt_t": float(sim.hero.get("hurt_flash", 0.0)),
-			"hitstop_t": float(sim.hero.get("hitstop_t", 0.0)),
-			"hit_recoil_t": float(sim.hero.get("hit_recoil_t", 0.0)),
-			"hit_flash_t": float(sim.hero.get("hit_flash_t", 0.0)),
-			"skill_t": float(sim.hero.get("skill_anim_t", 0.0)),
-			"skill_dur": float(sim.hero.get("skill_anim_dur", 0.42)),
-			"skill_slot": int(sim.hero.get("last_skill_slot", 0)),
-			"skill_id": str(sim.hero.get("last_skill_id", "")),
-			"whirlwind_t": float(sim.hero.get("whirlwind_t", 0.0)),
-			"whirlwind_dur": float(sim.hero.get("whirlwind_dur", 0.85)),
-			"boot_anim_t": float(sim.hero.get("boot_anim_t", 0.0)),
-			"boot_anim_kind": str(sim.hero.get("boot_anim_kind", "")),
-			"chest_anim_t": float(sim.hero.get("chest_anim_t", 0.0)),
-			"chest_id": str(sim.hero.get("chest_id", "")),
-			"chest_anim_id": str(sim.hero.get("chest_anim_id", "")),
-			"heal_anim_t": float(sim.hero.get("heal_anim_t", 0.0)),
-			"heal_glow_t": float(sim.hero.get("heal_glow_t", 0.0)),
-			"atk_t": float(sim.hero.get("atk_anim_t", 0.0)),
-			"atk_dur": float(sim.hero.get("atk_anim_dur", 0.40)),
-			"atk_step": int(sim.hero.get("atk_anim_step", 1)),
-			"combo_step": int(sim.hero.get("combo_step", 0)),
-			"charge_ratio": float(sim.hero.get("charge_ratio", 0.0)),
-			"is_moving": bool(sim.hero.get("is_moving", false)),
-			"speed_boost": sim.is_unit_speed_boosted(sim.hero),
-			"aspd_mult": float(sim.hero.get("aspd_mult", 1.0)),
-		})
+		var hst: Dictionary = _hero_anim_st
+		hst["weapon_id"] = str(sim.hero.get("weapon_id", "cutlass"))
+		hst["in_mech"] = show_mech
+		hst["mech_id"] = str(sim.hero.get("mech_id", "blade_bot"))
+		hst["mech_transform_t"] = tr_t
+		hst["alive"] = bool(sim.hero.get("alive", true))
+		hst["weapon_thrown"] = hero_wep_thrown
+		hst["dash_t"] = float(sim.hero.get("slide_t", 0.0))
+		hst["stun_t"] = float(sim.hero.get("stun_t", 0.0))
+		hst["slow_t"] = maxf(float(sim.hero.get("slow_t", 0.0)), float(sim.hero.get("heavy_slow_t", 0.0)))
+		hst["broken_t"] = float(sim.hero.get("armor_break_t", 0.0))
+		hst["poison_t"] = float(sim.hero.get("anti_heal_t", 0.0))
+		hst["vanish_t"] = maxf(float(sim.hero.get("buff_vanish_t", 0.0)), 0.55 if bool(sim.hero.get("in_bush_stealth", false)) else 0.0)
+		hst["hurt_t"] = float(sim.hero.get("hurt_flash", 0.0))
+		hst["hitstop_t"] = float(sim.hero.get("hitstop_t", 0.0))
+		hst["hit_recoil_t"] = float(sim.hero.get("hit_recoil_t", 0.0))
+		hst["hit_flash_t"] = float(sim.hero.get("hit_flash_t", 0.0))
+		hst["skill_t"] = float(sim.hero.get("skill_anim_t", 0.0))
+		hst["skill_dur"] = float(sim.hero.get("skill_anim_dur", 0.42))
+		hst["skill_slot"] = int(sim.hero.get("last_skill_slot", 0))
+		hst["skill_id"] = str(sim.hero.get("last_skill_id", ""))
+		hst["whirlwind_t"] = float(sim.hero.get("whirlwind_t", 0.0))
+		hst["whirlwind_dur"] = float(sim.hero.get("whirlwind_dur", 0.85))
+		hst["boot_anim_t"] = float(sim.hero.get("boot_anim_t", 0.0))
+		hst["boot_anim_kind"] = str(sim.hero.get("boot_anim_kind", ""))
+		hst["chest_anim_t"] = float(sim.hero.get("chest_anim_t", 0.0))
+		hst["chest_id"] = str(sim.hero.get("chest_id", ""))
+		hst["chest_anim_id"] = str(sim.hero.get("chest_anim_id", ""))
+		hst["heal_anim_t"] = float(sim.hero.get("heal_anim_t", 0.0))
+		hst["heal_glow_t"] = float(sim.hero.get("heal_glow_t", 0.0))
+		hst["atk_t"] = float(sim.hero.get("atk_anim_t", 0.0))
+		hst["atk_dur"] = float(sim.hero.get("atk_anim_dur", 0.40))
+		hst["atk_step"] = int(sim.hero.get("atk_anim_step", 1))
+		hst["combo_step"] = int(sim.hero.get("combo_step", 0))
+		hst["charge_ratio"] = float(sim.hero.get("charge_ratio", 0.0))
+		hst["is_moving"] = bool(sim.hero.get("is_moving", false))
+		hst["speed_boost"] = sim.is_unit_speed_boosted(sim.hero)
+		hst["aspd_mult"] = float(sim.hero.get("aspd_mult", 1.0))
+		RigLoader.animate_unit_rig(active_pack, time_acc, hst)
 
 	# Smooth Locked 2.5D Isometric Camera Follow + Zoom Pulse + 1:1 Main Game Under-Feet Buff Auras, Transform Pillar, Pet, Orbit Orbs, Hover Ring & X-Ray!
 	_sync_hero_buff_auras_3d(show_mech, is_spec)
@@ -2577,6 +2596,8 @@ func _sync_remote_3d_fighters(dt: float = 0.016) -> void:
 			if float(dm_d["life"]) <= 0.0:
 				_remote_dying.erase(pid)
 				anc_n.visible = false
+				RigLoader.set_rig_active(entry.get("human_pack", {}) as Dictionary, false)
+				RigLoader.set_rig_active(entry.get("mech_pack", {}) as Dictionary, false)
 				continue
 			anc_n.visible = true
 			var dm_p2: Vector2 = dm_d["pos"] as Vector2
@@ -2589,6 +2610,8 @@ func _sync_remote_3d_fighters(dt: float = 0.016) -> void:
 			var mp_d: Dictionary = entry.get("mech_pack", {}) as Dictionary
 			if hp_d.has("root"): (hp_d["root"] as Node3D).visible = true
 			if mp_d.has("root"): (mp_d["root"] as Node3D).visible = false
+			RigLoader.set_rig_active(hp_d, true)
+			RigLoader.set_rig_active(mp_d, false)
 			if not hp_d.is_empty():
 				RigLoader.animate_unit_rig(hp_d, time_acc, {
 					"weapon_id": str(rp.get("weapon_id", "cutlass")), "in_mech": false, "mech_id": "",
@@ -2596,7 +2619,10 @@ func _sync_remote_3d_fighters(dt: float = 0.016) -> void:
 				})
 			continue
 		if not in_range_r or online_ws.is_remote_hidden_in_bush(rp, hpos_r):
-			anc_n.visible = false
+			if anc_n.visible:
+				anc_n.visible = false
+				RigLoader.set_rig_active(entry.get("human_pack", {}) as Dictionary, false)
+				RigLoader.set_rig_active(entry.get("mech_pack", {}) as Dictionary, false)
 			continue
 
 		var tr_node: MeshInstance3D = entry.get("team_ring") as MeshInstance3D
@@ -2654,6 +2680,8 @@ func _sync_remote_3d_fighters(dt: float = 0.016) -> void:
 		var show_m: bool = in_m and not mp_p.is_empty()
 		if hp_p.has("root"): (hp_p["root"] as Node3D).visible = not show_m
 		if mp_p.has("root"): (mp_p["root"] as Node3D).visible = show_m
+		RigLoader.set_rig_active(hp_p, not show_m)
+		RigLoader.set_rig_active(mp_p, show_m)
 
 		anc_n.visible = true
 		anc_n.scale = Vector3(ENTITY_SCALE_3D, ENTITY_SCALE_3D, ENTITY_SCALE_3D)
@@ -2680,24 +2708,24 @@ func _sync_remote_3d_fighters(dt: float = 0.016) -> void:
 		if ((_frame_tick + absi(pid)) % anim_mod) == 0:
 			var act_p: Dictionary = mp_p if show_m else hp_p
 			if not act_p.is_empty():
-				RigLoader.animate_unit_rig(act_p, time_acc + float(pid) * 0.37, {
-					"weapon_id": wid, "in_mech": show_m, "mech_id": mid,
-					"alive": true,
-					"stun_t": float(rp.get("stun_t", 0.0)),
-					"slow_t": float(rp.get("slow_t", 0.0)),
-					"broken_t": float(rp.get("armor_break_t", 0.0)),
-					"poison_t": float(rp.get("anti_heal_t", 0.0)),
-					"vanish_t": float(rp.get("buff_vanish_t", 0.0)),
-					"hurt_t": float(rp.get("hurt_flash", 0.0)),
-					"heal_glow_t": float(rp.get("heal_glow_t", 0.0)),
-					"hitstop_t": r_hstop,
-					"hit_recoil_t": r_hrec,
-					"hit_flash_t": r_hflash,
-					"atk_t": float(rp.get("atk_anim_t", 0.0)), "atk_dur": 0.40, "atk_step": 1,
-					"skill_t": float(rp.get("skill_anim_t", 0.0)), "skill_dur": 0.45,
-					"whirlwind_t": float(rp.get("whirlwind_t", 0.0)), "whirlwind_dur": 0.85,
-					"is_moving": bool(rp.get("is_moving", false)),
-				})
+				var rst: Dictionary = _rem_anim_st
+				rst["weapon_id"] = wid; rst["in_mech"] = show_m; rst["mech_id"] = mid
+				rst["alive"] = true
+				rst["stun_t"] = float(rp.get("stun_t", 0.0))
+				rst["slow_t"] = float(rp.get("slow_t", 0.0))
+				rst["broken_t"] = float(rp.get("armor_break_t", 0.0))
+				rst["poison_t"] = float(rp.get("anti_heal_t", 0.0))
+				rst["vanish_t"] = float(rp.get("buff_vanish_t", 0.0))
+				rst["hurt_t"] = float(rp.get("hurt_flash", 0.0))
+				rst["heal_glow_t"] = float(rp.get("heal_glow_t", 0.0))
+				rst["hitstop_t"] = r_hstop
+				rst["hit_recoil_t"] = r_hrec
+				rst["hit_flash_t"] = r_hflash
+				rst["atk_t"] = float(rp.get("atk_anim_t", 0.0)); rst["atk_dur"] = 0.40; rst["atk_step"] = 1
+				rst["skill_t"] = float(rp.get("skill_anim_t", 0.0)); rst["skill_dur"] = 0.45
+				rst["whirlwind_t"] = float(rp.get("whirlwind_t", 0.0)); rst["whirlwind_dur"] = 0.85
+				rst["is_moving"] = bool(rp.get("is_moving", false))
+				RigLoader.animate_unit_rig(act_p, time_acc + float(pid) * 0.37, rst)
 
 	for old_pid in _remote_player_nodes.keys():
 		if not active_pids.has(old_pid):
@@ -4660,6 +4688,16 @@ func _sync_pve_hero_extras_3d(dt: float, hpos3: Vector3, in_mech: bool, show_mec
 		_hero_xray_alpha = lerpf(_hero_xray_alpha, want_xray, 1.0 - exp(-28.0 * xray_dt))
 		if _hero_xray_alpha < 0.01: _hero_xray_alpha = 0.0
 		_hero_xray_mat.set_shader_parameter("xray_strength", _hero_xray_alpha)
+		# Detach X-Ray next_pass when unoccluded (after startup prewarm) -> eliminates permanent 3rd skinned render pass!
+		if _mech_gpu_prewarm_f <= 0:
+			var want_xp: bool = (_hero_xray_alpha > 0.01)
+			var want_xi: int = 1 if want_xp else 0
+			if want_xi != _last_arena_xray_attached:
+				_last_arena_xray_attached = want_xi
+				if hero_human_pack.has("root"):
+					RigLoader.set_hero_xray_attached(hero_human_pack["root"] as Node, want_xp)
+				if hero_mech_pack.has("root"):
+					RigLoader.set_hero_xray_attached(hero_mech_pack["root"] as Node, want_xp)
 
 
 func _detect_hovered_hotbar_slot() -> int:
@@ -4697,13 +4735,32 @@ func _ensure_remote_buff_fx(entry: Dictionary) -> Dictionary:
 	var fx: Dictionary = entry.get("fx", {}) as Dictionary
 	if not fx.is_empty():
 		return fx
+	# Share static meshes & immutable materials across ALL remote fighters (eliminates 200+ duplicate meshes & 100+ materials!)
+	if _rem_fx_floor_mesh == null:
+		_rem_fx_floor_mesh = PlaneMesh.new(); _rem_fx_floor_mesh.size = Vector2(3.15, 3.15)
+		_rem_fx_wisp_mesh = CylinderMesh.new()
+		_rem_fx_wisp_mesh.top_radius = 1.18; _rem_fx_wisp_mesh.bottom_radius = 0.86; _rem_fx_wisp_mesh.height = 2.20; _rem_fx_wisp_mesh.radial_segments = 16
+		_rem_fx_wisp_mesh.cap_top = false; _rem_fx_wisp_mesh.cap_bottom = false
+		_rem_fx_plate_mesh = BoxMesh.new(); _rem_fx_plate_mesh.size = Vector3(0.44, 0.54, 0.06)
+		_rem_fx_gem_mesh = BoxMesh.new(); _rem_fx_gem_mesh.size = Vector3(0.15, 0.32, 0.08)
+		_rem_fx_plate_mat = StandardMaterial3D.new()
+		_rem_fx_plate_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_rem_fx_plate_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_rem_fx_plate_mat.albedo_color = Color(0.32, 0.76, 1.00, 0.82)
+		_rem_fx_gem_mat = StandardMaterial3D.new()
+		_rem_fx_gem_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_rem_fx_gem_mat.albedo_color = Color(1.00, 0.86, 0.36, 0.94)
+		_rem_fx_wind_mesh = PlaneMesh.new(); _rem_fx_wind_mesh.size = Vector2(0.12, 1.05)
+		_rem_fx_wind_mat_l = ShaderMaterial.new(); _rem_fx_wind_mat_l.shader = _sh_wind_shared; _rem_fx_wind_mat_l.set_shader_parameter("phase_off", 0.0)
+		_rem_fx_wind_mat_r = ShaderMaterial.new(); _rem_fx_wind_mat_r.shader = _sh_wind_shared; _rem_fx_wind_mat_r.set_shader_parameter("phase_off", 2.2)
+		_rem_fx_pillar_mesh = CylinderMesh.new(); _rem_fx_pillar_mesh.top_radius = 1.1; _rem_fx_pillar_mesh.bottom_radius = 1.4; _rem_fx_pillar_mesh.height = 8.0; _rem_fx_pillar_mesh.radial_segments = 16
+
 	var anc: Node3D = entry["anchor"] as Node3D
 	var fl_mat := ShaderMaterial.new()
 	fl_mat.shader = _sh_aura_floor_shared
 	fl_mat.set_shader_parameter("env_a", 0.0)
 	var fl_mi := MeshInstance3D.new()
-	var pm_f := PlaneMesh.new(); pm_f.size = Vector2(3.15, 3.15)
-	fl_mi.mesh = pm_f; fl_mi.position = Vector3(0.0, 0.15, 0.0)
+	fl_mi.mesh = _rem_fx_floor_mesh; fl_mi.position = Vector3(0.0, 0.15, 0.0)
 	fl_mi.material_override = fl_mat; fl_mi.visible = false
 	fl_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	anc.add_child(fl_mi)
@@ -4712,32 +4769,20 @@ func _ensure_remote_buff_fx(entry: Dictionary) -> Dictionary:
 	ws_mat.shader = _sh_aura_wisp_shared
 	ws_mat.set_shader_parameter("env_a", 0.0)
 	var ws_mi := MeshInstance3D.new()
-	var cy_w := CylinderMesh.new()
-	cy_w.top_radius = 1.18; cy_w.bottom_radius = 0.86; cy_w.height = 2.20; cy_w.radial_segments = 16
-	cy_w.cap_top = false; cy_w.cap_bottom = false
-	ws_mi.mesh = cy_w; ws_mi.position = Vector3(0.0, 1.38, 0.0)
+	ws_mi.mesh = _rem_fx_wisp_mesh; ws_mi.position = Vector3(0.0, 1.38, 0.0)
 	ws_mi.material_override = ws_mat; ws_mi.visible = false
 	ws_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	anc.add_child(ws_mi)
 
 	var pal := Node3D.new(); pal.visible = false
-	var sh_m := StandardMaterial3D.new()
-	sh_m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	sh_m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	sh_m.albedo_color = Color(0.32, 0.76, 1.00, 0.82)
-	var tr_m := StandardMaterial3D.new()
-	tr_m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	tr_m.albedo_color = Color(1.00, 0.86, 0.36, 0.94)
 	for psi in range(3):
 		var spiv := Node3D.new(); spiv.rotation.y = float(psi) * (TAU / 3.0)
 		var plate := MeshInstance3D.new()
-		var pb := BoxMesh.new(); pb.size = Vector3(0.44, 0.54, 0.06)
-		plate.mesh = pb; plate.position = Vector3(0.0, 1.08, 1.12); plate.material_override = sh_m
+		plate.mesh = _rem_fx_plate_mesh; plate.position = Vector3(0.0, 1.08, 1.12); plate.material_override = _rem_fx_plate_mat
 		plate.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		spiv.add_child(plate)
 		var gem := MeshInstance3D.new()
-		var gb := BoxMesh.new(); gb.size = Vector3(0.15, 0.32, 0.08)
-		gem.mesh = gb; gem.position = Vector3(0.0, 1.08, 1.14); gem.material_override = tr_m
+		gem.mesh = _rem_fx_gem_mesh; gem.position = Vector3(0.0, 1.08, 1.14); gem.material_override = _rem_fx_gem_mat
 		gem.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		spiv.add_child(gem)
 		pal.add_child(spiv)
@@ -4745,17 +4790,14 @@ func _ensure_remote_buff_fx(entry: Dictionary) -> Dictionary:
 
 	var wind := Node3D.new(); wind.visible = false
 	for wi in [-0.32, 0.32]:
-		var wm := ShaderMaterial.new(); wm.shader = _sh_wind_shared
-		wm.set_shader_parameter("phase_off", 0.0 if wi < 0.0 else 2.2)
-		var wpm := PlaneMesh.new(); wpm.size = Vector2(0.12, 1.05)
-		var wmi := MeshInstance3D.new(); wmi.mesh = wpm; wmi.material_override = wm
+		var wmi := MeshInstance3D.new(); wmi.mesh = _rem_fx_wind_mesh
+		wmi.material_override = _rem_fx_wind_mat_l if wi < 0.0 else _rem_fx_wind_mat_r
 		wmi.position = Vector3(wi, 0.20, -0.92); wmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		wind.add_child(wmi)
 	anc.add_child(wind)
 
 	var pil := MeshInstance3D.new()
-	var pc := CylinderMesh.new(); pc.top_radius = 1.1; pc.bottom_radius = 1.4; pc.height = 8.0; pc.radial_segments = 16
-	pil.mesh = pc; pil.position = Vector3(0.0, 4.0, 0.0); pil.visible = false
+	pil.mesh = _rem_fx_pillar_mesh; pil.position = Vector3(0.0, 4.0, 0.0); pil.visible = false
 	pil.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var pmat := StandardMaterial3D.new()
 	pmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED

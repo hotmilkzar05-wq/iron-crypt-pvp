@@ -76,7 +76,13 @@ var _obs_grid: Dictionary = {} # Vector2i(cell) -> PackedInt32Array of obstacle 
 var _obs_pos: PackedVector2Array = PackedVector2Array()
 var _obs_rad: PackedFloat32Array = PackedFloat32Array()
 var _obs_blocks_proj: PackedByteArray = PackedByteArray()
+var _obs_ray_stamp: PackedInt32Array = PackedInt32Array()
+var _obs_ray_gen: int = 0
 var _obs_grid_sig: int = -1
+var _sep_all_u: Array[Dictionary] = []
+var _sep_push_acc: Dictionary = {}
+var _sep_unit_by_uid: Dictionary = {}
+var _pve_slot_acc: float = 0.10
 var landmark_collider: Callable = Callable() # Optional elevation-aware wall/bridge/water/chasm resolver!
 var world_step_resolver: Callable = Callable() # Optional 1:1 swept world resolver: (cur_p, target_p, unit_r) -> {pos, elev_y, hit, normal}
 var world_los_raycaster: Callable = Callable() # Optional 3D cliff + cover LOS raycaster: (from_p, to_p, proj_r) -> {hit, pos, t, reason}
@@ -1633,23 +1639,70 @@ func raycast_static_obstacles(from_p: Vector2, to_p: Vector2, proj_r: float = 0.
 	if not external_obstacles.is_empty():
 		_ensure_obs_grid()
 		var n_obs: int = _obs_pos.size()
-		for idx in range(n_obs):
-			if _obs_blocks_proj[idx] == 0:
-				continue
-			var c2: Vector2 = _obs_pos[idx]
-			var r2: float = maxf(0.15, _obs_rad[idx] + proj_r - 0.10)
-			var f2: Vector2 = from_p - c2
-			var b2: float = 2.0 * f2.dot(d)
-			var cv2: float = f2.dot(f2) - r2 * r2
-			if cv2 <= 0.0:
-				if f2.dot(d) < 0.0:
-					best_t = 0.0; hit_any = true; break
-				continue
-			var disc2: float = b2 * b2 - 4.0 * len_sq * cv2
-			if disc2 >= 0.0:
-				var t_hit2: float = (-b2 - sqrt(disc2)) / (2.0 * len_sq)
-				if t_hit2 >= 0.0 and t_hit2 <= 1.0 and t_hit2 < best_t:
-					best_t = t_hit2; hit_any = true
+		if _obs_ray_stamp.size() < n_obs:
+			_obs_ray_stamp.resize(n_obs)
+		_obs_ray_gen += 1
+		if _obs_ray_gen >= 1000000000:
+			_obs_ray_stamp.fill(0)
+			_obs_ray_gen = 1
+		var gen_id: int = _obs_ray_gen
+		var pad_cell: float = maxf(0.0, proj_r - 1.5)
+		var min_cx: int = int(floor((minf(from_p.x, to_p.x) - pad_cell) * 0.125))
+		var max_cx: int = int(floor((maxf(from_p.x, to_p.x) + pad_cell) * 0.125))
+		var min_cy: int = int(floor((minf(from_p.y, to_p.y) - pad_cell) * 0.125))
+		var max_cy: int = int(floor((maxf(from_p.y, to_p.y) + pad_cell) * 0.125))
+		var n_cells_x: int = max_cx - min_cx + 1
+		var n_cells_y: int = max_cy - min_cy + 1
+		if n_cells_x > 64 or n_cells_y > 64 or (n_cells_x * n_cells_y) > n_obs:
+			# Safe linear fallback for very long/sentinel rays (prevents millions of empty grid probes!)
+			for idx in range(n_obs):
+				if _obs_blocks_proj[idx] == 0:
+					continue
+				var c2_f: Vector2 = _obs_pos[idx]
+				var r2_f: float = maxf(0.15, _obs_rad[idx] + proj_r - 0.10)
+				var f2_f: Vector2 = from_p - c2_f
+				var b2_f: float = 2.0 * f2_f.dot(d)
+				var cv2_f: float = f2_f.dot(f2_f) - r2_f * r2_f
+				if cv2_f <= 0.0:
+					if f2_f.dot(d) < 0.0:
+						best_t = 0.0; hit_any = true; break
+					continue
+				var disc2_f: float = b2_f * b2_f - 4.0 * len_sq * cv2_f
+				if disc2_f >= 0.0:
+					var t_hit2_f: float = (-b2_f - sqrt(disc2_f)) / (2.0 * len_sq)
+					if t_hit2_f >= 0.0 and t_hit2_f <= 1.0 and t_hit2_f < best_t:
+						best_t = t_hit2_f; hit_any = true
+		else:
+			var early_zero: bool = false
+			for cy in range(min_cy, max_cy + 1):
+				if early_zero:
+					break
+				for cx in range(min_cx, max_cx + 1):
+					var cell_ids = _obs_grid.get(Vector2i(cx, cy))
+					if cell_ids == null:
+						continue
+					for idx in (cell_ids as PackedInt32Array):
+						if _obs_ray_stamp[idx] == gen_id:
+							continue
+						_obs_ray_stamp[idx] = gen_id
+						if _obs_blocks_proj[idx] == 0:
+							continue
+						var c2: Vector2 = _obs_pos[idx]
+						var r2: float = maxf(0.15, _obs_rad[idx] + proj_r - 0.10)
+						var f2: Vector2 = from_p - c2
+						var b2: float = 2.0 * f2.dot(d)
+						var cv2: float = f2.dot(f2) - r2 * r2
+						if cv2 <= 0.0:
+							if f2.dot(d) < 0.0:
+								best_t = 0.0; hit_any = true; early_zero = true; break
+							continue
+						var disc2: float = b2 * b2 - 4.0 * len_sq * cv2
+						if disc2 >= 0.0:
+							var t_hit2: float = (-b2 - sqrt(disc2)) / (2.0 * len_sq)
+							if t_hit2 >= 0.0 and t_hit2 <= 1.0 and t_hit2 < best_t:
+								best_t = t_hit2; hit_any = true
+					if early_zero:
+						break
 	if world_los_raycaster.is_valid():
 		var wlos: Dictionary = world_los_raycaster.call(from_p, to_p, proj_r)
 		if bool(wlos.get("hit", false)):
@@ -1946,21 +1999,32 @@ func _is_in_road_safe_campfire(pt: Vector2) -> bool:
 	return false
 
 
+const STYLE_RANKS: Array[Dictionary] = [
+	{"tier": 0, "rank": "", "title_th": "", "col": Color.WHITE, "acc": Color.WHITE, "mech_mult": 1.00, "atk_spd_add": 0.00, "move_spd_add": 0.00, "crit_add": 0.00},
+	{"tier": 1, "rank": "D", "title_th": "คมดาบเริ่มร้อน", "col": Color(0.86, 0.92, 0.98), "acc": Color(1.00, 1.00, 1.00), "mech_mult": 1.00, "atk_spd_add": 0.00, "move_spd_add": 0.00, "crit_add": 0.02},
+	{"tier": 2, "rank": "C", "title_th": "จังหวะต่อเนื่อง", "col": Color(0.36, 0.90, 1.00), "acc": Color(0.80, 0.98, 1.00), "mech_mult": 1.00, "atk_spd_add": 0.00, "move_spd_add": 0.00, "crit_add": 0.04},
+	{"tier": 3, "rank": "B", "title_th": "ดุดันไม่ยั้ง", "col": Color(0.32, 0.96, 0.60), "acc": Color(0.76, 1.00, 0.88), "mech_mult": 1.00, "atk_spd_add": 0.00, "move_spd_add": 0.00, "crit_add": 0.06},
+	{"tier": 4, "rank": "A", "title_th": "คลั่งเหล็กไหล", "col": Color(1.00, 0.86, 0.24), "acc": Color(1.00, 0.96, 0.68), "mech_mult": 1.00, "atk_spd_add": 0.00, "move_spd_add": 0.00, "crit_add": 0.08},
+	{"tier": 5, "rank": "S", "title_th": "จอมศัสตรารูน", "col": Color(1.00, 0.58, 0.18), "acc": Color(1.00, 0.90, 0.48), "mech_mult": 1.00, "atk_spd_add": 0.00, "move_spd_add": 0.00, "crit_add": 0.10},
+	{"tier": 6, "rank": "SSS", "title_th": "ไร้เทียมทาน!!", "col": Color(1.00, 0.30, 0.36), "acc": Color(1.00, 0.92, 0.42), "mech_mult": 1.00, "atk_spd_add": 0.00, "move_spd_add": 0.00, "crit_add": 0.12},
+]
+
+
 func get_style_rank_info() -> Dictionary:
-	## PvE-ONLY Action Style Rank (D -> SSS): rewards sustained monster combat with up to +12% PvE Crit (100% neutral zero-bonus in PvP!)
+	## PvE-ONLY Action Style Rank (D -> SSS): zero-allocation const lookup!
 	if _has_pvp_context() or combo_hits < 3:
-		return {"tier": 0, "rank": "", "title_th": "", "col": Color.WHITE, "acc": Color.WHITE, "mech_mult": 1.00, "atk_spd_add": 0.00, "move_spd_add": 0.00, "crit_add": 0.00}
+		return STYLE_RANKS[0]
 	if combo_hits >= 35:
-		return {"tier": 6, "rank": "SSS", "title_th": "ไร้เทียมทาน!!", "col": Color(1.00, 0.30, 0.36), "acc": Color(1.00, 0.92, 0.42), "mech_mult": 1.00, "atk_spd_add": 0.00, "move_spd_add": 0.00, "crit_add": 0.12}
+		return STYLE_RANKS[6]
 	if combo_hits >= 25:
-		return {"tier": 5, "rank": "S", "title_th": "จอมศัสตรารูน", "col": Color(1.00, 0.58, 0.18), "acc": Color(1.00, 0.90, 0.48), "mech_mult": 1.00, "atk_spd_add": 0.00, "move_spd_add": 0.00, "crit_add": 0.10}
+		return STYLE_RANKS[5]
 	if combo_hits >= 17:
-		return {"tier": 4, "rank": "A", "title_th": "คลั่งเหล็กไหล", "col": Color(1.00, 0.86, 0.24), "acc": Color(1.00, 0.96, 0.68), "mech_mult": 1.00, "atk_spd_add": 0.00, "move_spd_add": 0.00, "crit_add": 0.08}
+		return STYLE_RANKS[4]
 	if combo_hits >= 11:
-		return {"tier": 3, "rank": "B", "title_th": "ดุดันไม่ยั้ง", "col": Color(0.32, 0.96, 0.60), "acc": Color(0.76, 1.00, 0.88), "mech_mult": 1.00, "atk_spd_add": 0.00, "move_spd_add": 0.00, "crit_add": 0.06}
+		return STYLE_RANKS[3]
 	if combo_hits >= 6:
-		return {"tier": 2, "rank": "C", "title_th": "จังหวะต่อเนื่อง", "col": Color(0.36, 0.90, 1.00), "acc": Color(0.80, 0.98, 1.00), "mech_mult": 1.00, "atk_spd_add": 0.00, "move_spd_add": 0.00, "crit_add": 0.04}
-	return {"tier": 1, "rank": "D", "title_th": "คมดาบเริ่มร้อน", "col": Color(0.86, 0.92, 0.98), "acc": Color(1.00, 1.00, 1.00), "mech_mult": 1.00, "atk_spd_add": 0.00, "move_spd_add": 0.00, "crit_add": 0.02}
+		return STYLE_RANKS[2]
+	return STYLE_RANKS[1]
 
 
 func _trigger_cam_zoom_pulse(amp: float = -0.18, dur: float = 0.34) -> void:
@@ -5337,7 +5401,8 @@ func _tick_unit_timers(u: Dictionary, dt: float) -> void:
 func _apply_soft_unit_separation(dt: float) -> void:
 	## O(N) Spatial-Hash Soft Unit Separation (supports 100-400 fighters with ZERO O(N^2) blowup!)
 	## Sleeps distant off-screen Leveling Road monsters (>20 tiles from Hero) for 60 FPS!
-	var all_u: Array[Dictionary] = []
+	var all_u: Array[Dictionary] = _sep_all_u
+	all_u.clear()
 	var hpos_sep: Vector2 = hero["pos"]
 	if bool(hero["alive"]): all_u.append(hero)
 	for al in party_allies:
@@ -5352,8 +5417,10 @@ func _apply_soft_unit_separation(dt: float) -> void:
 	if n <= 1:
 		return
 	var push_scale: float = minf(0.45, dt * 7.5)
-	var push_acc: Dictionary = {} # uid -> Vector2 (accumulated once per unit -> O(N) single collision check instead of O(pairs)!)
-	var unit_by_uid: Dictionary = {}
+	var push_acc: Dictionary = _sep_push_acc
+	push_acc.clear()
+	var unit_by_uid: Dictionary = _sep_unit_by_uid
+	unit_by_uid.clear()
 	if _spatial_ready and spatial_grid != null and n >= 10:
 		for i in range(n):
 			var a: Dictionary = all_u[i]
@@ -5695,8 +5762,11 @@ func _assign_pve_attacker_slots() -> void:
 
 
 func _step_tick_red_and_mob_units(dt: float, player_wasd: Vector2) -> void:
-	# 3. Red Enemy Fighters & PvE Monsters (Supports Playing ANY Red GvG Fighter seamlessly!)
-	_assign_pve_attacker_slots()
+	# 3. Red Enemy Fighters & PvE Monsters (Throttle PvE attacker-slot ranking to ~10 Hz -> saves closure sort every frame!)
+	_pve_slot_acc += dt
+	if _pve_slot_acc >= 0.10:
+		_pve_slot_acc = 0.0
+		_assign_pve_attacker_slots()
 	var hpos_m_cull: Vector2 = get_player_unit()["pos"]
 	var sleep_r_sq: float = 400.0 if road_sim.active else 576.0
 	for m in monsters:

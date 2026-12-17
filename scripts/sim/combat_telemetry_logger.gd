@@ -47,6 +47,8 @@ func record_ai_disengage() -> void:
 
 
 func flush_record(entry: Dictionary) -> void:
+	if (not OS.is_debug_build()) or OS.has_feature("ios") or OS.has_feature("android") or OS.has_feature("web"):
+		return
 	var abs_dir: String = ProjectSettings.globalize_path(LOG_DIR_RES)
 	DirAccess.make_dir_recursive_absolute(abs_dir)
 	var abs_path: String = ProjectSettings.globalize_path(LOG_PATH_RES)

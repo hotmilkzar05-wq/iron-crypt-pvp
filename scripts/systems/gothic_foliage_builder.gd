@@ -352,7 +352,7 @@ static func _get_canopy_mat(palette_key: String) -> ShaderMaterial:
 	sm.set_shader_parameter("sway_amp", float(p["sway"]))
 	sm.set_shader_parameter("h_ref", float(p["href"]))
 	sm.set_shader_parameter("pat_scale", float(p["pscale"]))
-	if not OS.has_feature("web"):
+	if not (OS.has_feature("web") or OS.has_feature("ios") or OS.has_feature("android")):
 		sm.next_pass = out_m
 	_mat_cache[ck] = sm
 	return sm
@@ -375,7 +375,7 @@ static func _get_bark_mat(dark_rift: bool, sway_amp: float, h_ref: float) -> Sha
 	sm.set_shader_parameter("bark_dark", Color(0.12, 0.10, 0.12, 1.0) if dark_rift else Color(0.21, 0.13, 0.08, 1.0))
 	sm.set_shader_parameter("sway_amp", sway_amp)
 	sm.set_shader_parameter("h_ref", h_ref)
-	if not OS.has_feature("web"):
+	if not (OS.has_feature("web") or OS.has_feature("ios") or OS.has_feature("android")):
 		sm.next_pass = out_m
 	_mat_cache[k] = sm
 	return sm

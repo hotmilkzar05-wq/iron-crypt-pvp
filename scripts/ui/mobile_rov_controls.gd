@@ -87,7 +87,7 @@ static func get_web_safe_insets(vp: Vector2, is_mob_mode: bool) -> Dictionary:
 	var is_nat_mob: bool = (OS.has_feature("ios") or OS.has_feature("android")) and is_mob_mode
 	var sa_live: Rect2i = DisplayServer.get_display_safe_area() if is_nat_mob else Rect2i()
 	if not _cached_sa_dict.is_empty() and _cached_sa_mob == is_mob_mode and _cached_sa_vp.is_equal_approx(vp) and (not is_nat_mob or sa_live == _cached_sa_raw) and (now_ms - _cached_sa_ms) < 400:
-		return _cached_sa_dict.duplicate()
+		return _cached_sa_dict
 	var aspect: float = vp.x / maxf(1.0, vp.y)
 	var def_x: float = (vp.x * 0.032) if (is_mob_mode and aspect > 1.85) else 10.0
 	var def_b: float = maxf(10.0, vp.y * 0.024) if is_mob_mode else 8.0
@@ -140,7 +140,7 @@ static func get_web_safe_insets(vp: Vector2, is_mob_mode: bool) -> Dictionary:
 	_cached_sa_mob = is_mob_mode
 	_cached_sa_raw = sa_live
 	_cached_sa_dict = out_sa
-	return out_sa.duplicate()
+	return _cached_sa_dict
 
 
 static func toggle_fullscreen() -> String:
@@ -243,15 +243,16 @@ func set_safe_insets(ins: Dictionary) -> void:
 
 
 func _safe_insets_resolved() -> Dictionary:
-	var vp: Vector2 = get_viewport_rect().size
-	var ins: Dictionary = get_web_safe_insets(vp, active_mobile_mode)
+	# Short-circuit BEFORE calling get_web_safe_insets() so static _cached_sa_dict is NEVER mutated in-place!
 	if not external_safe_insets.is_empty():
-		# Assign directly (clamped) instead of maxf so 180-deg landscape flips never latch the old notch side!
-		ins["left"] = clampf(float(external_safe_insets.get("left", 8.0)), 8.0, 136.0)
-		ins["right"] = clampf(float(external_safe_insets.get("right", 8.0)), 8.0, 136.0)
-		ins["top"] = clampf(float(external_safe_insets.get("top", 0.0)), 0.0, 56.0)
-		ins["bottom"] = clampf(float(external_safe_insets.get("bottom", 8.0)), 8.0, 56.0)
-	return ins
+		return {
+			"left": clampf(float(external_safe_insets.get("left", 8.0)), 8.0, 136.0),
+			"right": clampf(float(external_safe_insets.get("right", 8.0)), 8.0, 136.0),
+			"top": clampf(float(external_safe_insets.get("top", 0.0)), 0.0, 56.0),
+			"bottom": clampf(float(external_safe_insets.get("bottom", 8.0)), 8.0, 56.0),
+		}
+	var vp: Vector2 = get_viewport_rect().size
+	return get_web_safe_insets(vp, active_mobile_mode)
 
 
 func _ui_scale() -> float:
@@ -463,7 +464,10 @@ func _process(dt: float) -> void:
 	var ins_j: Dictionary = _safe_insets_resolved()
 	var sl_j: float = float(ins_j["left"])
 	var sb_j: float = float(ins_j["bottom"])
-	_joy_default_origin = Vector2(sl_j + 132.0 * s, vp.y - sb_j - 126.0 * s)
+	var new_joy_def := Vector2(sl_j + 132.0 * s, vp.y - sb_j - 126.0 * s)
+	if not new_joy_def.is_equal_approx(_joy_default_origin):
+		_joy_default_origin = new_joy_def
+		_dirty_redraw = true
 	if _joy_touch_id < 0:
 		_joy_origin = _joy_default_origin
 		_joy_knob = _joy_default_origin
@@ -471,14 +475,18 @@ func _process(dt: float) -> void:
 	for b_fx in _buttons:
 		var rf_cur: float = float(b_fx.get("ready_flash_t", 0.0))
 		if rf_cur > 0.0:
-			b_fx["ready_flash_t"] = maxf(0.0, rf_cur - dt)
-			has_anim_fx = true
+			var rf_next: float = maxf(0.0, rf_cur - dt)
+			b_fx["ready_flash_t"] = rf_next
+			if rf_next <= 0.0:
+				_dirty_redraw = true # Guarantee final flash-off frame redraws cleanly!
+			else:
+				has_anim_fx = true
 		elif bool(b_fx.get("glow_ready", false)):
 			has_anim_fx = true
-	# Smart Dirty-Redraw: smooth animation while thumb/flash/mech-ready is active; lightweight 10 Hz when idle!
+	# Smart Dirty-Redraw: 0 idle redraws when untouched & no animations active; 15 Hz pulse on Mech Ready!
 	_redraw_acc += dt
 	var active_touch: bool = (_joy_touch_id >= 0) or (_atk_touch_id >= 0) or (_skill_touch_id >= 0)
-	if _dirty_redraw or active_touch or (has_anim_fx and _redraw_acc >= 0.032) or _redraw_acc >= 0.10:
+	if _dirty_redraw or active_touch or (has_anim_fx and _redraw_acc >= 0.066):
 		_redraw_acc = 0.0
 		_dirty_redraw = false
 		queue_redraw()

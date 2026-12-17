@@ -16,6 +16,87 @@ var _last_hero_elev_y: float = 0.0
 var flat_arena_mode: bool = false
 var surface_y_sampler: Callable = Callable() # Optional custom open-world elevation sampler: (wx, wz) -> float
 var _evicted_vids: Dictionary = {} # vid -> true (prevents evicted bot VFX from respawning & re-bursting sparks!)
+var _scythe_pool_human: Array[Node3D] = []
+var _scythe_pool_mech: Array[Node3D] = []
+static var _vfx_std_mat_cache: Dictionary = {} # key -> StandardMaterial3D (eliminates Metal material churn in grenade_lob & chain_pull!)
+
+func _acquire_thrown_scythe(is_m: bool) -> Node3D:
+	var pool: Array[Node3D] = _scythe_pool_mech if is_m else _scythe_pool_human
+	while not pool.is_empty():
+		var nd: Node3D = pool.pop_back()
+		if nd != null and is_instance_valid(nd):
+			if nd.get_parent() != null:
+				nd.get_parent().remove_child(nd)
+			nd.visible = true
+			nd.position = Vector3.ZERO
+			nd.rotation = Vector3.ZERO
+			var sp_r: Node3D = nd.get_node_or_null("SpinPivot") as Node3D
+			if sp_r != null:
+				sp_r.rotation = Vector3.ZERO
+			return nd
+	return RigLoader.build_thrown_scythe_model(is_m)
+
+func _release_thrown_scythe(nd: Node3D, is_m: bool) -> void:
+	if nd == null or not is_instance_valid(nd):
+		return
+	var pool: Array[Node3D] = _scythe_pool_mech if is_m else _scythe_pool_human
+	if pool.size() >= 6:
+		nd.queue_free()
+		return
+	if nd.get_parent() != null:
+		nd.get_parent().remove_child(nd)
+	nd.visible = false
+	pool.append(nd)
+
+func _exit_tree() -> void:
+	for nd in _scythe_pool_human:
+		if nd != null and is_instance_valid(nd):
+			nd.queue_free()
+	for nd in _scythe_pool_mech:
+		if nd != null and is_instance_valid(nd):
+			nd.queue_free()
+	_scythe_pool_human.clear()
+	_scythe_pool_mech.clear()
+
+static func _get_cached_unshaded_mat(col: Color, alpha_blend: bool = true) -> StandardMaterial3D:
+	var k: String = "u|%d|%d" % [col.to_rgba32(), 1 if alpha_blend else 0]
+	if _vfx_std_mat_cache.has(k):
+		return _vfx_std_mat_cache[k] as StandardMaterial3D
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.albedo_color = col
+	if alpha_blend:
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		m.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	m.set_meta("_shared_vfx_mat", true)
+	if _vfx_std_mat_cache.size() < 128:
+		_vfx_std_mat_cache[k] = m
+	return m
+
+static func _get_cached_lit_emissive_mat(alb: Color, emi: Color, emi_e: float, met: float, rgh: float) -> StandardMaterial3D:
+	var k: String = "l|%d|%d|%.2f|%.2f|%.2f" % [alb.to_rgba32(), emi.to_rgba32(), emi_e, met, rgh]
+	if _vfx_std_mat_cache.has(k):
+		return _vfx_std_mat_cache[k] as StandardMaterial3D
+	var m := StandardMaterial3D.new()
+	m.albedo_color = alb
+	m.metallic = met
+	m.roughness = rgh
+	m.emission_enabled = true
+	m.emission = emi
+	m.emission_energy_multiplier = emi_e
+	m.set_meta("_shared_vfx_mat", true)
+	if _vfx_std_mat_cache.size() < 128:
+		_vfx_std_mat_cache[k] = m
+	return m
+
+func _dispose_vfx_entry(ent: Dictionary) -> void:
+	if str(ent.get("kind", "")) == "chain_pull":
+		var sc_old: Node3D = ent.get("scythe_3d") as Node3D
+		if sc_old != null and is_instance_valid(sc_old):
+			_release_thrown_scythe(sc_old, bool(ent.get("is_mech", false)))
+	var nd: Node3D = ent.get("root") as Node3D
+	if nd != null and is_instance_valid(nd):
+		nd.queue_free()
 
 func _surf_y(sim_pos: Vector2, ref_y: float = -999.0) -> float:
 	if surface_y_sampler.is_valid():
@@ -999,6 +1080,21 @@ static func _dim_remote_vfx_entry(entry: Dictionary, mult: float = 0.40) -> void
 			if mat == null:
 				continue
 			var mid_key: int = mat.get_instance_id()
+			# NEVER mutate cached static _vfx_std_mat_cache materials in place (would fade Hero + Bot VFX to alpha=0!)
+			if mat is StandardMaterial3D and mat.has_meta("_shared_vfx_mat"):
+				var dim_k: String = "dim|%d|%d" % [mid_key, int(round(mult * 100.0))]
+				var dim_m: StandardMaterial3D
+				if _vfx_std_mat_cache.has(dim_k):
+					dim_m = _vfx_std_mat_cache[dim_k] as StandardMaterial3D
+				else:
+					dim_m = (mat as StandardMaterial3D).duplicate() as StandardMaterial3D
+					dim_m.albedo_color.a *= mult
+					dim_m.render_priority = mini(dim_m.render_priority, -1)
+					dim_m.set_meta("_shared_vfx_mat", true)
+					if _vfx_std_mat_cache.size() < 256:
+						_vfx_std_mat_cache[dim_k] = dim_m
+				mi.material_override = dim_m
+				continue
 			if visited_mats.has(mid_key):
 				continue
 			visited_mats[mid_key] = true
@@ -1011,7 +1107,7 @@ static func _dim_remote_vfx_entry(entry: Dictionary, mult: float = 0.40) -> void
 				sm.set_shader_parameter("intensity", base_i * mult)
 				sm.render_priority = mini(sm.render_priority, -1)
 			elif mat is StandardMaterial3D:
-				# Mutate instance-owned StandardMaterial3D in place (ZERO .duplicate() Metal/WebGL2 driver memory churn on iPhone 12!)
+				# Mutate instance-owned StandardMaterial3D in place (ZERO .duplicate() Metal/WebGL2 driver memory churn!)
 				var st_m: StandardMaterial3D = mat as StandardMaterial3D
 				st_m.albedo_color.a *= mult
 				st_m.render_priority = mini(st_m.render_priority, -1)
@@ -1070,9 +1166,7 @@ func sync_from_sim(sim, remote_units: Array = []) -> void:
 				if evict_k == null and not _active.is_empty():
 					evict_k = _active.keys()[0]
 				if evict_k != null:
-					var ev_nd: Node3D = _active[evict_k].get("root") as Node3D
-					if ev_nd != null and is_instance_valid(ev_nd):
-						ev_nd.queue_free()
+					_dispose_vfx_entry(_active[evict_k] as Dictionary)
 					_active.erase(evict_k)
 					_evicted_vids[evict_k] = true
 			var entry: Dictionary = _spawn_skill_vfx_3d(sv)
@@ -1113,9 +1207,7 @@ func sync_from_sim(sim, remote_units: Array = []) -> void:
 				if evict_k2 == null and not _active.is_empty():
 					evict_k2 = _active.keys()[0]
 				if evict_k2 != null:
-					var ev_nd2: Node3D = _active[evict_k2].get("root") as Node3D
-					if ev_nd2 != null and is_instance_valid(ev_nd2):
-						ev_nd2.queue_free()
+					_dispose_vfx_entry(_active[evict_k2] as Dictionary)
 					_active.erase(evict_k2)
 					_evicted_vids[evict_k2] = true
 			var entry_s: Dictionary = _spawn_crescent_slash_3d(fx) if is_sk_sl else _spawn_normal_slash_3d(fx)
@@ -1135,8 +1227,8 @@ func sync_from_sim(sim, remote_units: Array = []) -> void:
 			if str(old_ent.get("kind", "")) == "bullet_rain" and not bool(old_ent.get("remote_bot", false)) and not bool(old_ent.get("remote_mirror", false)) and _bullet_rain_pool.size() < 2 and nd != null and is_instance_valid(nd):
 				nd.visible = false
 				_bullet_rain_pool.append(old_ent)
-			elif nd != null and is_instance_valid(nd):
-				nd.queue_free()
+			else:
+				_dispose_vfx_entry(old_ent)
 			_active.erase(old_vid)
 	for old_ev in _evicted_vids.keys():
 		if not seen.has(old_ev):
@@ -1392,23 +1484,6 @@ func _sync_telegraphs_3d(sim) -> void:
 		sm_t.set_shader_parameter("prog", prog)
 		sm_t.set_shader_parameter("col_fill", col_fill)
 		sm_t.set_shader_parameter("col_rim", col_rim)
-		var align_tg := func(mi: MeshInstance3D, c2: Vector2, yaw_rad: float, sc: Vector3) -> void:
-			var yc: float = _surf_y(c2)
-			var d_s: float = 0.75
-			var yx1: float = _surf_y(c2 + Vector2(d_s, 0.0))
-			var yx0: float = _surf_y(c2 - Vector2(d_s, 0.0))
-			var yz1: float = _surf_y(c2 + Vector2(0.0, d_s))
-			var yz0: float = _surf_y(c2 - Vector2(0.0, d_s))
-			var nrm := Vector3(-(yx1 - yx0) / (2.0 * d_s), 1.0, -(yz1 - yz0) / (2.0 * d_s)).normalized()
-			var slope_t: float = clampf(1.0 - nrm.y, 0.0, 1.0)
-			mi.position = Overlay.sim_to_3d(c2, yc + (0.14 if slope_t > 0.08 else 0.065))
-			var fwd := Vector3(sin(yaw_rad), 0.0, cos(yaw_rad))
-			var right_v: Vector3 = nrm.cross(fwd)
-			if right_v.length_squared() < 0.001:
-				right_v = Vector3.RIGHT
-			right_v = right_v.normalized()
-			var fwd_s: Vector3 = right_v.cross(nrm).normalized()
-			mi.basis = Basis(right_v * sc.x, nrm * sc.y, fwd_s * sc.z)
 		if sh == "cone":
 			var dv: Vector2 = tg.get("dir", Vector2.ZERO) as Vector2
 			if dv.length_squared() < 0.001:
@@ -1416,7 +1491,7 @@ func _sync_telegraphs_3d(sim) -> void:
 			var ha: float = deg_to_rad(float(tg.get("arc_deg", 75.0)) * 0.5)
 			sm_t.set_shader_parameter("shape_type", 1)
 			sm_t.set_shader_parameter("half_arc_rad", ha)
-			align_tg.call(mi_t, org_t, -dv.angle() + PI * 0.5, Vector3(rad * 2.0, 1.0, rad * 2.0))
+			_align_telegraph_mesh(mi_t, org_t, -dv.angle() + PI * 0.5, Vector3(rad * 2.0, 1.0, rad * 2.0), is_pvp_tg)
 		elif sh in ["line", "pull_line", "dash_line"]:
 			var dv_l: Vector2 = tgt_t - org_t
 			var ln_len: float = maxf(0.8, dv_l.length())
@@ -1424,15 +1499,40 @@ func _sync_telegraphs_3d(sim) -> void:
 			var hw: float = maxf(0.45, rad)
 			var mid_p: Vector2 = (org_t + tgt_t) * 0.5
 			sm_t.set_shader_parameter("shape_type", 2)
-			align_tg.call(mi_t, mid_p, -d_n.angle() + PI * 0.5, Vector3(hw * 2.0, 1.0, ln_len))
+			_align_telegraph_mesh(mi_t, mid_p, -d_n.angle() + PI * 0.5, Vector3(hw * 2.0, 1.0, ln_len), is_pvp_tg)
 		else:
 			var cen_t: Vector2 = org_t if sh == "ring" else tgt_t
 			sm_t.set_shader_parameter("shape_type", 0)
-			align_tg.call(mi_t, cen_t, 0.0, Vector3(rad * 2.0, 1.0, rad * 2.0))
+			_align_telegraph_mesh(mi_t, cen_t, 0.0, Vector3(rad * 2.0, 1.0, rad * 2.0), is_pvp_tg)
 		drawn_i += 1
 
 	for pi in range(drawn_i, _telegraph_pool.size()):
 		(_telegraph_pool[pi]["mi"] as MeshInstance3D).visible = false
+
+
+func _align_telegraph_mesh(mi: MeshInstance3D, c2: Vector2, yaw_rad: float, sc: Vector3, fast_flat: bool = false) -> void:
+	var yc: float = _surf_y(c2)
+	if flat_arena_mode or (fast_flat and _crowd_lod_tier >= 2 and not surface_y_sampler.is_valid()):
+		mi.position = Overlay.sim_to_3d(c2, yc + 0.08)
+		var fwd_f := Vector3(sin(yaw_rad), 0.0, cos(yaw_rad))
+		var right_f := Vector3(cos(yaw_rad), 0.0, -sin(yaw_rad))
+		mi.basis = Basis(right_f * sc.x, Vector3.UP * sc.y, fwd_f * sc.z)
+		return
+	var d_s: float = 0.75
+	var yx1: float = _surf_y(c2 + Vector2(d_s, 0.0))
+	var yx0: float = _surf_y(c2 - Vector2(d_s, 0.0))
+	var yz1: float = _surf_y(c2 + Vector2(0.0, d_s))
+	var yz0: float = _surf_y(c2 - Vector2(0.0, d_s))
+	var nrm := Vector3(-(yx1 - yx0) / (2.0 * d_s), 1.0, -(yz1 - yz0) / (2.0 * d_s)).normalized()
+	var slope_t: float = clampf(1.0 - nrm.y, 0.0, 1.0)
+	mi.position = Overlay.sim_to_3d(c2, yc + (0.14 if slope_t > 0.08 else 0.065))
+	var fwd := Vector3(sin(yaw_rad), 0.0, cos(yaw_rad))
+	var right_v: Vector3 = nrm.cross(fwd)
+	if right_v.length_squared() < 0.001:
+		right_v = Vector3.RIGHT
+	right_v = right_v.normalized()
+	var fwd_s: Vector3 = right_v.cross(nrm).normalized()
+	mi.basis = Basis(right_v * sc.x, nrm * sc.y, fwd_s * sc.z)
 
 
 func _sync_heal_zones_3d(sim) -> void:
@@ -1516,9 +1616,9 @@ func _sync_hook_scythes_3d(sim) -> void:
 		var hkey: String = "%d_%d_%s" % [int(pr.get("owner_uid", -1)), int(pr.get("pid", pi)), "m" if is_m else "h"]
 		seen_h[hkey] = true
 		if not _hook_scythes.has(hkey):
-			var sc_root: Node3D = RigLoader.build_thrown_scythe_model(is_m)
+			var sc_root: Node3D = _acquire_thrown_scythe(is_m)
 			add_child(sc_root)
-			_hook_scythes[hkey] = {"root": sc_root, "is_mech": is_m}
+			_hook_scythes[hkey] = {"root": sc_root, "is_mech": is_m, "spin_p": sc_root.get_node_or_null("SpinPivot")}
 		var he: Dictionary = _hook_scythes[hkey]
 		var sroot: Node3D = he["root"] as Node3D
 		var p_tile: Vector2 = pr.get("pos", Vector2.ZERO) as Vector2
@@ -1527,15 +1627,16 @@ func _sync_hook_scythes_3d(sim) -> void:
 		var trav: float = float(pr.get("traveled", 0.0))
 		sroot.position = Overlay.sim_to_3d(p_tile, _surf_y(p_tile) + my)
 		sroot.rotation.y = -d2.angle() + PI * 0.5
-		var sp_p: Node3D = sroot.get_node_or_null("SpinPivot") as Node3D
-		if sp_p != null:
+		var sp_p: Node3D = he.get("spin_p") as Node3D
+		if sp_p != null and is_instance_valid(sp_p):
 			# Crisp spinning reaper scythe hurtling outward at the end of the chain!
 			sp_p.rotation.y = trav * 4.8
 	for old_hk in _hook_scythes.keys():
 		if not seen_h.has(old_hk):
-			var hnd: Node3D = _hook_scythes[old_hk].get("root") as Node3D
+			var old_he: Dictionary = _hook_scythes[old_hk] as Dictionary
+			var hnd: Node3D = old_he.get("root") as Node3D
 			if hnd != null and is_instance_valid(hnd):
-				hnd.queue_free()
+				_release_thrown_scythe(hnd, bool(old_he.get("is_mech", false)))
 			_hook_scythes.erase(old_hk)
 
 
@@ -2002,26 +2103,20 @@ func _spawn_skill_vfx_3d(sv: Dictionary) -> Dictionary:
 		var c_zone: Color = Color(0.24, 0.92, 1.00)
 		var c_acc: Color = Color(0.94, 1.00, 1.00)
 
-		# 1. Real 3D Spinning Rune Grenade / Plasma Capsule Mesh (1.28x bolder for clear mid-air tracking!)
+		# 1. Real 3D Spinning Rune Grenade / Plasma Capsule Mesh (cached static Materials -> ZERO Metal material churn!)
 		var bomb := Node3D.new()
 		bomb.position = from3
 		var b_sc: float = 1.48 if is_m else 1.28
 		var body_mi := MeshInstance3D.new()
 		body_mi.mesh = _cached_sphere(0.22 * b_sc, 0.44 * b_sc, 12, 6)
-		var body_mat := StandardMaterial3D.new()
-		body_mat.albedo_color = Color(0.18, 0.24, 0.34) if is_m else Color(0.22, 0.20, 0.26)
-		body_mat.metallic = 0.55; body_mat.roughness = 0.35
-		body_mat.emission_enabled = true; body_mat.emission = c_glow * 0.45
+		var body_mat: StandardMaterial3D = _get_cached_lit_emissive_mat(Color(0.18, 0.24, 0.34) if is_m else Color(0.22, 0.20, 0.26), c_glow * 0.45, 1.0, 0.55, 0.35)
 		body_mi.material_override = body_mat
 		body_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		bomb.add_child(body_mi)
 
 		var band_mi := MeshInstance3D.new()
 		band_mi.mesh = _cached_cyl(0.245 * b_sc, 0.245 * b_sc, 0.085 * b_sc, 10)
-		var band_mat := StandardMaterial3D.new()
-		band_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		band_mat.albedo_color = c_glow
-		band_mi.material_override = band_mat
+		band_mi.material_override = _get_cached_unshaded_mat(c_glow, false)
 		band_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		bomb.add_child(band_mi)
 
@@ -2034,29 +2129,19 @@ func _spawn_skill_vfx_3d(sv: Dictionary) -> Dictionary:
 
 		var halo_mi := MeshInstance3D.new()
 		halo_mi.mesh = _cached_sphere(0.36 * b_sc, 0.72 * b_sc, 10, 6)
-		var halo_mat := StandardMaterial3D.new()
-		halo_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		halo_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		halo_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-		halo_mat.albedo_color = Color(c_glow.r, c_glow.g, c_glow.b, 0.34)
-		halo_mi.material_override = halo_mat
+		halo_mi.material_override = _get_cached_unshaded_mat(Color(c_glow.r, c_glow.g, c_glow.b, 0.34), true)
 		halo_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		bomb.add_child(halo_mi)
 		root.add_child(bomb)
 
-		# 2. 7 Luminous Parabolic Trail Motes following the grenade arc!
+		# 2. 7 Luminous Parabolic Trail Motes using cached shared materials!
 		var trail_dots: Array[MeshInstance3D] = []
 		var dot_mesh: SphereMesh = _cached_sphere(0.095 * b_sc, 0.19 * b_sc, 8, 4)
 		for ti in range(7):
 			var td := MeshInstance3D.new()
 			td.mesh = dot_mesh
-			var tmat := StandardMaterial3D.new()
-			tmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-			tmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-			tmat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
 			var ta: float = clampf(0.84 - float(ti) * 0.10, 0.16, 0.84)
-			tmat.albedo_color = Color(c_acc.r, c_acc.g, c_acc.b, ta)
-			td.material_override = tmat
+			td.material_override = _get_cached_unshaded_mat(Color(c_acc.r, c_acc.g, c_acc.b, ta), true)
 			var ts: float = clampf(1.0 - float(ti) * 0.11, 0.28, 1.0)
 			td.scale = Vector3(ts, ts, ts)
 			td.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -2346,11 +2431,9 @@ func _spawn_skill_vfx_3d(sv: Dictionary) -> Dictionary:
 		ch_n.position.z = dist_c * 0.5
 		root.add_child(ch_n)
 		mats.append(ch_pk["mat"] as ShaderMaterial)
-		# Interlocking 3D Metallic Soul-Chain Link Rings spaced cleanly along the tether!
+		# Interlocking 3D Metallic Soul-Chain Link Rings using cached static Material!
 		var link_tm: TorusMesh = _cached_torus(0.075, 0.115, 10, 6)
-		var link_m := StandardMaterial3D.new()
-		link_m.albedo_color = Color(0.28, 0.24, 0.36)
-		link_m.emission_enabled = true; link_m.emission = c_edge; link_m.emission_energy_multiplier = 0.55
+		var link_m: StandardMaterial3D = _get_cached_lit_emissive_mat(Color(0.28, 0.24, 0.36), c_edge, 0.55, 0.4, 0.5)
 		var n_links: int = clampi(int(dist_c / 0.42), 3, 14)
 		for li in range(n_links):
 			var lmi := MeshInstance3D.new()
@@ -2360,8 +2443,8 @@ func _spawn_skill_vfx_3d(sv: Dictionary) -> Dictionary:
 			lmi.rotation = Vector3(PI * 0.5, float(li % 2) * (PI * 0.5), 0.0)
 			lmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			ch_n.add_child(lmi)
-		# 2. Character's REAL 3D Scythe Model hooked at the tip of the chain & yanked cleanly back into hand!
-		var scythe_3d: Node3D = RigLoader.build_thrown_scythe_model(is_m)
+		# 2. Pooled REAL 3D Scythe Model hooked at the tip of the chain (zero GLTF instantiate/free hitch!)
+		var scythe_3d: Node3D = _acquire_thrown_scythe(is_m)
 		scythe_3d.position = Vector3(0.0, 0.02, dist_c)
 		root.add_child(scythe_3d)
 		# 3. Crisp Snag Ripple Ring at hook point (only when a target was snagged!)

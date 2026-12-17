@@ -229,9 +229,10 @@ static func apply_to_world(
 		var web_fps: int = eff_fps if eff_fps > 0 else 60
 		JavaScriptBridge.eval("if (window.__icSetFps) window.__icSetFps(%d);" % web_fps, true)
 
-	# 3. Post-Process Glow/Bloom, Color Grading & Directional Shadow Budget
+	# 3. Post-Process Glow/Bloom, Invisible Mobile Depth Fog, Color Grading & Directional Shadow Budget
 	if env_res != null:
 		env_res.glow_enabled = bool(p["glow_enabled"])
+		env_res.fog_enabled = (not is_native_mob) and (tier >= Tier.MEDIUM)
 		env_res.adjustment_enabled = (tier != Tier.LOW_MOBILE) and (not (is_native_mob and tier <= Tier.MEDIUM))
 		env_res.tonemap_mode = Environment.TONE_MAPPER_FILMIC if (is_native_mob and tier <= Tier.MEDIUM) else Environment.TONE_MAPPER_ACES
 	if sun_light != null:
@@ -258,8 +259,13 @@ static func apply_to_world(
 			if cur is MultiMeshInstance3D:
 				var mmi := cur as MultiMeshInstance3D
 				var nm: String = mmi.name.to_lower()
+				var want_mm_cull: bool = is_native_mob and tier <= Tier.MEDIUM
 				if nm.contains("grass") or nm.contains("flower") or nm.contains("tuft") or nm.contains("spray") or nm.contains("mist"):
-					_scale_mm_visible(mmi, gr if (nm.contains("grass") or nm.contains("flower") or nm.contains("tuft")) else pr, 2)
+					_scale_mm_visible(mmi, gr if (nm.contains("grass") or nm.contains("flower") or nm.contains("tuft")) else pr, 1)
+					# Only distance-cull compact 32x32m cells at >=98m (NEVER pop visible on-screen wide batches or High Mode!)
+					mmi.visibility_range_end = 98.0 if (want_mm_cull and mmi.get_aabb().size.length() < 55.0) else 0.0
+				elif nm.contains("shrub") or nm.contains("water_ring") or nm.contains("litter") or nm.contains("contact_shadow"):
+					mmi.visibility_range_end = 98.0 if (want_mm_cull and mmi.get_aabb().size.length() < 55.0) else 0.0
 				if not mmi.has_meta("_base_sh"):
 					mmi.set_meta("_base_sh", int(mmi.cast_shadow))
 				var base_sh: int = int(mmi.get_meta("_base_sh"))
@@ -287,7 +293,7 @@ static func apply_to_world(
 				var par_nm: String = par_node.name.to_lower() if par_node != null else ""
 				var is_rigged_char: bool = (par_node is Skeleton3D) or (par_node != null and par_node.get_parent() is Skeleton3D)
 				var is_core_surf: bool = is_rigged_char or (
-					pnm.contains("terrain") or pnm.contains("water") or pnm.contains("stream") or pnm.contains("hero")
+					pnm.contains("terrain") or pnm.contains("batchedbark") or pnm.contains("water") or pnm.contains("stream") or pnm.contains("hero")
 					or pnm.contains("bridge") or pnm.contains("stair") or pnm.contains("vfx") or pnm.contains("mech")
 					or pnm.contains("pet") or pnm.contains("cavern") or pnm.contains("waystone") or pnm.contains("gate")
 					or pnm.contains("deck") or pnm.contains("orb") or pnm.contains("ring") or pnm.contains("shadow")

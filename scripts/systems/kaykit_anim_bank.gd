@@ -224,22 +224,32 @@ static func ensure_player_and_inject(inst_root: Node, skel: Skeleton3D, existing
 	var rsize: String = force_rig_size if not force_rig_size.is_empty() else detect_rig_size(skel)
 	var lib: AnimationLibrary = _get_compiled_library(rsize, skel_rel)
 
-	# Keep any existing default library animations as fallback (sanitized too!), and overlay KayKit 1.1 into "" library!
+	# Fast-path O(1) library swap when no unique non-KayKit fallback animations exist (eliminates 139 remove/add calls per rig build!)
 	if ap.has_animation_library(&""):
 		var cur_lib: AnimationLibrary = ap.get_animation_library(&"")
+		var has_unique_fallback: bool = false
 		for old_aname in cur_lib.get_animation_list():
 			var old_s: String = str(old_aname)
 			if old_s != "RESET" and not lib.has_animation(old_aname):
-				var old_anim: Animation = cur_lib.get_animation(old_aname)
-				if old_anim != null:
-					var clean_old: Animation = old_anim.duplicate(true)
-					_sanitize_clip_root_tracks(clean_old, old_s, skel_rel)
-					cur_lib.remove_animation(old_aname)
-					cur_lib.add_animation(old_aname, clean_old)
-		for aname in lib.get_animation_list():
-			if cur_lib.has_animation(aname):
-				cur_lib.remove_animation(aname)
-			cur_lib.add_animation(aname, lib.get_animation(aname))
+				has_unique_fallback = true
+				break
+		if not has_unique_fallback:
+			ap.remove_animation_library(&"")
+			ap.add_animation_library(&"", lib)
+		else:
+			for old_aname in cur_lib.get_animation_list():
+				var old_s: String = str(old_aname)
+				if old_s != "RESET" and not lib.has_animation(old_aname):
+					var old_anim: Animation = cur_lib.get_animation(old_aname)
+					if old_anim != null:
+						var clean_old: Animation = old_anim.duplicate(true)
+						_sanitize_clip_root_tracks(clean_old, old_s, skel_rel)
+						cur_lib.remove_animation(old_aname)
+						cur_lib.add_animation(old_aname, clean_old)
+			for aname in lib.get_animation_list():
+				if cur_lib.has_animation(aname):
+					cur_lib.remove_animation(aname)
+				cur_lib.add_animation(aname, lib.get_animation(aname))
 	else:
 		ap.add_animation_library(&"", lib)
 

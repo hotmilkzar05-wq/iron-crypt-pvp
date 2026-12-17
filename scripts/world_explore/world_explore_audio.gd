@@ -98,43 +98,44 @@ func update_environment(hero_pos: Vector2, is_moving: bool, rain_wetness: float,
 	if _headless:
 		return
 
-	# Always compute spatial target dBs (snap immediately while muted so unmuting NEVER blasts stale Waterfall/Rain volume!)
-	var lerp_rate: float = 1.0 if muted else minf(1.0, dt * 3.5)
+	# Always compute spatial target dBs (skip ALL 6 terrain/water queries on Mobile where ambient players are null!)
+	if _p_waves != null:
+		var lerp_rate: float = 1.0 if muted else minf(1.0, dt * 3.5)
 
-	# 1. Positional Emerald Bay Waves (loudest on Pier & Shoreline, fades softly deep in forest)
-	var d_bay: float = ChunkData.bay_signed_dist(hero_pos.x, hero_pos.y)
-	var wave_w: float = clampf(1.0 - (maxf(0.0, d_bay) / 22.0), 0.08, 1.0)
-	if ChunkData.is_on_pier(hero_pos.x, hero_pos.y):
-		wave_w = 1.0
-	_lerp_db(_p_waves, lerpf(-34.0, -14.5, wave_w), lerp_rate)
+		# 1. Positional Emerald Bay Waves (loudest on Pier & Shoreline, fades softly deep in forest)
+		var d_bay: float = ChunkData.bay_signed_dist(hero_pos.x, hero_pos.y)
+		var wave_w: float = clampf(1.0 - (maxf(0.0, d_bay) / 22.0), 0.08, 1.0)
+		if ChunkData.is_on_pier(hero_pos.x, hero_pos.y):
+			wave_w = 1.0
+		_lerp_db(_p_waves, lerpf(-34.0, -14.5, wave_w), lerp_rate)
 
-	# 2. Positional Campfire Crackle around Camp Outpost (-0.8, 7.6)
-	var d_fire: float = hero_pos.distance_to(Vector2(-0.8, 7.6))
-	var fire_w: float = clampf(1.0 - d_fire / 13.5, 0.0, 1.0) * lerpf(1.0, 0.55, rain_wetness)
-	_lerp_db(_p_fire, lerpf(-58.0, -14.0, fire_w), 1.0 if muted else minf(1.0, dt * 4.5))
+		# 2. Positional Campfire Crackle around Camp Outpost (-0.8, 7.6)
+		var d_fire: float = hero_pos.distance_to(Vector2(-0.8, 7.6))
+		var fire_w: float = clampf(1.0 - d_fire / 13.5, 0.0, 1.0) * lerpf(1.0, 0.55, rain_wetness)
+		_lerp_db(_p_fire, lerpf(-58.0, -14.0, fire_w), 1.0 if muted else minf(1.0, dt * 4.5))
 
-	# 3. Gentle Forest Breeze -> Brisk Airy Highland Mountain Wind as player climbs 3m -> 6m -> 9m!
-	var hy_a: float = ChunkData.sample_walkable_y(hero_pos.x, hero_pos.y)
-	var alt_w: float = clampf((hy_a - 1.5) / 7.5, 0.0, 1.0)
-	var breeze_w: float = clampf(d_bay / 14.0, 0.25, 1.0) * lerpf(1.0, 0.65, rain_wetness)
-	_lerp_db(_p_breeze, lerpf(lerpf(-30.0, -20.0, breeze_w), -12.5, alt_w), 1.0 if muted else minf(1.0, dt * 3.0))
-	if _p_breeze != null:
-		_p_breeze.pitch_scale = lerpf(_p_breeze.pitch_scale, lerpf(1.0, 1.24, alt_w), 1.0 if muted else minf(1.0, dt * 2.5))
+		# 3. Gentle Forest Breeze -> Brisk Airy Highland Mountain Wind as player climbs 3m -> 6m -> 9m!
+		var hy_a: float = ChunkData.sample_walkable_y(hero_pos.x, hero_pos.y)
+		var alt_w: float = clampf((hy_a - 1.5) / 7.5, 0.0, 1.0)
+		var breeze_w: float = clampf(d_bay / 14.0, 0.25, 1.0) * lerpf(1.0, 0.65, rain_wetness)
+		_lerp_db(_p_breeze, lerpf(lerpf(-30.0, -20.0, breeze_w), -12.5, alt_w), 1.0 if muted else minf(1.0, dt * 3.0))
+		if _p_breeze != null:
+			_p_breeze.pitch_scale = lerpf(_p_breeze.pitch_scale, lerpf(1.0, 1.24, alt_w), 1.0 if muted else minf(1.0, dt * 2.5))
 
-	# 4. Rain Patter (cross-fades seamlessly with [R] Rain Mode!)
-	var rain_db: float = lerpf(-64.0, -13.5, clampf(rain_wetness / 0.85, 0.0, 1.0))
-	_lerp_db(_p_rain, rain_db, 1.0 if muted else minf(1.0, dt * 4.0))
+		# 4. Rain Patter (cross-fades seamlessly with [R] Rain Mode!)
+		var rain_db: float = lerpf(-64.0, -13.5, clampf(rain_wetness / 0.85, 0.0, 1.0))
+		_lerp_db(_p_rain, rain_db, 1.0 if muted else minf(1.0, dt * 4.0))
 
-	# 4B. Positional Dimensional Rift Cosmic Hum in Dark Jungle (-16.2, -11.4)!
-	var d_rift: float = hero_pos.distance_to(ChunkData.RIFT_PORTAL_POS)
-	var rift_w: float = pow(clampf(1.0 - d_rift / 16.5, 0.0, 1.0), 1.4)
-	_lerp_db(_p_rift, lerpf(-64.0, -16.5, rift_w), lerp_rate)
+		# 4B. Positional Dimensional Rift Cosmic Hum in Dark Jungle (-16.2, -11.4)!
+		var d_rift: float = hero_pos.distance_to(ChunkData.RIFT_PORTAL_POS)
+		var rift_w: float = pow(clampf(1.0 - d_rift / 16.5, 0.0, 1.0), 1.4)
+		_lerp_db(_p_rift, lerpf(-64.0, -16.5, rift_w), lerp_rate)
 
-	# 4C. Positional Emerald Waterfall Roar & Stream Babble in Part 2 Cascade Valley!
-	var d_wf: float = hero_pos.distance_to(ChunkData.WATERFALL_POOL_POS)
-	var d_st: float = absf(hero_pos.x - ChunkData.stream_center_x(hero_pos.y)) if (hero_pos.x > 25.0 and hero_pos.y < 14.0) else 99.0
-	var wf_w: float = maxf(clampf(1.0 - d_wf / 24.0, 0.0, 1.0), clampf(1.0 - d_st / 10.5, 0.0, 1.0) * 0.58)
-	_lerp_db(_p_waterfall, lerpf(-64.0, -12.5, wf_w), lerp_rate)
+		# 4C. Positional Emerald Waterfall Roar & Stream Babble in Part 2 Cascade Valley!
+		var d_wf: float = hero_pos.distance_to(ChunkData.WATERFALL_POOL_POS)
+		var d_st: float = absf(hero_pos.x - ChunkData.stream_center_x(hero_pos.y)) if (hero_pos.x > 25.0 and hero_pos.y < 14.0) else 99.0
+		var wf_w: float = maxf(clampf(1.0 - d_wf / 24.0, 0.0, 1.0), clampf(1.0 - d_st / 10.5, 0.0, 1.0) * 0.58)
+		_lerp_db(_p_waterfall, lerpf(-64.0, -12.5, wf_w), lerp_rate)
 
 	if muted:
 		return

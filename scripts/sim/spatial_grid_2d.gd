@@ -11,11 +11,12 @@ const KEY_MASK: int = 0xFFFF
 var cell_size: float = 4.0
 var inv_cell_size: float = 0.25
 
-# Packed cell_key -> Array[Dictionary]
+# Packed cell_key -> Array[Dictionary] (bucket arrays are pooled and cleared in-place each tick -> ZERO per-tick GC churn!)
 var _all_buckets: Dictionary = {}
 var _blue_buckets: Dictionary = {}
 var _red_buckets: Dictionary = {}
 var _mob_buckets: Dictionary = {}
+var _used_buckets: Array[Array] = []
 
 # Per-tick flat alive caches (rebuilt once in O(N), avoids allocating fresh arrays on full-arena queries)
 var alive_all: Array[Dictionary] = []
@@ -35,10 +36,15 @@ func set_cell_size(p_cell_size: float) -> void:
 
 
 func clear() -> void:
-	_all_buckets.clear()
-	_blue_buckets.clear()
-	_red_buckets.clear()
-	_mob_buckets.clear()
+	for b in _used_buckets:
+		b.clear()
+	_used_buckets.clear()
+	# Periodically prune stale empty cell keys only if grid grew very large (e.g. open-world travel across >512 cells)
+	if _all_buckets.size() > 512:
+		_all_buckets.clear()
+		_blue_buckets.clear()
+		_red_buckets.clear()
+		_mob_buckets.clear()
 	alive_all.clear()
 	alive_blue.clear()
 	alive_red.clear()
@@ -53,9 +59,14 @@ func _cell_key(cx: int, cy: int) -> int:
 func _insert_bucket(table: Dictionary, key: int, unit: Dictionary) -> void:
 	var arr = table.get(key)
 	if arr == null:
-		table[key] = [unit]
+		var nb: Array = [unit]
+		table[key] = nb
+		_used_buckets.append(nb)
 	else:
-		(arr as Array).append(unit)
+		var a: Array = arr as Array
+		if a.is_empty():
+			_used_buckets.append(a)
+		a.append(unit)
 
 
 func insert_unit(unit: Dictionary, side: String) -> void:
@@ -63,27 +74,17 @@ func insert_unit(unit: Dictionary, side: String) -> void:
 	var cx: int = int(floor(p.x * inv_cell_size))
 	var cy: int = int(floor(p.y * inv_cell_size))
 	var key: int = ((cx + KEY_BIAS) << 16) | ((cy + KEY_BIAS) & KEY_MASK)
-	var b_all = _all_buckets.get(key)
-	if b_all == null:
-		_all_buckets[key] = [unit]
-	else:
-		(b_all as Array).append(unit)
+	_insert_bucket(_all_buckets, key, unit)
 	alive_all.append(unit)
 	uid_map[int(unit["uid"])] = unit
 	if side == "blue":
-		var b_b = _blue_buckets.get(key)
-		if b_b == null: _blue_buckets[key] = [unit]
-		else: (b_b as Array).append(unit)
+		_insert_bucket(_blue_buckets, key, unit)
 		alive_blue.append(unit)
 	elif side == "red":
-		var b_r = _red_buckets.get(key)
-		if b_r == null: _red_buckets[key] = [unit]
-		else: (b_r as Array).append(unit)
+		_insert_bucket(_red_buckets, key, unit)
 		alive_red.append(unit)
 	else:
-		var b_m = _mob_buckets.get(key)
-		if b_m == null: _mob_buckets[key] = [unit]
-		else: (b_m as Array).append(unit)
+		_insert_bucket(_mob_buckets, key, unit)
 		alive_mob.append(unit)
 
 
@@ -133,25 +134,25 @@ func query_all_in_box(center: Vector2, radius: float) -> Array[Dictionary]:
 func query_enemies_in_box(center: Vector2, radius: float, my_side: String) -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
 	if my_side == "blue":
-		_query_table_rect(_red_buckets, center, radius, out)
-		_query_table_rect(_mob_buckets, center, radius, out)
+		if not alive_red.is_empty(): _query_table_rect(_red_buckets, center, radius, out)
+		if not alive_mob.is_empty(): _query_table_rect(_mob_buckets, center, radius, out)
 	elif my_side == "red":
-		_query_table_rect(_blue_buckets, center, radius, out)
-		_query_table_rect(_mob_buckets, center, radius, out)
+		if not alive_blue.is_empty(): _query_table_rect(_blue_buckets, center, radius, out)
+		if not alive_mob.is_empty(): _query_table_rect(_mob_buckets, center, radius, out)
 	else: # pve_mob
-		_query_table_rect(_blue_buckets, center, radius, out)
-		_query_table_rect(_red_buckets, center, radius, out)
+		if not alive_blue.is_empty(): _query_table_rect(_blue_buckets, center, radius, out)
+		if not alive_red.is_empty(): _query_table_rect(_red_buckets, center, radius, out)
 	return out
 
 
 func query_allies_in_box(center: Vector2, radius: float, my_side: String) -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
 	if my_side == "blue":
-		_query_table_rect(_blue_buckets, center, radius, out)
+		if not alive_blue.is_empty(): _query_table_rect(_blue_buckets, center, radius, out)
 	elif my_side == "red":
-		_query_table_rect(_red_buckets, center, radius, out)
+		if not alive_red.is_empty(): _query_table_rect(_red_buckets, center, radius, out)
 	else:
-		_query_table_rect(_mob_buckets, center, radius, out)
+		if not alive_mob.is_empty(): _query_table_rect(_mob_buckets, center, radius, out)
 	return out
 
 
